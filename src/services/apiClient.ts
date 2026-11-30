@@ -33,14 +33,52 @@ import {
   WorkspaceMode,
 } from '../phase1/types';
 import { demoStore } from '../phase1/demoStore';
+import { hrmDemoStore } from '../phase3/hrmDemoStore';
+import {
+  AttendanceDailyRecord,
+  AttendanceDeviceMappingRecord,
+  AttendanceDeviceRecord,
+  AttendanceImportBatchRecord,
+  AuditCheckpointRecord,
+  BusinessTripRequestRecord,
+  EmployeePrivateProfileRecord,
+  EmploymentContractRecord,
+  HolidayCalendarRecord,
+  HrmDashboardPayload,
+  HrmReportCode,
+  HrmReportResponse,
+  LeaveBalanceRecord,
+  LeavePolicyRecord,
+  LeaveRequestRecord,
+  LeaveTypeRecord,
+  OvertimeRecordEntry,
+  OvertimeRequestRecord,
+  PayrollAdjustmentRecord,
+  PayrollItemRecord,
+  PayrollPeriodRecord,
+  PayrollRunRecord,
+  PayrollRunStatus,
+  PerformanceCycleRecord,
+  PerformanceEvaluationRecord,
+  PositionRecord,
+  SalaryStructureRecord,
+  SecurityStatusSnapshot,
+  ShiftAssignmentRecord,
+  ShiftDefinitionRecord,
+  TrainingProgramRecord,
+  TrainingRecordEntry,
+  WelfareRequestRecord,
+} from '../phase3/types';
 import { RoleCode } from '../phase0/policyEngine';
 import { WorkflowAction } from '../phase0/workflowEngine';
 
-// In-memory bound session ID only (NEVER stored in localStorage)
+// In-memory bound session ID + HMAC session binding token (NEVER stored in localStorage)
 let activeMemorySessionId: string | null = null;
+let activeMemorySessionToken: string | null = null;
 
 export function clearInMemorySessionId() {
   activeMemorySessionId = null;
+  activeMemorySessionToken = null;
 }
 
 export class ApiError extends Error {
@@ -78,6 +116,7 @@ async function apiFetch<T>(
     'Content-Type': 'application/json',
     Authorization: `Bearer ${token}`,
     ...(activeMemorySessionId ? { 'X-LHSE-Session-Id': activeMemorySessionId } : {}),
+    ...(activeMemorySessionToken ? { 'X-LHSE-Session-Token': activeMemorySessionToken } : {}),
     ...((options.headers as Record<string, string> | undefined) ?? {}),
   };
 
@@ -87,14 +126,22 @@ async function apiFetch<T>(
   });
 
   const returnedSessionId = response.headers.get('X-LHSE-Session-Id');
+  const returnedSessionToken = response.headers.get('X-LHSE-Session-Token');
   if (returnedSessionId) {
     activeMemorySessionId = returnedSessionId;
   }
+  if (returnedSessionToken) {
+    activeMemorySessionToken = returnedSessionToken;
+  }
 
   if (response.status === 401 && !hasRetried) {
-    // Do NOT silently retry on explicit session revocation — force re-auth cleanly
+    // Do NOT silently retry on explicit session revocation or invalid binding — force re-auth cleanly
     const probe = await response.clone().json().catch(() => ({}));
-    if (probe?.code !== 'SESSION_REVOKED' && probe?.code !== 'TOKEN_REVOKED') {
+    if (
+      probe?.code !== 'SESSION_REVOKED' &&
+      probe?.code !== 'TOKEN_REVOKED' &&
+      probe?.code !== 'INVALID_SESSION_BINDING'
+    ) {
       return apiFetch<T>(ctx, url, options, true);
     }
   }
@@ -103,6 +150,7 @@ async function apiFetch<T>(
   if (!response.ok) {
     if (response.status === 401) {
       activeMemorySessionId = null;
+      activeMemorySessionToken = null;
       ctx.onAuthExpired?.();
     }
     throw new ApiError(
@@ -133,6 +181,9 @@ async function apiUploadMultipart<T>(
     if (activeMemorySessionId) {
       xhr.setRequestHeader('X-LHSE-Session-Id', activeMemorySessionId);
     }
+    if (activeMemorySessionToken) {
+      xhr.setRequestHeader('X-LHSE-Session-Token', activeMemorySessionToken);
+    }
 
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && onProgress) {
@@ -142,7 +193,9 @@ async function apiUploadMultipart<T>(
 
     xhr.onload = () => {
       const returnedSessionId = xhr.getResponseHeader('X-LHSE-Session-Id');
+      const returnedSessionToken = xhr.getResponseHeader('X-LHSE-Session-Token');
       if (returnedSessionId) activeMemorySessionId = returnedSessionId;
+      if (returnedSessionToken) activeMemorySessionToken = returnedSessionToken;
 
       let parsed: Record<string, unknown> = {};
       try {
@@ -156,6 +209,7 @@ async function apiUploadMultipart<T>(
       } else {
         if (xhr.status === 401) {
           activeMemorySessionId = null;
+          activeMemorySessionToken = null;
           ctx.onAuthExpired?.();
         }
         reject(
@@ -742,6 +796,369 @@ export function createEnterpriseApi(ctx: ApiClientContext) {
     ): Promise<OrganizationRecord> {
       if (isDemo) return demoStore.updateSettings(data);
       return apiFetch(ctx, '/api/settings', { method: 'PUT', body: JSON.stringify(data) });
+    },
+
+    // --- V3.0 Part A: Live Security Status & Signed Audit Integrity Checkpoints ---
+    async getSecurityStatus(): Promise<SecurityStatusSnapshot> {
+      if (isDemo) return hrmDemoStore.getSecurityStatus();
+      return apiFetch(ctx, '/api/security/status');
+    },
+
+    async listAuditCheckpoints(): Promise<AuditCheckpointRecord[]> {
+      if (isDemo) return hrmDemoStore.listAuditCheckpoints();
+      return apiFetch(ctx, '/api/audit-logs/checkpoints');
+    },
+
+    async createAuditCheckpoint(backupVerificationRef = ''): Promise<{ checkpoint: AuditCheckpointRecord; chainVerification: AuditChainVerificationResult }> {
+      if (isDemo) return hrmDemoStore.createAuditCheckpoint(backupVerificationRef);
+      return apiFetch(ctx, '/api/audit-logs/checkpoints', {
+        method: 'POST',
+        body: JSON.stringify({ backupVerificationRef }),
+      });
+    },
+
+    // --- V3.0 Part B: Phase 3 HRM, Attendance, ZKTeco K50, Leave, OT, Payroll, Talent, Welfare & 14 Reports ---
+    async getHrmDashboard(): Promise<HrmDashboardPayload> {
+      if (isDemo) return hrmDemoStore.getDashboard();
+      return apiFetch(ctx, '/api/hrm/dashboard');
+    },
+
+    async listPositions(): Promise<PositionRecord[]> {
+      if (isDemo) return hrmDemoStore.listPositions();
+      return apiFetch(ctx, '/api/hrm/positions');
+    },
+
+    async createPosition(data: {
+      officeId?: string | null;
+      departmentId: string;
+      code: string;
+      titleLo: string;
+      titleEn: string;
+      gradeLevel: string;
+      reportsToPositionId?: string | null;
+      headcountBudget: number;
+      description: string;
+    }): Promise<PositionRecord> {
+      if (isDemo) return hrmDemoStore.createPosition({ ...data, officeId: data.officeId ?? null, reportsToPositionId: data.reportsToPositionId ?? null });
+      return apiFetch(ctx, '/api/hrm/positions', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async deletePosition(id: string): Promise<void> {
+      if (isDemo) { hrmDemoStore.deletePosition(id); return; }
+      await apiFetch(ctx, `/api/hrm/positions/${id}`, { method: 'DELETE' });
+    },
+
+    async listEmploymentContracts(): Promise<EmploymentContractRecord[]> {
+      if (isDemo) return hrmDemoStore.listContracts();
+      return apiFetch(ctx, '/api/hrm/contracts');
+    },
+
+    async createEmploymentContract(data: {
+      employeeId: string;
+      positionId?: string | null;
+      contractType: EmploymentContractRecord['contractType'];
+      startDate: string;
+      endDate?: string | null;
+      probationEndDate?: string | null;
+      baseSalaryLak: string;
+      notes: string;
+    }): Promise<EmploymentContractRecord> {
+      if (isDemo) return hrmDemoStore.createContract(data);
+      return apiFetch(ctx, '/api/hrm/contracts', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async getEmployeePrivateProfile(employeeId: string, reveal = false): Promise<EmployeePrivateProfileRecord> {
+      if (isDemo) return hrmDemoStore.getPrivateProfile(employeeId);
+      return apiFetch(ctx, `/api/hrm/employees/${employeeId}/private-profile${reveal ? '?reveal=1' : ''}`);
+    },
+
+    async upsertEmployeePrivateProfile(employeeId: string, data: Record<string, string | null | undefined>): Promise<EmployeePrivateProfileRecord> {
+      if (isDemo) return hrmDemoStore.upsertPrivateProfile(employeeId, data);
+      return apiFetch(ctx, `/api/hrm/employees/${employeeId}/private-profile`, { method: 'PUT', body: JSON.stringify(data) });
+    },
+
+    async listAttendanceDevices(): Promise<AttendanceDeviceRecord[]> {
+      if (isDemo) return hrmDemoStore.listDevices();
+      return apiFetch(ctx, '/api/hrm/attendance/devices');
+    },
+
+    async createAttendanceDevice(data: Omit<AttendanceDeviceRecord, 'id' | 'organizationId' | 'connectivityStatus' | 'lastSyncAt' | 'lastHeartbeatAt' | 'lastError' | 'status'>): Promise<AttendanceDeviceRecord> {
+      if (isDemo) return hrmDemoStore.createDevice(data);
+      return apiFetch(ctx, '/api/hrm/attendance/devices', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async listDeviceMappings(): Promise<AttendanceDeviceMappingRecord[]> {
+      if (isDemo) return hrmDemoStore.listDeviceMappings();
+      return apiFetch(ctx, '/api/hrm/attendance/device-mappings');
+    },
+
+    async upsertDeviceMapping(data: { deviceId: string; employeeId: string; deviceUserPin: string; cardNumber: string }): Promise<AttendanceDeviceMappingRecord> {
+      if (isDemo) return hrmDemoStore.upsertDeviceMapping(data);
+      return apiFetch(ctx, '/api/hrm/attendance/device-mappings', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async listAttendanceBatches(): Promise<AttendanceImportBatchRecord[]> {
+      if (isDemo) return hrmDemoStore.listImportBatches();
+      return apiFetch(ctx, '/api/hrm/attendance/batches');
+    },
+
+    async importAttendanceBatch(data: { officeId: string; deviceId?: string | null; sourceType: 'CSV_UPLOAD' | 'SYNTHETIC_TEST'; csvText: string }): Promise<AttendanceImportBatchRecord> {
+      if (isDemo) return hrmDemoStore.importAttendanceBatch(data);
+      return apiFetch(ctx, '/api/hrm/attendance/import', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async listDailyAttendance(): Promise<AttendanceDailyRecord[]> {
+      if (isDemo) return hrmDemoStore.listDailyAttendance();
+      return apiFetch(ctx, '/api/hrm/attendance/daily');
+    },
+
+    async adjustDailyAttendance(id: string, data: { adjustedState: AttendanceDailyRecord['attendanceState']; reason: string; adjustedCheckInAt?: string | null; adjustedCheckOutAt?: string | null }) {
+      if (isDemo) return hrmDemoStore.adjustDailyAttendance(id, data);
+      return apiFetch(ctx, `/api/hrm/attendance/daily/${id}/adjust`, { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async listShifts(): Promise<ShiftDefinitionRecord[]> {
+      if (isDemo) return hrmDemoStore.listShifts();
+      return apiFetch(ctx, '/api/hrm/shifts');
+    },
+
+    async createShift(data: Omit<ShiftDefinitionRecord, 'id' | 'status'>): Promise<ShiftDefinitionRecord> {
+      if (isDemo) return hrmDemoStore.createShift(data);
+      return apiFetch(ctx, '/api/hrm/shifts', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async listShiftAssignments(): Promise<ShiftAssignmentRecord[]> {
+      if (isDemo) return hrmDemoStore.listShiftAssignments();
+      return apiFetch(ctx, '/api/hrm/shift-assignments');
+    },
+
+    async createShiftAssignment(data: { employeeId: string; shiftId: string; effectiveFrom: string; effectiveTo?: string | null; workDaysMask: string }): Promise<ShiftAssignmentRecord> {
+      if (isDemo) return hrmDemoStore.createShiftAssignment(data);
+      return apiFetch(ctx, '/api/hrm/shift-assignments', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async listHolidays(): Promise<HolidayCalendarRecord[]> {
+      if (isDemo) return hrmDemoStore.listHolidays();
+      return apiFetch(ctx, '/api/hrm/holidays');
+    },
+
+    async createHoliday(data: { officeId?: string | null; holidayDate: string; nameLo: string; nameEn: string; isPaidHoliday: boolean; isNational: boolean }): Promise<HolidayCalendarRecord> {
+      if (isDemo) return hrmDemoStore.createHoliday(data);
+      return apiFetch(ctx, '/api/hrm/holidays', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async listLeaveTypes(): Promise<LeaveTypeRecord[]> {
+      if (isDemo) return hrmDemoStore.listLeaveTypes();
+      return apiFetch(ctx, '/api/hrm/leave/types');
+    },
+
+    async createLeaveType(data: Omit<LeaveTypeRecord, 'id' | 'status'>): Promise<LeaveTypeRecord> {
+      if (isDemo) return hrmDemoStore.createLeaveType(data);
+      return apiFetch(ctx, '/api/hrm/leave/types', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async listLeavePolicies(): Promise<LeavePolicyRecord[]> {
+      if (isDemo) return hrmDemoStore.listLeavePolicies();
+      return apiFetch(ctx, '/api/hrm/leave/policies');
+    },
+
+    async createLeavePolicy(data: Omit<LeavePolicyRecord, 'id' | 'status' | 'annualEntitlementDays' | 'maxCarryForwardDays'> & { annualEntitlementDays: number; maxCarryForwardDays: number }): Promise<LeavePolicyRecord> {
+      if (isDemo) return hrmDemoStore.createLeavePolicy(data);
+      return apiFetch(ctx, '/api/hrm/leave/policies', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async listLeaveBalances(year?: number): Promise<LeaveBalanceRecord[]> {
+      if (isDemo) return hrmDemoStore.listLeaveBalances();
+      return apiFetch(ctx, `/api/hrm/leave/balances${year ? `?year=${year}` : ''}`);
+    },
+
+    async listLeaveRequests(): Promise<LeaveRequestRecord[]> {
+      if (isDemo) return hrmDemoStore.listLeaveRequests();
+      return apiFetch(ctx, '/api/hrm/leave/requests');
+    },
+
+    async createLeaveRequest(data: { employeeId: string; leaveTypeId: string; startDate: string; endDate: string; isHalfDay: boolean; reason: string }): Promise<LeaveRequestRecord> {
+      if (isDemo) return hrmDemoStore.createLeaveRequest(data);
+      return apiFetch(ctx, '/api/hrm/leave/requests', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async decideLeaveRequest(id: string, decision: 'APPROVED' | 'REJECTED' | 'CANCELLED', reason: string, expectedVersion?: number): Promise<LeaveRequestRecord> {
+      if (isDemo) return hrmDemoStore.decideLeaveRequest(id, decision, reason);
+      return apiFetch(ctx, `/api/hrm/leave/requests/${id}/decide`, { method: 'POST', body: JSON.stringify({ decision, reason, expectedVersion }) });
+    },
+
+    async listOvertimeRequests(): Promise<OvertimeRequestRecord[]> {
+      if (isDemo) return hrmDemoStore.listOvertimeRequests();
+      return apiFetch(ctx, '/api/hrm/overtime/requests');
+    },
+
+    async listOvertimeRecords(): Promise<OvertimeRecordEntry[]> {
+      if (isDemo) return hrmDemoStore.listOvertimeRecords();
+      return apiFetch(ctx, '/api/hrm/overtime/records');
+    },
+
+    async createOvertimeRequest(data: { employeeId: string; workDate: string; startTime: string; endTime: string; requestedHours: number; rateCategory: string; rateMultiplier: number; reason: string }): Promise<OvertimeRequestRecord> {
+      if (isDemo) return hrmDemoStore.createOvertimeRequest(data);
+      return apiFetch(ctx, '/api/hrm/overtime/requests', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async decideOvertimeRequest(id: string, decision: 'APPROVED' | 'REJECTED', reason: string, allowAttendanceCapOverride = false) {
+      if (isDemo) return hrmDemoStore.decideOvertimeRequest(id, decision, reason, allowAttendanceCapOverride);
+      return apiFetch(ctx, `/api/hrm/overtime/requests/${id}/decide`, {
+        method: 'POST',
+        body: JSON.stringify({ decision, reason, allowAttendanceCapOverride }),
+      });
+    },
+
+    async listSalaryStructures(): Promise<SalaryStructureRecord[]> {
+      if (isDemo) return hrmDemoStore.listSalaryStructures();
+      return apiFetch(ctx, '/api/hrm/payroll/salary-structures');
+    },
+
+    async createSalaryStructure(data: {
+      employeeId: string;
+      effectiveFrom: string;
+      baseSalaryLak: string;
+      workingDaysPerMonth: number;
+      workingHoursPerDay: number;
+      ssoCapLak: string;
+      ssoEmployeeRatePercent: number;
+      ssoEmployerRatePercent: number;
+      components: Array<{ componentCode: string; nameLo: string; nameEn: string; componentType: 'ALLOWANCE' | 'BONUS' | 'DEDUCTION'; amountLak: string; isTaxable: boolean; isSsoEligible: boolean }>;
+    }): Promise<SalaryStructureRecord> {
+      if (isDemo) return hrmDemoStore.createSalaryStructure(data);
+      return apiFetch(ctx, '/api/hrm/payroll/salary-structures', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async listPayrollPeriods(): Promise<PayrollPeriodRecord[]> {
+      if (isDemo) return hrmDemoStore.listPayrollPeriods();
+      return apiFetch(ctx, '/api/hrm/payroll/periods');
+    },
+
+    async createPayrollPeriod(data: { periodYear: number; periodMonth: number; startDate: string; endDate: string; cutoffDate: string; payDate: string }): Promise<PayrollPeriodRecord> {
+      if (isDemo) return hrmDemoStore.createPayrollPeriod(data);
+      return apiFetch(ctx, '/api/hrm/payroll/periods', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async listPayrollRuns(): Promise<PayrollRunRecord[]> {
+      if (isDemo) return hrmDemoStore.listPayrollRuns();
+      return apiFetch(ctx, '/api/hrm/payroll/runs');
+    },
+
+    async createPayrollRun(data: { payrollPeriodId: string; idempotencyKey?: string; notes?: string }): Promise<{ run: PayrollRunRecord; idempotentHit: boolean }> {
+      if (isDemo) return hrmDemoStore.createAndCalculatePayrollRun(data);
+      return apiFetch(ctx, '/api/hrm/payroll/runs', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async transitionPayrollRun(id: string, targetStatus: PayrollRunStatus, notes?: string): Promise<PayrollRunRecord> {
+      if (isDemo) return hrmDemoStore.transitionPayrollRun(id, targetStatus, notes);
+      return apiFetch(ctx, `/api/hrm/payroll/runs/${id}/transition`, { method: 'POST', body: JSON.stringify({ targetStatus, notes }) });
+    },
+
+    async listPayrollAdjustments(payrollRunId?: string): Promise<PayrollAdjustmentRecord[]> {
+      if (isDemo) return hrmDemoStore.listPayrollAdjustments();
+      return apiFetch(ctx, `/api/hrm/payroll/adjustments${payrollRunId ? `?payrollRunId=${payrollRunId}` : ''}`);
+    },
+
+    async createPayrollAdjustment(runId: string, data: { employeeId: string; adjustmentType: PayrollAdjustmentRecord['adjustmentType']; deltaAmountLak: string; reason: string }): Promise<PayrollAdjustmentRecord> {
+      if (isDemo) return hrmDemoStore.createPayrollAdjustment(runId, data);
+      return apiFetch(ctx, `/api/hrm/payroll/runs/${runId}/adjustments`, { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async listPayslips(payrollRunId?: string): Promise<PayrollItemRecord[]> {
+      if (isDemo) return hrmDemoStore.listPayslips(payrollRunId);
+      return apiFetch(ctx, `/api/hrm/payslips${payrollRunId ? `?payrollRunId=${payrollRunId}` : ''}`);
+    },
+
+    async listPerformanceCycles(): Promise<PerformanceCycleRecord[]> {
+      if (isDemo) return hrmDemoStore.listPerformanceCycles();
+      return apiFetch(ctx, '/api/hrm/performance/cycles');
+    },
+
+    async createPerformanceCycle(data: Omit<PerformanceCycleRecord, 'id' | 'status'>): Promise<PerformanceCycleRecord> {
+      if (isDemo) return hrmDemoStore.createPerformanceCycle(data);
+      return apiFetch(ctx, '/api/hrm/performance/cycles', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async listPerformanceEvaluations(): Promise<PerformanceEvaluationRecord[]> {
+      if (isDemo) return hrmDemoStore.listPerformanceEvaluations();
+      return apiFetch(ctx, '/api/hrm/performance/evaluations');
+    },
+
+    async createPerformanceEvaluation(data: { cycleId: string; employeeId: string; kpiGoalsJson: PerformanceEvaluationRecord['kpiGoalsJson']; selfAssessmentNotes: string }): Promise<PerformanceEvaluationRecord> {
+      if (isDemo) return hrmDemoStore.createPerformanceEvaluation(data);
+      return apiFetch(ctx, '/api/hrm/performance/evaluations', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async updatePerformanceEvaluation(id: string, data: Partial<PerformanceEvaluationRecord>): Promise<PerformanceEvaluationRecord> {
+      if (isDemo) return hrmDemoStore.updatePerformanceEvaluation(id, data);
+      return apiFetch(ctx, `/api/hrm/performance/evaluations/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
+    },
+
+    async listTrainingPrograms(): Promise<TrainingProgramRecord[]> {
+      if (isDemo) return hrmDemoStore.listTrainingPrograms();
+      return apiFetch(ctx, '/api/hrm/training/programs');
+    },
+
+    async createTrainingProgram(data: Omit<TrainingProgramRecord, 'id' | 'programCode' | 'status' | 'durationHours'> & { durationHours: number }): Promise<TrainingProgramRecord> {
+      if (isDemo) return hrmDemoStore.createTrainingProgram(data);
+      return apiFetch(ctx, '/api/hrm/training/programs', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async listTrainingRecords(): Promise<TrainingRecordEntry[]> {
+      if (isDemo) return hrmDemoStore.listTrainingRecords();
+      return apiFetch(ctx, '/api/hrm/training/records');
+    },
+
+    async createTrainingRecord(data: { programId: string; employeeId: string; completionStatus: string; scorePercent?: number | null; certificateNo: string; completedDate?: string | null; expiryDate?: string | null; costLak: string }): Promise<TrainingRecordEntry> {
+      if (isDemo) return hrmDemoStore.createTrainingRecord(data);
+      return apiFetch(ctx, '/api/hrm/training/records', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async listWelfareRequests(): Promise<WelfareRequestRecord[]> {
+      if (isDemo) return hrmDemoStore.listWelfareRequests();
+      return apiFetch(ctx, '/api/hrm/welfare');
+    },
+
+    async createWelfareRequest(data: { employeeId: string; benefitType: string; amountLak: string; requestDate: string; description: string }): Promise<WelfareRequestRecord> {
+      if (isDemo) return hrmDemoStore.createWelfareRequest(data);
+      return apiFetch(ctx, '/api/hrm/welfare', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async decideWelfareRequest(id: string, status: 'APPROVED' | 'REJECTED' | 'DISBURSED', reason: string): Promise<WelfareRequestRecord> {
+      if (isDemo) return hrmDemoStore.decideWelfareRequest(id, status, reason);
+      return apiFetch(ctx, `/api/hrm/welfare/${id}/decide`, { method: 'POST', body: JSON.stringify({ status, reason }) });
+    },
+
+    async listBusinessTrips(): Promise<BusinessTripRequestRecord[]> {
+      if (isDemo) return hrmDemoStore.listBusinessTrips();
+      return apiFetch(ctx, '/api/hrm/business-trips');
+    },
+
+    async createBusinessTrip(data: { employeeId: string; destination: string; purpose: string; departureDate: string; returnDate: string; estimatedExpenseLak: string; perDiemLak: string; transportMode: string }): Promise<BusinessTripRequestRecord> {
+      if (isDemo) return hrmDemoStore.createBusinessTrip(data);
+      return apiFetch(ctx, '/api/hrm/business-trips', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async decideBusinessTrip(id: string, status: 'APPROVED' | 'REJECTED' | 'COMPLETED', reason: string, actualExpenseLak?: string): Promise<BusinessTripRequestRecord> {
+      if (isDemo) return hrmDemoStore.decideBusinessTrip(id, status, reason, actualExpenseLak);
+      return apiFetch(ctx, `/api/hrm/business-trips/${id}/decide`, { method: 'POST', body: JSON.stringify({ status, reason, actualExpenseLak }) });
+    },
+
+    async generateHrmReport(
+      reportCode: HrmReportCode,
+      filters?: { officeId?: string; departmentId?: string; status?: string; dateFrom?: string; dateTo?: string; export?: boolean },
+    ): Promise<HrmReportResponse> {
+      if (isDemo) return hrmDemoStore.generateReport(reportCode);
+      const q = new URLSearchParams();
+      if (filters?.officeId) q.set('officeId', filters.officeId);
+      if (filters?.departmentId) q.set('departmentId', filters.departmentId);
+      if (filters?.status) q.set('status', filters.status);
+      if (filters?.dateFrom) q.set('dateFrom', filters.dateFrom);
+      if (filters?.dateTo) q.set('dateTo', filters.dateTo);
+      if (filters?.export) q.set('export', '1');
+      const qs = q.toString();
+      return apiFetch(ctx, `/api/hrm/reports/${reportCode}${qs ? `?${qs}` : ''}`);
     },
   };
 }

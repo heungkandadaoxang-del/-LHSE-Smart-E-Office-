@@ -43,13 +43,24 @@ import {
   encryptSecretEnvelope,
   generateRecoveryCode,
   hashRecoveryCode,
+  resolveDomainKey,
   resolveEncryptionKey,
+  signAuditIntegrityCheckpoint,
+  signSessionBindingToken,
+  verifyAuditIntegrityCheckpoint,
   verifyRecoveryCodeHash,
+  verifySessionBindingToken,
 } from '../lib/cryptoEnvelope.ts';
+import {
+  isScanStatusDownloadable,
+  runStaticFileChecks,
+  scanUploadedBuffer,
+} from '../lib/malwareScanner.ts';
 import {
   createSignedDownloadToken,
   getVaultInfrastructureStatus,
   inspectUploadedFile,
+  resolveVaultStorageProvider,
   verifySignedDownloadToken,
 } from '../lib/vaultStorage.ts';
 import { validateServerWorkflowAction } from './domainLogic.ts';
@@ -279,7 +290,7 @@ test('SEC-V22-04: AES-256-GCM Envelope Encryption for MFA Secrets, Cross-User AA
   const userB = 'mfa:user-bbb';
 
   const envelope = encryptSecretEnvelope(rawSecret, userA, testKeyHex);
-  assert.ok(envelope.startsWith('v22:aes256gcm:'));
+  assert.ok(envelope.startsWith('v30:aes256gcm:'));
   assert.equal(envelope.includes(rawSecret), false);
 
   // Decryption succeeds with matching user AAD
@@ -520,7 +531,7 @@ test('SEC-V22-07: Document Vault Binary Inspection (Magic Bytes, Spoofed PDF, EX
   });
   assert.equal(eicar.allowed, false);
   assert.equal(eicar.code, 'MALWARE_SIGNATURE_DETECTED');
-  assert.equal(eicar.scanStatus, 'QUARANTINED');
+  assert.equal(eicar.scanStatus, 'INFECTED');
 
   // Empty file & oversized file rejected
   assert.equal(inspectUploadedFile({ fileName: 'empty.txt', buffer: Buffer.alloc(0) }).code, 'EMPTY_FILE_REJECTED');
@@ -806,4 +817,115 @@ test('SEC-V22-14: Phase 2 Modules (Correspondence, Vault, Meetings & Notificatio
     description: 'Enterprise Policy',
   });
   assert.equal(d1.length, 64);
+});
+
+// ============================================================================
+// V3.0 PART A — PRODUCTION SECURITY INTEGRATION TESTS
+// ============================================================================
+
+test('SEC-V30-01: 5-Domain Cryptographic Key Separation, Key Rotation (*_PREVIOUS) & Production Fail-Closed', () => {
+  const mfaKeyV1 = '1111111111111111111111111111111111111111111111111111111111111111';
+  const mfaKeyV2 = '2222222222222222222222222222222222222222222222222222222222222222';
+  const vaultKey = '3333333333333333333333333333333333333333333333333333333333333333';
+
+  // Encrypt binary blob under 'vault' domain
+  const payload = Buffer.from('%PDF-1.7\nLHSE V3.0 Vault Payload');
+  const encrypted = encryptBinaryBuffer(payload, 'org1/doc1/v1', vaultKey, 'vault');
+  assert.equal(encrypted.subarray(0, 6).toString('ascii'), 'LHSE30');
+  assert.equal(decryptBinaryBuffer(encrypted, 'org1/doc1/v1', vaultKey, 'vault').equals(payload), true);
+
+  // Cross-domain decryption MUST fail even with same key string because AAD binds domain
+  assert.throws(() => decryptBinaryBuffer(encrypted, 'org1/doc1/v1', vaultKey, 'mfa'));
+
+  // Key rotation: blob encrypted with V1 decrypts seamlessly when V2 is primary and V1 is in previousOverrideKeys
+  const oldBlob = encryptBinaryBuffer(payload, 'org1/doc2/v1', mfaKeyV1, 'vault');
+  assert.equal(
+    decryptBinaryBuffer(oldBlob, 'org1/doc2/v1', mfaKeyV2, 'vault', [mfaKeyV1]).equals(payload),
+    true,
+  );
+
+  // Fail closed in NODE_ENV=production when required domain key is absent
+  assert.throws(
+    () => resolveDomainKey('vault', { env: { NODE_ENV: 'production' } as NodeJS.ProcessEnv }),
+    /ENCRYPTION_KEY_UNAVAILABLE|not configured/i,
+  );
+  assert.throws(
+    () => resolveDomainKey('session_binding', { env: { NODE_ENV: 'production' } as NodeJS.ProcessEnv }),
+    /ENCRYPTION_KEY_UNAVAILABLE|not configured/i,
+  );
+});
+
+test('SEC-V30-02: HMAC Session Binding Tokens & Signed Audit Integrity Checkpoints Reject Forgery', () => {
+  const bindingKey = '4444444444444444444444444444444444444444444444444444444444444444';
+  const checkpointKey = '5555555555555555555555555555555555555555555555555555555555555555';
+
+  // Session binding token
+  const { token } = signSessionBindingToken('sess-123', executiveMd.id, 'login-evt-1', bindingKey);
+  const ok = verifySessionBindingToken(token, executiveMd.id, bindingKey);
+  assert.equal(ok.valid, true);
+  assert.equal(ok.sessionId, 'sess-123');
+
+  // Forged / unsigned UUID or wrong user rejected
+  assert.equal(verifySessionBindingToken('sess-123', executiveMd.id, bindingKey).valid, false);
+  assert.equal(verifySessionBindingToken(token, employeeVte.id, bindingKey).valid, false);
+
+  // Signed audit checkpoint detects tamper
+  const cpPayload = {
+    organizationId: 'org-lhse',
+    latestAuditId: 'audit-999',
+    latestChainHash: 'a'.repeat(64),
+    chainedCount: 42,
+    capturedAt: '2026-11-30T00:00:00.000Z',
+  };
+  const signed = signAuditIntegrityCheckpoint(cpPayload, checkpointKey);
+  assert.equal(verifyAuditIntegrityCheckpoint(cpPayload, signed.signature, checkpointKey), true);
+  assert.equal(
+    verifyAuditIntegrityCheckpoint({ ...cpPayload, chainedCount: 43 }, signed.signature, checkpointKey),
+    false,
+  );
+});
+
+test('SEC-V30-03: Malware Scanner Lifecycle (CLEAN-Only Download) & Production Storage Fail-Closed', async () => {
+  // Downloadable status guard allows strictly CLEAN
+  assert.equal(isScanStatusDownloadable('CLEAN'), true);
+  assert.equal(isScanStatusDownloadable('QUARANTINED'), false);
+  assert.equal(isScanStatusDownloadable('SCANNING'), false);
+  assert.equal(isScanStatusDownloadable('INFECTED'), false);
+  assert.equal(isScanStatusDownloadable('SCAN_FAILED'), false);
+  assert.equal(isScanStatusDownloadable('CLEAN_STATIC_CHECKS'), false);
+
+  // Static checks block EICAR even when disguised with .txt extension
+  const eicar = Buffer.from('X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*', 'utf8');
+  const eicarCheck = runStaticFileChecks({
+    fileName: 'harmless.txt',
+    claimedMimeType: 'text/plain',
+    buffer: eicar,
+  });
+  assert.equal(eicarCheck.passed, false);
+  assert.equal(eicarCheck.scanStatus, 'INFECTED');
+
+  // Without external AV provisioned, valid PDF stays QUARANTINED / SCAN_FAILED (never falsely marked CLEAN)
+  const pdfBuf = Buffer.from('%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n', 'utf8');
+  const unprovisionedScan = await scanUploadedBuffer({
+    fileName: 'policy.pdf',
+    claimedMimeType: 'application/pdf',
+    buffer: pdfBuf,
+    env: { NODE_ENV: 'test' } as NodeJS.ProcessEnv,
+  });
+  assert.equal(unprovisionedScan.releasedForDownload, false);
+  assert.notEqual(unprovisionedScan.scanStatus, 'CLEAN');
+
+  // Production storage fails closed when GCS_VAULT_BUCKET is not provisioned
+  const provider = resolveVaultStorageProvider({ NODE_ENV: 'production' } as NodeJS.ProcessEnv);
+  assert.equal(provider.providerName, 'UNAVAILABLE');
+  await assert.rejects(
+    () =>
+      provider.upload({
+        objectKey: 'org/doc/v1',
+        encryptedBuffer: Buffer.from('x'),
+        sha256Plaintext: 'a'.repeat(64),
+        contentType: 'application/pdf',
+      }),
+    /GCS_VAULT_BUCKET|Refusing local ephemeral fallback/i,
+  );
 });

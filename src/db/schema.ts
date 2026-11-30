@@ -128,6 +128,8 @@ export const userSessions = pgTable('user_sessions', {
     .notNull(),
   firebaseUid: text('firebase_uid').notNull(),
   tokenAuthTime: integer('token_auth_time').notNull(),
+  loginEventId: varchar('login_event_id', { length: 64 }),
+  bindingTokenHash: varchar('binding_token_hash', { length: 128 }),
   deviceLabel: text('device_label').notNull().default('Web Browser'),
   ipAddress: varchar('ip_address', { length: 64 }).notNull().default(''),
   userAgent: text('user_agent').notNull().default(''),
@@ -427,7 +429,11 @@ export const vaultDocumentVersions = pgTable('vault_document_versions', {
   sha256Checksum: varchar('sha256_checksum', { length: 64 }).notNull(),
   storageProvider: varchar('storage_provider', { length: 40 }).notNull().default('LOCAL_PRIVATE_ENCRYPTED'),
   storageObjectKey: text('storage_object_key').notNull(),
-  scanStatus: varchar('scan_status', { length: 40 }).notNull().default('EXTERNAL_AV_BLOCKED'),
+  storageGeneration: varchar('storage_generation', { length: 80 }),
+  scanStatus: varchar('scan_status', { length: 40 }).notNull().default('QUARANTINED'),
+  scannerEngine: varchar('scanner_engine', { length: 40 }).notNull().default('NONE_UNPROVISIONED'),
+  scannedAt: timestamp('scanned_at', { withTimezone: true }),
+  scannerEvidenceJson: jsonb('scanner_evidence_json').$type<Record<string, unknown>>(),
   scanNotes: text('scan_notes').notNull().default(''),
   uploadedByUserId: uuid('uploaded_by_user_id').references(() => users.id),
   createdBy: uuid('created_by'),
@@ -631,3 +637,1012 @@ export const vaultDocumentAccessLogsRelations = relations(vaultDocumentAccessLog
     references: [vaultDocuments.id],
   }),
 }));
+
+// ============================================================================
+// V3.0 PART A — AUDIT INTEGRITY CHECKPOINTS (EXTERNAL HMAC VERIFICATION)
+// ============================================================================
+
+export const auditIntegrityCheckpoints = pgTable('audit_integrity_checkpoints', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id'),
+  departmentId: uuid('department_id'),
+  latestAuditId: uuid('latest_audit_id'),
+  latestChainHash: varchar('latest_chain_hash', { length: 128 }).notNull(),
+  chainedCount: integer('chained_count').notNull().default(0),
+  signature: varchar('signature', { length: 128 }).notNull(),
+  keyVersion: varchar('key_version', { length: 80 }).notNull(),
+  backupVerificationRef: text('backup_verification_ref').notNull().default(''),
+  capturedAt: timestamp('captured_at', { withTimezone: true }).defaultNow().notNull(),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('VERIFIED'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// ============================================================================
+// V3.0 PART B — PHASE 3 HRM, ATTENDANCE, ZKTECO K50 & PAYROLL (32 TABLES)
+// ============================================================================
+
+// 1. positions
+export const positions = pgTable('positions', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id').references(() => offices.id),
+  departmentId: uuid('department_id')
+    .references(() => departments.id)
+    .notNull(),
+  code: varchar('code', { length: 40 }).notNull().unique(),
+  titleLo: text('title_lo').notNull(),
+  titleEn: text('title_en').notNull(),
+  gradeLevel: varchar('grade_level', { length: 30 }).notNull().default('G1'),
+  reportsToPositionId: uuid('reports_to_position_id'),
+  headcountBudget: integer('headcount_budget').notNull().default(1),
+  description: text('description').notNull().default(''),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('ACTIVE'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 2. employment_contracts
+export const employmentContracts = pgTable('employment_contracts', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id')
+    .references(() => offices.id)
+    .notNull(),
+  departmentId: uuid('department_id')
+    .references(() => departments.id)
+    .notNull(),
+  employeeId: uuid('employee_id')
+    .references(() => employees.id, { onDelete: 'cascade' })
+    .notNull(),
+  positionId: uuid('position_id').references(() => positions.id),
+  contractNo: varchar('contract_no', { length: 50 }).notNull().unique(),
+  contractType: varchar('contract_type', { length: 30 }).notNull().default('PERMANENT'), // PERMANENT | FIXED_TERM | PROBATION | CONSULTANT
+  startDate: varchar('start_date', { length: 20 }).notNull(),
+  endDate: varchar('end_date', { length: 20 }),
+  probationEndDate: varchar('probation_end_date', { length: 20 }),
+  baseSalaryLak: numeric('base_salary_lak', { precision: 18, scale: 2 }).notNull().default('0.00'),
+  vaultDocumentId: uuid('vault_document_id').references(() => vaultDocuments.id),
+  notes: text('notes').notNull().default(''),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('ACTIVE'), // DRAFT | ACTIVE | EXPIRING_SOON | EXPIRED | TERMINATED | RENEWED
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 3. employee_private_profiles (Strictly field-level restricted; IT Admin blocked)
+export const employeePrivateProfiles = pgTable('employee_private_profiles', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id').references(() => offices.id),
+  departmentId: uuid('department_id').references(() => departments.id),
+  employeeId: uuid('employee_id')
+    .references(() => employees.id, { onDelete: 'cascade' })
+    .notNull()
+    .unique(),
+  dateOfBirth: varchar('date_of_birth', { length: 20 }),
+  gender: varchar('gender', { length: 20 }).notNull().default('UNSPECIFIED'),
+  nationality: varchar('nationality', { length: 60 }).notNull().default('Lao'),
+  nationalIdEncrypted: text('national_id_encrypted'),
+  passportNoEncrypted: text('passport_no_encrypted'),
+  socialSecurityNo: varchar('social_security_no', { length: 60 }).notNull().default(''),
+  taxIdentificationNo: varchar('tax_identification_no', { length: 60 }).notNull().default(''),
+  bankName: varchar('bank_name', { length: 120 }).notNull().default(''),
+  bankAccountNoEncrypted: text('bank_account_no_encrypted'),
+  bankAccountLast4: varchar('bank_account_last4', { length: 8 }).notNull().default(''),
+  residentialAddress: text('residential_address').notNull().default(''),
+  emergencyContactName: text('emergency_contact_name').notNull().default(''),
+  emergencyContactRelation: varchar('emergency_contact_relation', { length: 60 }).notNull().default(''),
+  emergencyContactPhone: varchar('emergency_contact_phone', { length: 40 }).notNull().default(''),
+  educationSummary: text('education_summary').notNull().default(''),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('ACTIVE'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 4. attendance_devices (ZKTeco K50 office-local hardware devices)
+export const attendanceDevices = pgTable('attendance_devices', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id')
+    .references(() => offices.id)
+    .notNull(),
+  departmentId: uuid('department_id').references(() => departments.id),
+  deviceCode: varchar('device_code', { length: 40 }).notNull().unique(),
+  deviceName: text('device_name').notNull(),
+  model: varchar('model', { length: 60 }).notNull().default('ZKTeco K50'),
+  serialNumber: varchar('serial_number', { length: 80 }).notNull().default(''),
+  lanIpAddress: varchar('lan_ip_address', { length: 64 }).notNull().default(''),
+  lanPort: integer('lan_port').notNull().default(4370),
+  agentEndpointUrl: text('agent_endpoint_url').notNull().default(''),
+  syncMode: varchar('sync_mode', { length: 30 }).notNull().default('LOCAL_AGENT_PUSH'), // LOCAL_AGENT_PUSH | MANUAL_BATCH_IMPORT
+  connectivityStatus: varchar('connectivity_status', { length: 30 }).notNull().default('BLOCKED'), // CONNECTED | BLOCKED | FAILED | OFFLINE
+  lastSyncAt: timestamp('last_sync_at', { withTimezone: true }),
+  lastHeartbeatAt: timestamp('last_heartbeat_at', { withTimezone: true }),
+  lastError: text('last_error').notNull().default(''),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('ACTIVE'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 5. attendance_device_mappings (Maps ZKTeco device user PIN/enrollId -> LHSE employeeId)
+export const attendanceDeviceMappings = pgTable('attendance_device_mappings', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id')
+    .references(() => offices.id)
+    .notNull(),
+  departmentId: uuid('department_id').references(() => departments.id),
+  deviceId: uuid('device_id')
+    .references(() => attendanceDevices.id, { onDelete: 'cascade' })
+    .notNull(),
+  employeeId: uuid('employee_id')
+    .references(() => employees.id, { onDelete: 'cascade' })
+    .notNull(),
+  deviceUserPin: varchar('device_user_pin', { length: 60 }).notNull(),
+  cardNumber: varchar('card_number', { length: 60 }).notNull().default(''),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('ACTIVE'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 6. attendance_import_batches
+export const attendanceImportBatches = pgTable('attendance_import_batches', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id')
+    .references(() => offices.id)
+    .notNull(),
+  departmentId: uuid('department_id').references(() => departments.id),
+  deviceId: uuid('device_id').references(() => attendanceDevices.id),
+  batchCode: varchar('batch_code', { length: 50 }).notNull().unique(),
+  sourceType: varchar('source_type', { length: 40 }).notNull().default('ZKTECO_AGENT'), // ZKTECO_AGENT | CSV_UPLOAD | SYNTHETIC_TEST
+  totalRows: integer('total_rows').notNull().default(0),
+  importedRows: integer('imported_rows').notNull().default(0),
+  duplicateRows: integer('duplicate_rows').notNull().default(0),
+  unmappedRows: integer('unmapped_rows').notNull().default(0),
+  errorRows: integer('error_rows').notNull().default(0),
+  summaryJson: jsonb('summary_json').$type<Record<string, unknown>>(),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('COMPLETED'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 7. attendance_raw_events (Immutable raw punch logs — never overwritten; deduplicated by sourceEventUid)
+export const attendanceRawEvents = pgTable('attendance_raw_events', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id')
+    .references(() => offices.id)
+    .notNull(),
+  departmentId: uuid('department_id').references(() => departments.id),
+  deviceId: uuid('device_id').references(() => attendanceDevices.id),
+  batchId: uuid('batch_id').references(() => attendanceImportBatches.id),
+  employeeId: uuid('employee_id').references(() => employees.id),
+  deviceUserPin: varchar('device_user_pin', { length: 60 }).notNull(),
+  sourceEventUid: varchar('source_event_uid', { length: 160 }).notNull().unique(),
+  punchTimestamp: timestamp('punch_timestamp', { withTimezone: true }).notNull(),
+  punchType: varchar('punch_type', { length: 20 }).notNull().default('CHECK_IN'), // CHECK_IN | CHECK_OUT | BREAK_OUT | BREAK_IN | OT_IN | OT_OUT
+  verifyMethod: varchar('verify_method', { length: 30 }).notNull().default('FINGERPRINT'), // FINGERPRINT | FACE | CARD | PIN | WEB_PORTAL
+  rawPayloadJson: jsonb('raw_payload_json').$type<Record<string, unknown>>(),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('RECORDED'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 8. shift_definitions
+export const shiftDefinitions = pgTable('shift_definitions', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id').references(() => offices.id),
+  departmentId: uuid('department_id').references(() => departments.id),
+  code: varchar('code', { length: 30 }).notNull().unique(),
+  nameLo: text('name_lo').notNull(),
+  nameEn: text('name_en').notNull(),
+  startTime: varchar('start_time', { length: 10 }).notNull(), // HH:mm in Asia/Vientiane
+  endTime: varchar('end_time', { length: 10 }).notNull(), // HH:mm (may be < startTime for overnight)
+  isOvernight: boolean('is_overnight').notNull().default(false),
+  breakMinutes: integer('break_minutes').notNull().default(60),
+  graceLateMinutes: integer('grace_late_minutes').notNull().default(15),
+  graceEarlyLeaveMinutes: integer('grace_early_leave_minutes').notNull().default(10),
+  standardWorkMinutes: integer('standard_work_minutes').notNull().default(480),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('ACTIVE'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 9. shift_assignments
+export const shiftAssignments = pgTable('shift_assignments', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id')
+    .references(() => offices.id)
+    .notNull(),
+  departmentId: uuid('department_id')
+    .references(() => departments.id)
+    .notNull(),
+  employeeId: uuid('employee_id')
+    .references(() => employees.id, { onDelete: 'cascade' })
+    .notNull(),
+  shiftId: uuid('shift_id')
+    .references(() => shiftDefinitions.id)
+    .notNull(),
+  effectiveFrom: varchar('effective_from', { length: 20 }).notNull(),
+  effectiveTo: varchar('effective_to', { length: 20 }),
+  workDaysMask: varchar('work_days_mask', { length: 30 }).notNull().default('MON,TUE,WED,THU,FRI'),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('ACTIVE'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 10. attendance_daily_records
+export const attendanceDailyRecords = pgTable('attendance_daily_records', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id')
+    .references(() => offices.id)
+    .notNull(),
+  departmentId: uuid('department_id')
+    .references(() => departments.id)
+    .notNull(),
+  employeeId: uuid('employee_id')
+    .references(() => employees.id, { onDelete: 'cascade' })
+    .notNull(),
+  shiftId: uuid('shift_id').references(() => shiftDefinitions.id),
+  workDate: varchar('work_date', { length: 20 }).notNull(), // YYYY-MM-DD (Asia/Vientiane)
+  firstCheckInAt: timestamp('first_check_in_at', { withTimezone: true }),
+  lastCheckOutAt: timestamp('last_check_out_at', { withTimezone: true }),
+  workedMinutes: integer('worked_minutes').notNull().default(0),
+  lateMinutes: integer('late_minutes').notNull().default(0),
+  earlyLeaveMinutes: integer('early_leave_minutes').notNull().default(0),
+  overtimeMinutes: integer('overtime_minutes').notNull().default(0),
+  attendanceState: varchar('attendance_state', { length: 30 }).notNull().default('PRESENT'), // PRESENT | LATE | EARLY_LEAVE | MISSING_CHECKOUT | ABSENT | ON_LEAVE | HOLIDAY | BUSINESS_TRIP
+  sourceSummary: varchar('source_summary', { length: 60 }).notNull().default('ZKTECO'),
+  isAdjusted: boolean('is_adjusted').notNull().default(false),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('RECORDED'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 11. attendance_adjustments (Auditable adjustments — raw events remain immutable)
+export const attendanceAdjustments = pgTable('attendance_adjustments', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id')
+    .references(() => offices.id)
+    .notNull(),
+  departmentId: uuid('department_id')
+    .references(() => departments.id)
+    .notNull(),
+  dailyRecordId: uuid('daily_record_id')
+    .references(() => attendanceDailyRecords.id, { onDelete: 'cascade' })
+    .notNull(),
+  employeeId: uuid('employee_id')
+    .references(() => employees.id)
+    .notNull(),
+  adjustedCheckInAt: timestamp('adjusted_check_in_at', { withTimezone: true }),
+  adjustedCheckOutAt: timestamp('adjusted_check_out_at', { withTimezone: true }),
+  adjustedState: varchar('adjusted_state', { length: 30 }).notNull(),
+  reason: text('reason').notNull(),
+  approvedByUserId: uuid('approved_by_user_id').references(() => users.id),
+  approvedAt: timestamp('approved_at', { withTimezone: true }),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('APPLIED'), // PENDING | APPLIED | REJECTED
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 12. holiday_calendars
+export const holidayCalendars = pgTable('holiday_calendars', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id').references(() => offices.id),
+  departmentId: uuid('department_id'),
+  holidayDate: varchar('holiday_date', { length: 20 }).notNull(),
+  year: integer('year').notNull(),
+  nameLo: text('name_lo').notNull(),
+  nameEn: text('name_en').notNull(),
+  isPaidHoliday: boolean('is_paid_holiday').notNull().default(true),
+  isNational: boolean('is_national').notNull().default(true),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('ACTIVE'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 13. leave_types
+export const leaveTypes = pgTable('leave_types', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id'),
+  departmentId: uuid('department_id'),
+  code: varchar('code', { length: 30 }).notNull().unique(),
+  nameLo: text('name_lo').notNull(),
+  nameEn: text('name_en').notNull(),
+  isPaid: boolean('is_paid').notNull().default(true),
+  requiresAttachment: boolean('requires_attachment').notNull().default(false),
+  allowHalfDay: boolean('allow_half_day').notNull().default(true),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('ACTIVE'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 14. leave_policies (Configurable effective-dated policies — NO hardcoded legal entitlements)
+export const leavePolicies = pgTable('leave_policies', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id').references(() => offices.id),
+  departmentId: uuid('department_id').references(() => departments.id),
+  leaveTypeId: uuid('leave_type_id')
+    .references(() => leaveTypes.id, { onDelete: 'cascade' })
+    .notNull(),
+  policyNameLo: text('policy_name_lo').notNull(),
+  policyNameEn: text('policy_name_en').notNull(),
+  effectiveFrom: varchar('effective_from', { length: 20 }).notNull(),
+  effectiveTo: varchar('effective_to', { length: 20 }),
+  annualEntitlementDays: numeric('annual_entitlement_days', { precision: 6, scale: 2 }).notNull().default('0.00'),
+  accrualMethod: varchar('accrual_method', { length: 30 }).notNull().default('ANNUAL_UPFRONT'), // ANNUAL_UPFRONT | MONTHLY_ACCRUAL | PER_EVENT
+  maxCarryForwardDays: numeric('max_carry_forward_days', { precision: 6, scale: 2 }).notNull().default('0.00'),
+  minNoticeDays: integer('min_notice_days').notNull().default(0),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('ACTIVE'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 15. leave_balances
+export const leaveBalances = pgTable('leave_balances', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id')
+    .references(() => offices.id)
+    .notNull(),
+  departmentId: uuid('department_id')
+    .references(() => departments.id)
+    .notNull(),
+  employeeId: uuid('employee_id')
+    .references(() => employees.id, { onDelete: 'cascade' })
+    .notNull(),
+  leaveTypeId: uuid('leave_type_id')
+    .references(() => leaveTypes.id)
+    .notNull(),
+  leaveYear: integer('leave_year').notNull(),
+  entitledDays: numeric('entitled_days', { precision: 6, scale: 2 }).notNull().default('0.00'),
+  carriedForwardDays: numeric('carried_forward_days', { precision: 6, scale: 2 }).notNull().default('0.00'),
+  usedDays: numeric('used_days', { precision: 6, scale: 2 }).notNull().default('0.00'),
+  pendingDays: numeric('pending_days', { precision: 6, scale: 2 }).notNull().default('0.00'),
+  remainingDays: numeric('remaining_days', { precision: 6, scale: 2 }).notNull().default('0.00'),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('ACTIVE'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 16. leave_requests
+export const leaveRequests = pgTable('leave_requests', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id')
+    .references(() => offices.id)
+    .notNull(),
+  departmentId: uuid('department_id')
+    .references(() => departments.id)
+    .notNull(),
+  requestCode: varchar('request_code', { length: 40 }).notNull().unique(),
+  employeeId: uuid('employee_id')
+    .references(() => employees.id, { onDelete: 'cascade' })
+    .notNull(),
+  requesterUserId: uuid('requester_user_id').references(() => users.id),
+  leaveTypeId: uuid('leave_type_id')
+    .references(() => leaveTypes.id)
+    .notNull(),
+  workflowRequestId: uuid('workflow_request_id').references(() => workflowRequests.id),
+  startDate: varchar('start_date', { length: 20 }).notNull(),
+  endDate: varchar('end_date', { length: 20 }).notNull(),
+  totalDays: numeric('total_days', { precision: 6, scale: 2 }).notNull(),
+  isHalfDay: boolean('is_half_day').notNull().default(false),
+  reason: text('reason').notNull(),
+  attachmentVaultDocId: uuid('attachment_vault_doc_id').references(() => vaultDocuments.id),
+  decisionByUserId: uuid('decision_by_user_id').references(() => users.id),
+  decisionReason: text('decision_reason'),
+  decidedAt: timestamp('decided_at', { withTimezone: true }),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('SUBMITTED'), // DRAFT | SUBMITTED | APPROVED | REJECTED | CANCELLED
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 17. leave_transactions (Append-style ledger of leave accruals, usages, reversals, adjustments)
+export const leaveTransactions = pgTable('leave_transactions', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id').references(() => offices.id),
+  departmentId: uuid('department_id').references(() => departments.id),
+  employeeId: uuid('employee_id')
+    .references(() => employees.id, { onDelete: 'cascade' })
+    .notNull(),
+  leaveTypeId: uuid('leave_type_id')
+    .references(() => leaveTypes.id)
+    .notNull(),
+  leaveRequestId: uuid('leave_request_id').references(() => leaveRequests.id),
+  leaveYear: integer('leave_year').notNull(),
+  txType: varchar('tx_type', { length: 30 }).notNull(), // ACCRUAL | DEDUCTION | REVERSAL | CARRY_FORWARD | MANUAL_ADJUSTMENT
+  deltaDays: numeric('delta_days', { precision: 6, scale: 2 }).notNull(),
+  reason: text('reason').notNull().default(''),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('POSTED'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 18. overtime_requests
+export const overtimeRequests = pgTable('overtime_requests', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id')
+    .references(() => offices.id)
+    .notNull(),
+  departmentId: uuid('department_id')
+    .references(() => departments.id)
+    .notNull(),
+  requestCode: varchar('request_code', { length: 40 }).notNull().unique(),
+  employeeId: uuid('employee_id')
+    .references(() => employees.id, { onDelete: 'cascade' })
+    .notNull(),
+  requesterUserId: uuid('requester_user_id').references(() => users.id),
+  workflowRequestId: uuid('workflow_request_id').references(() => workflowRequests.id),
+  workDate: varchar('work_date', { length: 20 }).notNull(),
+  startTime: varchar('start_time', { length: 10 }).notNull(),
+  endTime: varchar('end_time', { length: 10 }).notNull(),
+  requestedHours: numeric('requested_hours', { precision: 6, scale: 2 }).notNull(),
+  rateCategory: varchar('rate_category', { length: 40 }).notNull().default('WEEKDAY_OT'), // Configurable categories: WEEKDAY_OT | WEEKEND_OT | HOLIDAY_OT | NIGHT_OT
+  rateMultiplier: numeric('rate_multiplier', { precision: 5, scale: 2 }).notNull().default('1.50'),
+  reason: text('reason').notNull(),
+  decisionByUserId: uuid('decision_by_user_id').references(() => users.id),
+  decisionReason: text('decision_reason'),
+  decidedAt: timestamp('decided_at', { withTimezone: true }),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('SUBMITTED'), // SUBMITTED | APPROVED | VERIFIED | REJECTED | CANCELLED
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 19. overtime_records (Verified & attendance-reconciled OT eligible for payroll)
+export const overtimeRecords = pgTable('overtime_records', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id')
+    .references(() => offices.id)
+    .notNull(),
+  departmentId: uuid('department_id')
+    .references(() => departments.id)
+    .notNull(),
+  overtimeRequestId: uuid('overtime_request_id')
+    .references(() => overtimeRequests.id, { onDelete: 'cascade' })
+    .notNull()
+    .unique(),
+  employeeId: uuid('employee_id')
+    .references(() => employees.id)
+    .notNull(),
+  dailyRecordId: uuid('daily_record_id').references(() => attendanceDailyRecords.id),
+  workDate: varchar('work_date', { length: 20 }).notNull(),
+  approvedHours: numeric('approved_hours', { precision: 6, scale: 2 }).notNull(),
+  actualAttendanceOtHours: numeric('actual_attendance_ot_hours', { precision: 6, scale: 2 }).notNull().default('0.00'),
+  verifiedHours: numeric('verified_hours', { precision: 6, scale: 2 }).notNull(),
+  rateCategory: varchar('rate_category', { length: 40 }).notNull(),
+  rateMultiplier: numeric('rate_multiplier', { precision: 5, scale: 2 }).notNull(),
+  verifiedByUserId: uuid('verified_by_user_id').references(() => users.id),
+  verifiedAt: timestamp('verified_at', { withTimezone: true }),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('VERIFIED'), // VERIFIED | PAID_IN_PAYROLL | VOIDED
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 20. salary_structures (Effective-dated employee compensation baseline)
+export const salaryStructures = pgTable('salary_structures', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id')
+    .references(() => offices.id)
+    .notNull(),
+  departmentId: uuid('department_id')
+    .references(() => departments.id)
+    .notNull(),
+  employeeId: uuid('employee_id')
+    .references(() => employees.id, { onDelete: 'cascade' })
+    .notNull(),
+  effectiveFrom: varchar('effective_from', { length: 20 }).notNull(),
+  effectiveTo: varchar('effective_to', { length: 20 }),
+  baseSalaryLak: numeric('base_salary_lak', { precision: 18, scale: 2 }).notNull(),
+  currency: varchar('currency', { length: 10 }).notNull().default('LAK'),
+  payFrequency: varchar('pay_frequency', { length: 20 }).notNull().default('MONTHLY'),
+  workingDaysPerMonth: integer('working_days_per_month').notNull().default(22),
+  workingHoursPerDay: numeric('working_hours_per_day', { precision: 4, scale: 2 }).notNull().default('8.00'),
+  ssoCapLak: numeric('sso_cap_lak', { precision: 18, scale: 2 }).notNull().default('4500000.00'),
+  ssoEmployeeRatePercent: numeric('sso_employee_rate_percent', { precision: 5, scale: 2 }).notNull().default('5.50'),
+  ssoEmployerRatePercent: numeric('sso_employer_rate_percent', { precision: 5, scale: 2 }).notNull().default('6.00'),
+  isCurrent: boolean('is_current').notNull().default(true),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('ACTIVE'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 21. salary_components (Configurable allowances, bonuses, deductions per salary structure)
+export const salaryComponents = pgTable('salary_components', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id').references(() => offices.id),
+  departmentId: uuid('department_id').references(() => departments.id),
+  salaryStructureId: uuid('salary_structure_id')
+    .references(() => salaryStructures.id, { onDelete: 'cascade' })
+    .notNull(),
+  componentCode: varchar('component_code', { length: 40 }).notNull(),
+  nameLo: text('name_lo').notNull(),
+  nameEn: text('name_en').notNull(),
+  componentType: varchar('component_type', { length: 20 }).notNull(), // ALLOWANCE | BONUS | DEDUCTION
+  amountLak: numeric('amount_lak', { precision: 18, scale: 2 }).notNull().default('0.00'),
+  isTaxable: boolean('is_taxable').notNull().default(true),
+  isSsoEligible: boolean('is_sso_eligible').notNull().default(false),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('ACTIVE'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 22. payroll_periods
+export const payrollPeriods = pgTable('payroll_periods', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id').references(() => offices.id),
+  departmentId: uuid('department_id'),
+  periodCode: varchar('period_code', { length: 20 }).notNull().unique(), // e.g., 2026-11
+  periodYear: integer('period_year').notNull(),
+  periodMonth: integer('period_month').notNull(),
+  startDate: varchar('start_date', { length: 20 }).notNull(),
+  endDate: varchar('end_date', { length: 20 }).notNull(),
+  cutoffDate: varchar('cutoff_date', { length: 20 }).notNull(),
+  payDate: varchar('pay_date', { length: 20 }).notNull(),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('OPEN'), // OPEN | LOCKED | CLOSED
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 23. payroll_runs (7-state lifecycle: DRAFT -> CALCULATED -> HR_REVIEWED -> FINANCE_REVIEWED -> APPROVED -> FINALIZED -> PAID)
+export const payrollRuns = pgTable('payroll_runs', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id').references(() => offices.id),
+  departmentId: uuid('department_id').references(() => departments.id),
+  payrollPeriodId: uuid('payroll_period_id')
+    .references(() => payrollPeriods.id)
+    .notNull(),
+  runCode: varchar('run_code', { length: 40 }).notNull().unique(),
+  idempotencyKey: varchar('idempotency_key', { length: 120 }).notNull().unique(),
+  employeeCount: integer('employee_count').notNull().default(0),
+  totalGrossLak: numeric('total_gross_lak', { precision: 18, scale: 2 }).notNull().default('0.00'),
+  totalDeductionsLak: numeric('total_deductions_lak', { precision: 18, scale: 2 }).notNull().default('0.00'),
+  totalTaxLak: numeric('total_tax_lak', { precision: 18, scale: 2 }).notNull().default('0.00'),
+  totalSsoEmployeeLak: numeric('total_sso_employee_lak', { precision: 18, scale: 2 }).notNull().default('0.00'),
+  totalSsoEmployerLak: numeric('total_sso_employer_lak', { precision: 18, scale: 2 }).notNull().default('0.00'),
+  totalNetLak: numeric('total_net_lak', { precision: 18, scale: 2 }).notNull().default('0.00'),
+  taxPolicySnapshotJson: jsonb('tax_policy_snapshot_json').$type<Record<string, unknown>>(),
+  createdByUserId: uuid('created_by_user_id').references(() => users.id),
+  hrReviewedByUserId: uuid('hr_reviewed_by_user_id').references(() => users.id),
+  hrReviewedAt: timestamp('hr_reviewed_at', { withTimezone: true }),
+  financeReviewedByUserId: uuid('finance_reviewed_by_user_id').references(() => users.id),
+  financeReviewedAt: timestamp('finance_reviewed_at', { withTimezone: true }),
+  approvedByUserId: uuid('approved_by_user_id').references(() => users.id),
+  approvedAt: timestamp('approved_at', { withTimezone: true }),
+  finalizedByUserId: uuid('finalized_by_user_id').references(() => users.id),
+  finalizedAt: timestamp('finalized_at', { withTimezone: true }),
+  paidByUserId: uuid('paid_by_user_id').references(() => users.id),
+  paidAt: timestamp('paid_at', { withTimezone: true }),
+  financeJournalPayloadJson: jsonb('finance_journal_payload_json').$type<Record<string, unknown>>(),
+  notes: text('notes').notNull().default(''),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('DRAFT'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 24. payroll_items (Per-employee payslip line inside a payroll run)
+export const payrollItems = pgTable('payroll_items', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id')
+    .references(() => offices.id)
+    .notNull(),
+  departmentId: uuid('department_id')
+    .references(() => departments.id)
+    .notNull(),
+  payrollRunId: uuid('payroll_run_id')
+    .references(() => payrollRuns.id, { onDelete: 'cascade' })
+    .notNull(),
+  employeeId: uuid('employee_id')
+    .references(() => employees.id)
+    .notNull(),
+  payslipNo: varchar('payslip_no', { length: 50 }).notNull().unique(),
+  baseSalaryLak: numeric('base_salary_lak', { precision: 18, scale: 2 }).notNull().default('0.00'),
+  allowancesLak: numeric('allowances_lak', { precision: 18, scale: 2 }).notNull().default('0.00'),
+  overtimeLak: numeric('overtime_lak', { precision: 18, scale: 2 }).notNull().default('0.00'),
+  bonusLak: numeric('bonus_lak', { precision: 18, scale: 2 }).notNull().default('0.00'),
+  grossPayLak: numeric('gross_pay_lak', { precision: 18, scale: 2 }).notNull().default('0.00'),
+  absenceDeductionLak: numeric('absence_deduction_lak', { precision: 18, scale: 2 }).notNull().default('0.00'),
+  otherDeductionsLak: numeric('other_deductions_lak', { precision: 18, scale: 2 }).notNull().default('0.00'),
+  ssoEmployeeLak: numeric('sso_employee_lak', { precision: 18, scale: 2 }).notNull().default('0.00'),
+  ssoEmployerLak: numeric('sso_employer_lak', { precision: 18, scale: 2 }).notNull().default('0.00'),
+  taxableIncomeLak: numeric('taxable_income_lak', { precision: 18, scale: 2 }).notNull().default('0.00'),
+  incomeTaxLak: numeric('income_tax_lak', { precision: 18, scale: 2 }).notNull().default('0.00'),
+  totalDeductionsLak: numeric('total_deductions_lak', { precision: 18, scale: 2 }).notNull().default('0.00'),
+  netPayLak: numeric('net_pay_lak', { precision: 18, scale: 2 }).notNull().default('0.00'),
+  workedDays: numeric('worked_days', { precision: 5, scale: 2 }).notNull().default('0.00'),
+  unpaidLeaveDays: numeric('unpaid_leave_days', { precision: 5, scale: 2 }).notNull().default('0.00'),
+  verifiedOtHours: numeric('verified_ot_hours', { precision: 6, scale: 2 }).notNull().default('0.00'),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('CALCULATED'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 25. payroll_item_details (Granular breakdown rows per payslip)
+export const payrollItemDetails = pgTable('payroll_item_details', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id').references(() => offices.id),
+  departmentId: uuid('department_id').references(() => departments.id),
+  payrollItemId: uuid('payroll_item_id')
+    .references(() => payrollItems.id, { onDelete: 'cascade' })
+    .notNull(),
+  lineCode: varchar('line_code', { length: 40 }).notNull(),
+  labelLo: text('label_lo').notNull(),
+  labelEn: text('label_en').notNull(),
+  lineType: varchar('line_type', { length: 20 }).notNull(), // EARNING | DEDUCTION | TAX | SSO_EMPLOYEE | SSO_EMPLOYER
+  amountLak: numeric('amount_lak', { precision: 18, scale: 2 }).notNull(),
+  formulaNotes: text('formula_notes').notNull().default(''),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('RECORDED'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 26. payroll_adjustments (Auditable adjustment transactions for finalized/paid runs — never mutates finalized rows)
+export const payrollAdjustments = pgTable('payroll_adjustments', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id')
+    .references(() => offices.id)
+    .notNull(),
+  departmentId: uuid('department_id')
+    .references(() => departments.id)
+    .notNull(),
+  payrollRunId: uuid('payroll_run_id')
+    .references(() => payrollRuns.id, { onDelete: 'cascade' })
+    .notNull(),
+  payrollItemId: uuid('payroll_item_id').references(() => payrollItems.id),
+  employeeId: uuid('employee_id')
+    .references(() => employees.id)
+    .notNull(),
+  adjustmentType: varchar('adjustment_type', { length: 30 }).notNull(), // RETRO_EARNING | RETRO_DEDUCTION | TAX_CORRECTION | BONUS_CORRECTION
+  deltaAmountLak: numeric('delta_amount_lak', { precision: 18, scale: 2 }).notNull(),
+  reason: text('reason').notNull(),
+  appliedInPeriodId: uuid('applied_in_period_id').references(() => payrollPeriods.id),
+  approvedByUserId: uuid('approved_by_user_id').references(() => users.id),
+  approvedAt: timestamp('approved_at', { withTimezone: true }),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('RECORDED'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 27. performance_cycles
+export const performanceCycles = pgTable('performance_cycles', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id').references(() => offices.id),
+  departmentId: uuid('department_id'),
+  cycleCode: varchar('cycle_code', { length: 40 }).notNull().unique(),
+  nameLo: text('name_lo').notNull(),
+  nameEn: text('name_en').notNull(),
+  cycleYear: integer('cycle_year').notNull(),
+  startDate: varchar('start_date', { length: 20 }).notNull(),
+  endDate: varchar('end_date', { length: 20 }).notNull(),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('OPEN'), // DRAFT | OPEN | CLOSED
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 28. performance_evaluations (Human-driven self -> supervisor -> HR review -> employee acknowledgement; no automated AI decisions)
+export const performanceEvaluations = pgTable('performance_evaluations', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id')
+    .references(() => offices.id)
+    .notNull(),
+  departmentId: uuid('department_id')
+    .references(() => departments.id)
+    .notNull(),
+  cycleId: uuid('cycle_id')
+    .references(() => performanceCycles.id, { onDelete: 'cascade' })
+    .notNull(),
+  employeeId: uuid('employee_id')
+    .references(() => employees.id, { onDelete: 'cascade' })
+    .notNull(),
+  evaluatorUserId: uuid('evaluator_user_id').references(() => users.id),
+  kpiGoalsJson: jsonb('kpi_goals_json').$type<Array<{ title: string; weightPercent: number; selfScore: number; managerScore: number }>>().notNull(),
+  selfScore: numeric('self_score', { precision: 5, scale: 2 }),
+  supervisorScore: numeric('supervisor_score', { precision: 5, scale: 2 }),
+  finalScore: numeric('final_score', { precision: 5, scale: 2 }),
+  ratingBand: varchar('rating_band', { length: 30 }).notNull().default('PENDING'),
+  selfAssessmentNotes: text('self_assessment_notes').notNull().default(''),
+  supervisorComments: text('supervisor_comments').notNull().default(''),
+  hrReviewComments: text('hr_review_comments').notNull().default(''),
+  acknowledgedAt: timestamp('acknowledged_at', { withTimezone: true }),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('SELF_ASSESSMENT'), // SELF_ASSESSMENT | SUPERVISOR_REVIEW | HR_REVIEW | ACKNOWLEDGED | COMPLETED
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 29. training_programs
+export const trainingPrograms = pgTable('training_programs', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id').references(() => offices.id),
+  departmentId: uuid('department_id').references(() => departments.id),
+  programCode: varchar('program_code', { length: 40 }).notNull().unique(),
+  titleLo: text('title_lo').notNull(),
+  titleEn: text('title_en').notNull(),
+  provider: text('provider').notNull(),
+  category: varchar('category', { length: 40 }).notNull().default('TECHNICAL'), // TECHNICAL | SAFETY | COMPLIANCE | LEADERSHIP | FINANCE
+  startDate: varchar('start_date', { length: 20 }).notNull(),
+  endDate: varchar('end_date', { length: 20 }).notNull(),
+  durationHours: numeric('duration_hours', { precision: 6, scale: 2 }).notNull().default('8.00'),
+  costPerSeatLak: numeric('cost_per_seat_lak', { precision: 18, scale: 2 }).notNull().default('0.00'),
+  location: text('location').notNull().default('VTE-HQ'),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('SCHEDULED'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 30. training_records
+export const trainingRecords = pgTable('training_records', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id')
+    .references(() => offices.id)
+    .notNull(),
+  departmentId: uuid('department_id')
+    .references(() => departments.id)
+    .notNull(),
+  programId: uuid('program_id')
+    .references(() => trainingPrograms.id, { onDelete: 'cascade' })
+    .notNull(),
+  employeeId: uuid('employee_id')
+    .references(() => employees.id, { onDelete: 'cascade' })
+    .notNull(),
+  completionStatus: varchar('completion_status', { length: 30 }).notNull().default('ENROLLED'), // ENROLLED | IN_PROGRESS | COMPLETED | FAILED | CANCELLED
+  scorePercent: numeric('score_percent', { precision: 5, scale: 2 }),
+  certificateNo: varchar('certificate_no', { length: 80 }).notNull().default(''),
+  certificateVaultDocId: uuid('certificate_vault_doc_id').references(() => vaultDocuments.id),
+  completedDate: varchar('completed_date', { length: 20 }),
+  expiryDate: varchar('expiry_date', { length: 20 }),
+  costLak: numeric('cost_lak', { precision: 18, scale: 2 }).notNull().default('0.00'),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('ACTIVE'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 31. welfare_requests
+export const welfareRequests = pgTable('welfare_requests', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id')
+    .references(() => offices.id)
+    .notNull(),
+  departmentId: uuid('department_id')
+    .references(() => departments.id)
+    .notNull(),
+  requestCode: varchar('request_code', { length: 40 }).notNull().unique(),
+  employeeId: uuid('employee_id')
+    .references(() => employees.id, { onDelete: 'cascade' })
+    .notNull(),
+  requesterUserId: uuid('requester_user_id').references(() => users.id),
+  workflowRequestId: uuid('workflow_request_id').references(() => workflowRequests.id),
+  benefitType: varchar('benefit_type', { length: 40 }).notNull(), // MEDICAL | HOUSING | EDUCATION | EMERGENCY_GRANT | UNIFORM | BEREAVEMENT
+  amountLak: numeric('amount_lak', { precision: 18, scale: 2 }).notNull(),
+  requestDate: varchar('request_date', { length: 20 }).notNull(),
+  description: text('description').notNull(),
+  attachmentVaultDocId: uuid('attachment_vault_doc_id').references(() => vaultDocuments.id),
+  decisionByUserId: uuid('decision_by_user_id').references(() => users.id),
+  decisionReason: text('decision_reason'),
+  decidedAt: timestamp('decided_at', { withTimezone: true }),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('SUBMITTED'), // SUBMITTED | APPROVED | REJECTED | DISBURSED | CANCELLED
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+// 32. business_trip_requests
+export const businessTripRequests = pgTable('business_trip_requests', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id')
+    .references(() => offices.id)
+    .notNull(),
+  departmentId: uuid('department_id')
+    .references(() => departments.id)
+    .notNull(),
+  requestCode: varchar('request_code', { length: 40 }).notNull().unique(),
+  employeeId: uuid('employee_id')
+    .references(() => employees.id, { onDelete: 'cascade' })
+    .notNull(),
+  requesterUserId: uuid('requester_user_id').references(() => users.id),
+  workflowRequestId: uuid('workflow_request_id').references(() => workflowRequests.id),
+  destination: text('destination').notNull(),
+  destinationOfficeId: uuid('destination_office_id').references(() => offices.id),
+  purpose: text('purpose').notNull(),
+  departureDate: varchar('departure_date', { length: 20 }).notNull(),
+  returnDate: varchar('return_date', { length: 20 }).notNull(),
+  estimatedExpenseLak: numeric('estimated_expense_lak', { precision: 18, scale: 2 }).notNull().default('0.00'),
+  actualExpenseLak: numeric('actual_expense_lak', { precision: 18, scale: 2 }),
+  perDiemLak: numeric('per_diem_lak', { precision: 18, scale: 2 }).notNull().default('0.00'),
+  transportMode: varchar('transport_mode', { length: 40 }).notNull().default('COMPANY_VEHICLE'),
+  decisionByUserId: uuid('decision_by_user_id').references(() => users.id),
+  decisionReason: text('decision_reason'),
+  decidedAt: timestamp('decided_at', { withTimezone: true }),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('SUBMITTED'), // SUBMITTED | APPROVED | IN_PROGRESS | COMPLETED | REJECTED | CANCELLED
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+

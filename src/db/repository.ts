@@ -3,6 +3,7 @@ import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   approvalActions,
+  auditIntegrityCheckpoints,
   auditLogs,
   correspondenceRecords,
   departments,
@@ -45,7 +46,12 @@ import {
   encryptSecretEnvelope,
   generateRecoveryCode,
   hashRecoveryCode,
+  SecurityCheckState,
+  signAuditIntegrityCheckpoint,
+  signSessionBindingToken,
+  verifyAuditIntegrityCheckpoint,
   verifyRecoveryCodeHash,
+  verifySessionBindingToken,
 } from '../lib/cryptoEnvelope.ts';
 import { deleteEncryptedPrivateBlob } from '../lib/vaultStorage.ts';
 
@@ -374,35 +380,63 @@ export async function resolveOrCreatePersistentSession(params: {
   user: { id: string; organizationId: string; officeId: string | null; departmentId: string | null };
   firebaseUid: string;
   tokenAuthTime: number;
-  requestedSessionId?: string;
+  sessionBindingToken?: string;
+  legacyRequestedSessionId?: string;
   ipAddress: string;
   userAgent: string;
 }) {
   try {
     const now = new Date();
 
-    // 1. If caller explicitly sent X-LHSE-Session-Id, look up that exact persistent session row
-    if (params.requestedSessionId && UUID_REGEX.test(params.requestedSessionId)) {
-      const [explicit] = await db
+    // 1. V3.0 Hardened HMAC-Signed Session Binding Token: NEVER trust an arbitrary forged client UUID!
+    if (params.sessionBindingToken && params.sessionBindingToken.trim().length > 0) {
+      const verified = verifySessionBindingToken(params.sessionBindingToken, params.user.id);
+      if (!verified.valid || !verified.sessionId || !verified.tokenHash || !UUID_REGEX.test(verified.sessionId)) {
+        const err = new Error('Invalid or forged session binding token. Please sign in again.');
+        (err as Error & { code?: string }).code = 'INVALID_SESSION_BINDING';
+        throw err;
+      }
+
+      const [bound] = await db
         .select()
         .from(userSessions)
-        .where(eq(userSessions.id, params.requestedSessionId))
+        .where(eq(userSessions.id, verified.sessionId))
         .limit(1);
-      if (explicit) {
-        if (explicit.status === 'ACTIVE' && explicit.revokedAt === null && explicit.expiresAt > now) {
-          if (now.getTime() - explicit.lastActivityAt.getTime() > 60_000) {
-            await db
-              .update(userSessions)
-              .set({ lastActivityAt: now, updatedAt: now })
-              .where(eq(userSessions.id, explicit.id));
-          }
-        }
-        return explicit;
+
+      if (!bound || bound.userId !== params.user.id) {
+        const err = new Error('Bound session does not match authenticated account.');
+        (err as Error & { code?: string }).code = 'INVALID_SESSION_BINDING';
+        throw err;
       }
+
+      if (bound.bindingTokenHash && bound.bindingTokenHash !== verified.tokenHash) {
+        const err = new Error('Session binding credential mismatch.');
+        (err as Error & { code?: string }).code = 'INVALID_SESSION_BINDING';
+        throw err;
+      }
+
+      if (bound.status === 'ACTIVE' && bound.revokedAt === null && bound.expiresAt > now) {
+        if (now.getTime() - bound.lastActivityAt.getTime() > 60_000) {
+          await db
+            .update(userSessions)
+            .set({ lastActivityAt: now, updatedAt: now })
+            .where(eq(userSessions.id, bound.id));
+        }
+      }
+      return { session: bound, issuedBindingToken: params.sessionBindingToken.trim() };
     }
 
-    // 2. Otherwise check latest session bound to this exact login event (userId + firebaseUid + tokenAuthTime)
-    // If that session was explicitly revoked (e.g. logout or rotation), return it so replay is rejected!
+    // Reject unauthenticated arbitrary client UUID header attempts (prevents session ID spoofing)
+    if (params.legacyRequestedSessionId && params.legacyRequestedSessionId.trim().length > 0) {
+      const err = new Error('Unsigned session identifier header is rejected. Server-signed session binding token required.');
+      (err as Error & { code?: string }).code = 'INVALID_SESSION_BINDING';
+      throw err;
+    }
+
+    // 2. First authenticated request for a browser/device login: check if an existing session matches
+    //    this exact login event (userId + firebaseUid + tokenAuthTime + userAgent).
+    //    Different devices/browsers create distinct concurrent sessions cleanly!
+    const normalizedUa = params.userAgent.slice(0, 240);
     const [latestForAuth] = await db
       .select()
       .from(userSessions)
@@ -411,37 +445,59 @@ export async function resolveOrCreatePersistentSession(params: {
           eq(userSessions.userId, params.user.id),
           eq(userSessions.firebaseUid, params.firebaseUid),
           eq(userSessions.tokenAuthTime, params.tokenAuthTime),
+          eq(userSessions.userAgent, normalizedUa),
         ),
       )
       .orderBy(desc(userSessions.createdAt))
       .limit(1);
 
     if (latestForAuth) {
-      if (latestForAuth.status === 'ACTIVE' && latestForAuth.revokedAt === null && latestForAuth.expiresAt > now) {
-        if (now.getTime() - latestForAuth.lastActivityAt.getTime() > 60_000) {
-          await db
-            .update(userSessions)
-            .set({ lastActivityAt: now, updatedAt: now })
-            .where(eq(userSessions.id, latestForAuth.id));
-        }
+      // If revoked (logout/rotation), return it so replay is rejected by evaluateSessionValidity
+      if (latestForAuth.status !== 'ACTIVE' || latestForAuth.revokedAt !== null) {
+        return { session: latestForAuth, issuedBindingToken: null };
       }
-      return latestForAuth;
+
+      // Issue or refresh server-signed binding token for this active login session
+      const loginEventId = latestForAuth.loginEventId || crypto.randomBytes(12).toString('hex');
+      const signed = signSessionBindingToken(latestForAuth.id, params.user.id, loginEventId);
+      if (!latestForAuth.bindingTokenHash || now.getTime() - latestForAuth.lastActivityAt.getTime() > 60_000) {
+        await db
+          .update(userSessions)
+          .set({
+            loginEventId,
+            bindingTokenHash: signed.tokenHash,
+            lastActivityAt: now,
+            updatedAt: now,
+          })
+          .where(eq(userSessions.id, latestForAuth.id));
+      }
+      return {
+        session: { ...latestForAuth, loginEventId, bindingTokenHash: signed.tokenHash },
+        issuedBindingToken: signed.token,
+      };
     }
 
-    // 3. Create a fresh persistent PostgreSQL session for this authenticated sign-in
+    // 3. Create a fresh persistent PostgreSQL session with server-generated UUID, loginEventId, and HMAC binding token
+    const sessionId = crypto.randomUUID();
+    const loginEventId = crypto.randomBytes(12).toString('hex');
+    const signed = signSessionBindingToken(sessionId, params.user.id, loginEventId);
     const expiresAt = new Date(now.getTime() + SESSION_DEFAULT_TTL_MS);
+
     const [created] = await db
       .insert(userSessions)
       .values({
+        id: sessionId,
         organizationId: params.user.organizationId,
         officeId: params.user.officeId,
         departmentId: params.user.departmentId,
         userId: params.user.id,
         firebaseUid: params.firebaseUid,
         tokenAuthTime: params.tokenAuthTime,
+        loginEventId,
+        bindingTokenHash: signed.tokenHash,
         deviceLabel: deriveDeviceLabel(params.userAgent),
         ipAddress: params.ipAddress.slice(0, 64),
-        userAgent: params.userAgent.slice(0, 240),
+        userAgent: normalizedUa,
         expiresAt,
         lastActivityAt: now,
         mfaVerifiedAt: null,
@@ -455,8 +511,11 @@ export async function resolveOrCreatePersistentSession(params: {
       })
       .returning();
 
-    return created;
+    return { session: created, issuedBindingToken: signed.token };
   } catch (error) {
+    if (error instanceof Error && (error as Error & { code?: string }).code === 'INVALID_SESSION_BINDING') {
+      throw error;
+    }
     wrapDbError('resolveOrCreatePersistentSession', error);
   }
 }
@@ -612,6 +671,9 @@ export async function rotatePersistentSession(
   try {
     const now = new Date();
     const expiresAt = new Date(now.getTime() + SESSION_DEFAULT_TTL_MS);
+    const newSessionId = crypto.randomUUID();
+    const loginEventId = crypto.randomBytes(12).toString('hex');
+    const signed = signSessionBindingToken(newSessionId, actor.id, loginEventId);
 
     const newSession = await db.transaction(async (tx) => {
       const [oldSession] = await tx
@@ -637,18 +699,20 @@ export async function rotatePersistentSession(
       const [inserted] = await tx
         .insert(userSessions)
         .values({
+          id: newSessionId,
           organizationId: actor.organizationId,
           officeId: actor.officeId,
           departmentId: actor.departmentId,
           userId: actor.id,
           firebaseUid: actor.uid,
           tokenAuthTime,
+          loginEventId,
+          bindingTokenHash: signed.tokenHash,
           deviceLabel: deriveDeviceLabel(userAgent),
           ipAddress: ipAddress.slice(0, 64),
           userAgent: userAgent.slice(0, 240),
           expiresAt,
           lastActivityAt: now,
-          // Preserve session-bound MFA verification timestamp on voluntary rotation (but require fresh step-up if expired)
           mfaVerifiedAt: oldSession?.mfaVerifiedAt ?? null,
           mfaMethod: oldSession?.mfaMethod ?? 'NONE',
           stepUpVerifiedAt: oldSession?.stepUpVerifiedAt ?? null,
@@ -679,7 +743,7 @@ export async function rotatePersistentSession(
       metadataJson: { previousSessionId: currentSessionId, correlationId },
     });
 
-    return newSession;
+    return { session: newSession, issuedBindingToken: signed.token };
   } catch (error) {
     wrapDbError('rotatePersistentSession', error);
   }
@@ -2826,7 +2890,11 @@ export async function createVaultDocumentWithBinary(
     sha256Checksum: string;
     storageProvider: string;
     storageObjectKey: string;
+    storageGeneration?: string | null;
     scanStatus: string;
+    scannerEngine?: string;
+    scannedAt?: string;
+    scannerEvidenceJson?: Record<string, unknown>;
     scanNotes: string;
     description: string;
     retentionUntil: string | null;
@@ -2836,6 +2904,7 @@ export async function createVaultDocumentWithBinary(
 ) {
   try {
     const docCode = `DOC-${new Date().getFullYear()}-${String(Date.now()).slice(-5)}`;
+    const docInitialStatus = data.scanStatus === 'CLEAN' ? 'ACTIVE' : 'QUARANTINED';
     const created = await db.transaction(async (tx) => {
       const [doc] = await tx
         .insert(vaultDocuments)
@@ -2856,6 +2925,7 @@ export async function createVaultDocumentWithBinary(
           storageProvider: data.storageProvider,
           storageObjectKey: data.storageObjectKey,
           scanStatus: data.scanStatus,
+          quarantineReason: data.scanStatus === 'CLEAN' ? null : data.scanNotes,
           currentVersionNumber: 1,
           description: data.description,
           retentionUntil: data.retentionUntil,
@@ -2863,7 +2933,7 @@ export async function createVaultDocumentWithBinary(
           ownerName: actor.displayName,
           createdBy: actor.id,
           updatedBy: actor.id,
-          status: 'ACTIVE',
+          status: docInitialStatus,
         })
         .returning();
 
@@ -2880,7 +2950,11 @@ export async function createVaultDocumentWithBinary(
         sha256Checksum: data.sha256Checksum,
         storageProvider: data.storageProvider,
         storageObjectKey: data.storageObjectKey,
+        storageGeneration: data.storageGeneration ?? null,
         scanStatus: data.scanStatus,
+        scannerEngine: data.scannerEngine ?? 'NONE_UNPROVISIONED',
+        scannedAt: data.scannedAt ? new Date(data.scannedAt) : new Date(),
+        scannerEvidenceJson: data.scannerEvidenceJson ?? null,
         scanNotes: data.scanNotes,
         uploadedByUserId: actor.id,
         createdBy: actor.id,
@@ -2949,7 +3023,11 @@ export async function addVaultDocumentVersion(
     sha256Checksum: string;
     storageProvider: string;
     storageObjectKey: string;
+    storageGeneration?: string | null;
     scanStatus: string;
+    scannerEngine?: string;
+    scannedAt?: string;
+    scannerEvidenceJson?: Record<string, unknown>;
     scanNotes: string;
     ipAddress: string;
     correlationId: string;
@@ -2976,7 +3054,11 @@ export async function addVaultDocumentVersion(
           sha256Checksum: data.sha256Checksum,
           storageProvider: data.storageProvider,
           storageObjectKey: data.storageObjectKey,
+          storageGeneration: data.storageGeneration ?? null,
           scanStatus: data.scanStatus,
+          scannerEngine: data.scannerEngine ?? 'NONE_UNPROVISIONED',
+          scannedAt: data.scannedAt ? new Date(data.scannedAt) : new Date(),
+          scannerEvidenceJson: data.scannerEvidenceJson ?? null,
           scanNotes: data.scanNotes,
           uploadedByUserId: actor.id,
           createdBy: actor.id,
@@ -2995,6 +3077,8 @@ export async function addVaultDocumentVersion(
           storageProvider: data.storageProvider,
           storageObjectKey: data.storageObjectKey,
           scanStatus: data.scanStatus,
+          status: data.scanStatus === 'CLEAN' ? 'ACTIVE' : 'QUARANTINED',
+          quarantineReason: data.scanStatus === 'CLEAN' ? null : data.scanNotes,
           currentVersionNumber: nextVersionNumber,
           updatedBy: actor.id,
           updatedAt: new Date(),
@@ -3150,12 +3234,28 @@ export async function quarantineOrReleaseVaultDocument(
   params: { quarantine: boolean; reason: string; ipAddress: string; correlationId: string },
 ) {
   try {
+    const [existing] = await db.select().from(vaultDocuments).where(eq(vaultDocuments.id, id)).limit(1);
+    if (!existing) return null;
+
+    if (!params.quarantine && existing.scanStatus === 'INFECTED') {
+      const err = new Error('Infected documents cannot be released from quarantine.');
+      (err as Error & { code?: string }).code = 'VAULT_INFECTED_RELEASE_BLOCKED';
+      throw err;
+    }
+
+    const latestVer = await getVaultDocumentVersion(id, existing.currentVersionNumber);
+    const verifiedClean = latestVer?.scanStatus === 'CLEAN';
+
     const [updated] = await db
       .update(vaultDocuments)
       .set({
-        status: params.quarantine ? 'QUARANTINED' : 'ACTIVE',
-        scanStatus: params.quarantine ? 'QUARANTINED' : 'CLEAN_STATIC_CHECKS',
-        quarantineReason: params.quarantine ? params.reason : null,
+        status: params.quarantine ? 'QUARANTINED' : verifiedClean ? 'ACTIVE' : 'QUARANTINED',
+        scanStatus: params.quarantine ? 'QUARANTINED' : verifiedClean ? 'CLEAN' : existing.scanStatus,
+        quarantineReason: params.quarantine
+          ? params.reason
+          : verifiedClean
+            ? null
+            : 'External AV verification (CLEAN) is still required before download.',
         updatedBy: actor.id,
         updatedAt: new Date(),
         version: sql`${vaultDocuments.version} + 1`,
@@ -3647,3 +3747,183 @@ export async function markAllNotificationsRead(userId: string) {
     wrapDbError('markAllNotificationsRead', error);
   }
 }
+
+// --- V3.0 Part A: Live Audit Database Role Separation Inspection & Signed Checkpoints ---
+
+export interface AuditDbRoleInspection {
+  runtimeRole: string;
+  expectedRuntimeRole: string;
+  auditTableOwner: string;
+  runtimeIsOwner: boolean;
+  canUpdateAuditLogs: boolean;
+  canDeleteAuditLogs: boolean;
+  canUpdateSecurityEvents: boolean;
+  canDeleteSecurityEvents: boolean;
+  immutableTriggersInstalled: boolean;
+  trueDbImmutabilityEnforced: boolean;
+  status: SecurityCheckState;
+  detail: string;
+  checkedAt: string;
+}
+
+export async function inspectAuditDbRoleSeparation(): Promise<AuditDbRoleInspection> {
+  const checkedAt = new Date().toISOString();
+  const expectedRuntimeRole = (process.env.DB_EXPECTED_RUNTIME_ROLE || 'lhse_app_runtime').trim();
+  try {
+    const result = await db.execute(sql`
+      SELECT
+        current_user::text AS runtime_role,
+        COALESCE((SELECT tableowner::text FROM pg_tables WHERE schemaname = 'public' AND tablename = 'audit_logs'), 'unknown') AS audit_owner,
+        has_table_privilege(current_user, 'audit_logs', 'UPDATE') AS can_update_audit,
+        has_table_privilege(current_user, 'audit_logs', 'DELETE') AS can_delete_audit,
+        has_table_privilege(current_user, 'security_events', 'UPDATE') AS can_update_sec,
+        has_table_privilege(current_user, 'security_events', 'DELETE') AS can_delete_sec,
+        EXISTS(
+          SELECT 1 FROM pg_trigger t
+          JOIN pg_class c ON t.tgrelid = c.oid
+          WHERE c.relname = 'audit_logs' AND t.tgname = 'trg_audit_logs_immutable' AND NOT t.tgisinternal
+        ) AS has_immutable_trigger
+    `);
+
+    const row = (result.rows?.[0] ?? {}) as Record<string, unknown>;
+    const runtimeRole = String(row.runtime_role || 'unknown');
+    const auditTableOwner = String(row.audit_owner || 'unknown');
+    const runtimeIsOwner = runtimeRole === auditTableOwner;
+    const canUpdateAuditLogs = Boolean(row.can_update_audit);
+    const canDeleteAuditLogs = Boolean(row.can_delete_audit);
+    const canUpdateSecurityEvents = Boolean(row.can_update_sec);
+    const canDeleteSecurityEvents = Boolean(row.can_delete_sec);
+    const immutableTriggersInstalled = Boolean(row.has_immutable_trigger);
+
+    const trueDbImmutabilityEnforced =
+      !runtimeIsOwner &&
+      !canUpdateAuditLogs &&
+      !canDeleteAuditLogs &&
+      !canUpdateSecurityEvents &&
+      !canDeleteSecurityEvents;
+
+    let status: SecurityCheckState = 'BLOCKED';
+    let detail =
+      `Connected PostgreSQL runtime role "${runtimeRole}" still owns audit_logs or holds UPDATE/DELETE privileges. ` +
+      `Run migrations/0003_audit_roles_provision.sql as DBA and switch runtime connection to "${expectedRuntimeRole}".`;
+
+    if (trueDbImmutabilityEnforced && immutableTriggersInstalled) {
+      status = 'VERIFIED';
+      detail = `Non-owner role "${runtimeRole}" verified append-only (NO UPDATE/DELETE on audit_logs & security_events) with immutability triggers active.`;
+    } else if (trueDbImmutabilityEnforced || immutableTriggersInstalled) {
+      status = 'PARTIAL';
+      detail = `Partial database audit protection on role "${runtimeRole}" (nonOwner=${!runtimeIsOwner}, triggers=${immutableTriggersInstalled}).`;
+    }
+
+    return {
+      runtimeRole,
+      expectedRuntimeRole,
+      auditTableOwner,
+      runtimeIsOwner,
+      canUpdateAuditLogs,
+      canDeleteAuditLogs,
+      canUpdateSecurityEvents,
+      canDeleteSecurityEvents,
+      immutableTriggersInstalled,
+      trueDbImmutabilityEnforced,
+      status,
+      detail,
+      checkedAt,
+    };
+  } catch (error) {
+    return {
+      runtimeRole: 'unknown',
+      expectedRuntimeRole,
+      auditTableOwner: 'unknown',
+      runtimeIsOwner: true,
+      canUpdateAuditLogs: true,
+      canDeleteAuditLogs: true,
+      canUpdateSecurityEvents: true,
+      canDeleteSecurityEvents: true,
+      immutableTriggersInstalled: false,
+      trueDbImmutabilityEnforced: false,
+      status: 'FAILED',
+      detail: `Failed to inspect PostgreSQL audit privileges: ${error instanceof Error ? error.message.slice(0, 120) : 'query error'}`,
+      checkedAt,
+    };
+  }
+}
+
+export async function createAuditIntegrityCheckpoint(
+  actor: { id: string; email: string; roleCode: string; organizationId: string },
+  backupVerificationRef = '',
+) {
+  try {
+    const chainCheck = await verifyAuditChainInDb();
+    const [latestRow] = await db
+      .select({ id: auditLogs.id, metadataJson: auditLogs.metadataJson })
+      .from(auditLogs)
+      .where(eq(auditLogs.organizationId, actor.organizationId))
+      .orderBy(desc(auditLogs.createdAt))
+      .limit(1);
+
+    const latestChainHash =
+      typeof latestRow?.metadataJson?.chainHash === 'string'
+        ? latestRow.metadataJson.chainHash
+        : 'GENESIS';
+    const capturedAtIso = new Date().toISOString();
+
+    const signed = signAuditIntegrityCheckpoint({
+      organizationId: actor.organizationId,
+      latestAuditId: latestRow?.id ?? null,
+      latestChainHash,
+      chainedCount: chainCheck.chainedCount,
+      capturedAt: capturedAtIso,
+    });
+
+    const [created] = await db
+      .insert(auditIntegrityCheckpoints)
+      .values({
+        organizationId: actor.organizationId,
+        latestAuditId: latestRow?.id ?? null,
+        latestChainHash,
+        chainedCount: chainCheck.chainedCount,
+        signature: signed.signature,
+        keyVersion: signed.keyVersion,
+        backupVerificationRef: backupVerificationRef.slice(0, 240),
+        capturedAt: new Date(capturedAtIso),
+        createdBy: actor.id,
+        updatedBy: actor.id,
+        status: chainCheck.valid ? 'VERIFIED' : 'FAILED',
+      })
+      .returning();
+
+    return { checkpoint: created, chainVerification: chainCheck };
+  } catch (error) {
+    wrapDbError('createAuditIntegrityCheckpoint', error);
+  }
+}
+
+export async function listAuditIntegrityCheckpoints(limit = 20) {
+  try {
+    const org = await getPrimaryOrganization();
+    const rows = await db
+      .select()
+      .from(auditIntegrityCheckpoints)
+      .where(eq(auditIntegrityCheckpoints.organizationId, org.id))
+      .orderBy(desc(auditIntegrityCheckpoints.capturedAt))
+      .limit(Math.min(Math.max(limit, 1), 100));
+
+    return rows.map((row) => ({
+      ...row,
+      signatureValid: verifyAuditIntegrityCheckpoint(
+        {
+          organizationId: row.organizationId,
+          latestAuditId: row.latestAuditId,
+          latestChainHash: row.latestChainHash,
+          chainedCount: row.chainedCount,
+          capturedAt: row.capturedAt.toISOString(),
+        },
+        row.signature,
+      ),
+    }));
+  } catch (error) {
+    wrapDbError('listAuditIntegrityCheckpoints', error);
+  }
+}
+

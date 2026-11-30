@@ -1,0 +1,445 @@
+import { RoleCode } from '../phase0/policyEngine.ts';
+import { HrmReportCode, PayrollRunStatus } from './types.ts';
+
+/**
+ * LHSE Smart E-Office V3.0 — Phase 3 HRM, Attendance & Payroll Security Policy (RBAC + ABAC + SoD + Field-Level).
+ *
+ * Critical Security Guarantees (Section 20):
+ * 1. IT Administrator (`SUPER_ADMIN`) CANNOT read unrestricted employee salary structures, payroll items,
+ *    bank accounts, national IDs, or private HR files unless explicitly granted (denied by default).
+ * 2. Employees (`EMPLOYEE`) may view/create ONLY their own attendance, leave, OT, welfare, business trip,
+ *    private profile, and payslips.
+ * 3. Department Managers (`DEPT_MANAGER`) are strictly isolated to their own department (`departmentId`).
+ * 4. Internal Auditors (`INTERNAL_AUDITOR`) have organization-wide READ-ONLY access and are blocked from all mutations (SOD-03).
+ * 5. Payroll lifecycle transitions enforce strict Separation of Duties (SoD) and Step-Up MFA.
+ */
+
+export interface HrmActorContext {
+  id: string;
+  email: string;
+  roleCode: RoleCode;
+  organizationId: string;
+  officeId: string | null;
+  departmentId: string | null;
+  mfaVerified: boolean;
+  stepUpVerified: boolean;
+  linkedEmployeeId?: string | null;
+}
+
+export interface HrmPolicyDecision {
+  allowed: boolean;
+  code: string;
+  reason: string;
+}
+
+const HR_ROLES: RoleCode[] = ['HR_MANAGER', 'HR_OFFICER'];
+const FINANCE_ROLES: RoleCode[] = ['FINANCE_MANAGER', 'FINANCE_OFFICER', 'PAYROLL_OFFICER'];
+const EXECUTIVE_ROLES: RoleCode[] = ['EXECUTIVE_MD'];
+
+export function isSensitiveCompensationAuthorized(role: RoleCode): boolean {
+  return (
+    role === 'EXECUTIVE_MD' ||
+    role === 'HR_MANAGER' ||
+    role === 'FINANCE_MANAGER' ||
+    role === 'FINANCE_OFFICER' ||
+    role === 'PAYROLL_OFFICER' ||
+    role === 'INTERNAL_AUDITOR'
+  );
+}
+
+/**
+ * Evaluates whether an actor may view an employee's CONFIDENTIAL PRIVATE PROFILE (national ID, passport, bank, DOB).
+ * Explicitly blocks IT Admin (`SUPER_ADMIN`), cross-department managers, and other employees.
+ */
+export function canReadEmployeePrivateProfile(
+  actor: HrmActorContext,
+  targetEmployee: { id: string; email?: string; organizationId: string; officeId: string; departmentId: string },
+): HrmPolicyDecision {
+  if (actor.organizationId !== targetEmployee.organizationId) {
+    return { allowed: false, code: 'DENY_ORG_MISMATCH', reason: 'Cross-organization access is denied.' };
+  }
+  // Self access allowed
+  const isSelf =
+    (actor.linkedEmployeeId && actor.linkedEmployeeId === targetEmployee.id) ||
+    (targetEmployee.email && targetEmployee.email.toLowerCase() === actor.email.toLowerCase());
+  if (isSelf) {
+    return { allowed: true, code: 'ALLOW_SELF', reason: 'Employee viewing own private profile.' };
+  }
+  // IT Admin explicitly blocked from unrestricted private HR data
+  if (actor.roleCode === 'SUPER_ADMIN') {
+    return {
+      allowed: false,
+      code: 'DENY_IT_ADMIN_PRIVATE_HR',
+      reason: 'IT Administrator is blocked from accessing confidential employee private profiles and bank records.',
+    };
+  }
+  if (
+    HR_ROLES.includes(actor.roleCode) ||
+    FINANCE_ROLES.includes(actor.roleCode) ||
+    EXECUTIVE_ROLES.includes(actor.roleCode) ||
+    actor.roleCode === 'INTERNAL_AUDITOR'
+  ) {
+    return { allowed: true, code: 'ALLOW_AUTHORIZED_ROLE', reason: 'Authorized HR/Finance/Executive/Audit access.' };
+  }
+  return {
+    allowed: false,
+    code: 'DENY_PRIVATE_PROFILE_SCOPE',
+    reason: `Role ${actor.roleCode} is not authorized to view another employee's confidential private profile.`,
+  };
+}
+
+export function canMutateEmployeePrivateProfile(
+  actor: HrmActorContext,
+  targetEmployee: { organizationId: string },
+): HrmPolicyDecision {
+  if (actor.organizationId !== targetEmployee.organizationId) {
+    return { allowed: false, code: 'DENY_ORG_MISMATCH', reason: 'Cross-organization mutation denied.' };
+  }
+  if (actor.roleCode === 'INTERNAL_AUDITOR') {
+    return { allowed: false, code: 'DENY_SOD_AUDITOR_READ_ONLY', reason: 'Internal Auditor is read-only (SOD-03).' };
+  }
+  if (actor.roleCode === 'SUPER_ADMIN') {
+    return {
+      allowed: false,
+      code: 'DENY_IT_ADMIN_PRIVATE_HR',
+      reason: 'IT Administrator cannot modify confidential employee private profiles or bank details.',
+    };
+  }
+  if (actor.roleCode === 'HR_MANAGER' || actor.roleCode === 'HR_OFFICER' || actor.roleCode === 'EXECUTIVE_MD') {
+    return { allowed: true, code: 'ALLOW_HR_MUTATE', reason: 'Authorized HR/Executive private profile update.' };
+  }
+  return { allowed: false, code: 'DENY_ROLE_SCOPE', reason: 'Only authorized HR personnel may update private profiles.' };
+}
+
+/**
+ * Evaluates access to salary structures, contract salaries, and payroll items.
+ * Explicitly blocks IT Admin (`SUPER_ADMIN`), Dept Managers, and other employees.
+ */
+export function canReadCompensationOrPayslip(
+  actor: HrmActorContext,
+  target: { employeeId: string; employeeEmail?: string; organizationId: string; officeId?: string; departmentId?: string },
+): HrmPolicyDecision {
+  if (actor.organizationId !== target.organizationId) {
+    return { allowed: false, code: 'DENY_ORG_MISMATCH', reason: 'Cross-organization payroll access denied.' };
+  }
+  const isSelf =
+    (actor.linkedEmployeeId && actor.linkedEmployeeId === target.employeeId) ||
+    (target.employeeEmail && target.employeeEmail.toLowerCase() === actor.email.toLowerCase());
+  if (isSelf) {
+    return { allowed: true, code: 'ALLOW_SELF_PAYSLIP', reason: 'Employee accessing own payslip/compensation.' };
+  }
+  if (actor.roleCode === 'SUPER_ADMIN') {
+    return {
+      allowed: false,
+      code: 'DENY_IT_ADMIN_PAYROLL',
+      reason: 'IT Administrator is strictly blocked from accessing employee salary and payroll records.',
+    };
+  }
+  if (isSensitiveCompensationAuthorized(actor.roleCode)) {
+    return { allowed: true, code: 'ALLOW_COMPENSATION_ROLE', reason: 'Authorized HR/Finance/Executive/Audit role.' };
+  }
+  return {
+    allowed: false,
+    code: 'DENY_PAYROLL_SCOPE',
+    reason: `Role ${actor.roleCode} cannot view another employee's salary or payslip.`,
+  };
+}
+
+/**
+ * Evaluates read access to scoped HRM operational records (attendance, leave, OT, performance, training, welfare, trips).
+ */
+export function canReadHrmOperationalRecord(
+  actor: HrmActorContext,
+  record: {
+    organizationId: string;
+    officeId: string;
+    departmentId: string;
+    employeeId?: string;
+    requesterUserId?: string | null;
+  },
+): HrmPolicyDecision {
+  if (actor.organizationId !== record.organizationId) {
+    return { allowed: false, code: 'DENY_ORG_MISMATCH', reason: 'Cross-organization access denied.' };
+  }
+  if (
+    actor.roleCode === 'EXECUTIVE_MD' ||
+    actor.roleCode === 'HR_MANAGER' ||
+    actor.roleCode === 'HR_OFFICER' ||
+    actor.roleCode === 'FINANCE_MANAGER' ||
+    actor.roleCode === 'FINANCE_OFFICER' ||
+    actor.roleCode === 'PAYROLL_OFFICER' ||
+    actor.roleCode === 'INTERNAL_AUDITOR'
+  ) {
+    return { allowed: true, code: 'ALLOW_ORG_HRM_READ', reason: 'Organization-level HRM read access.' };
+  }
+  if (actor.roleCode === 'SUPER_ADMIN') {
+    return {
+      allowed: false,
+      code: 'DENY_IT_ADMIN_HR_RECORDS',
+      reason: 'IT Administrator cannot browse personal HR attendance, leave, or evaluation records.',
+    };
+  }
+  if (
+    actor.roleCode === 'DEPT_MANAGER' ||
+    actor.roleCode === 'PROCUREMENT_OFFICER' ||
+    actor.roleCode === 'FLY_ASH_SUPERVISOR'
+  ) {
+    if (actor.roleCode === 'DEPT_MANAGER') {
+      if (actor.departmentId && actor.departmentId === record.departmentId) {
+        return { allowed: true, code: 'ALLOW_DEPT_SCOPE', reason: 'Department manager within department scope.' };
+      }
+      return {
+        allowed: false,
+        code: 'DENY_CROSS_DEPARTMENT',
+        reason: 'Department manager cannot access HRM records outside their assigned department.',
+      };
+    }
+  }
+  // Employee self-only
+  const isOwner =
+    (record.requesterUserId && record.requesterUserId === actor.id) ||
+    (actor.linkedEmployeeId && record.employeeId && actor.linkedEmployeeId === record.employeeId);
+  if (isOwner) {
+    return { allowed: true, code: 'ALLOW_SELF', reason: 'Employee accessing own HRM record.' };
+  }
+  return {
+    allowed: false,
+    code: 'DENY_SELF_ONLY',
+    reason: 'Employees may only view their own HRM records.',
+  };
+}
+
+/**
+ * Evaluates approval authorization for Leave, Overtime, Welfare, and Business Trip requests (including SoD).
+ */
+export function canApproveHrmRequest(
+  actor: HrmActorContext,
+  record: {
+    organizationId: string;
+    officeId: string;
+    departmentId: string;
+    requesterUserId?: string | null;
+    employeeId?: string;
+  },
+): HrmPolicyDecision {
+  if (actor.organizationId !== record.organizationId) {
+    return { allowed: false, code: 'DENY_ORG_MISMATCH', reason: 'Cross-organization approval denied.' };
+  }
+  if (actor.roleCode === 'INTERNAL_AUDITOR') {
+    return { allowed: false, code: 'DENY_SOD_AUDITOR_READ_ONLY', reason: 'Internal Auditor is read-only (SOD-03).' };
+  }
+  if (actor.roleCode === 'SUPER_ADMIN') {
+    return { allowed: false, code: 'DENY_IT_ADMIN_APPROVAL', reason: 'IT Administrator cannot approve HR requests.' };
+  }
+  // SoD: Cannot approve own request
+  if (
+    (record.requesterUserId && record.requesterUserId === actor.id) ||
+    (actor.linkedEmployeeId && record.employeeId && actor.linkedEmployeeId === record.employeeId)
+  ) {
+    return {
+      allowed: false,
+      code: 'DENY_SOD_SELF_APPROVAL',
+      reason: 'Separation of duties violation: requester cannot approve their own HRM request.',
+    };
+  }
+  if (actor.roleCode === 'EXECUTIVE_MD' || actor.roleCode === 'HR_MANAGER') {
+    return { allowed: true, code: 'ALLOW_EXECUTIVE_HR_APPROVAL', reason: 'Authorized executive/HR approval.' };
+  }
+  if (actor.roleCode === 'DEPT_MANAGER') {
+    if (actor.departmentId && actor.departmentId === record.departmentId) {
+      return { allowed: true, code: 'ALLOW_DEPT_APPROVAL', reason: 'Department manager within department scope.' };
+    }
+    return {
+      allowed: false,
+      code: 'DENY_CROSS_DEPARTMENT',
+      reason: 'Department manager cannot approve requests belonging to another department.',
+    };
+  }
+  return {
+    allowed: false,
+    code: 'DENY_ROLE_SCOPE',
+    reason: `Role ${actor.roleCode} is not permitted to approve HRM requests.`,
+  };
+}
+
+/**
+ * Evaluates Payroll Run lifecycle transitions with strict Role, Separation of Duties, and Step-Up MFA enforcement.
+ * Lifecycle: DRAFT -> CALCULATED -> HR_REVIEWED -> FINANCE_REVIEWED -> APPROVED -> FINALIZED -> PAID
+ */
+export function evaluatePayrollTransitionAuthorization(params: {
+  actor: HrmActorContext;
+  currentStatus: PayrollRunStatus;
+  targetStatus: PayrollRunStatus;
+  runActors: {
+    createdByUserId: string | null;
+    hrReviewedByUserId: string | null;
+    financeReviewedByUserId: string | null;
+    approvedByUserId: string | null;
+  };
+}): HrmPolicyDecision {
+  const { actor, currentStatus, targetStatus, runActors } = params;
+
+  if (actor.roleCode === 'INTERNAL_AUDITOR') {
+    return { allowed: false, code: 'DENY_SOD_AUDITOR_READ_ONLY', reason: 'Internal Auditor cannot modify payroll runs.' };
+  }
+  if (actor.roleCode === 'SUPER_ADMIN') {
+    return { allowed: false, code: 'DENY_IT_ADMIN_PAYROLL', reason: 'IT Administrator cannot operate payroll runs.' };
+  }
+
+  const ALLOWED_NEXT: Record<PayrollRunStatus, PayrollRunStatus[]> = {
+    DRAFT: ['CALCULATED'],
+    CALCULATED: ['HR_REVIEWED'],
+    HR_REVIEWED: ['FINANCE_REVIEWED'],
+    FINANCE_REVIEWED: ['APPROVED'],
+    APPROVED: ['FINALIZED'],
+    FINALIZED: ['PAID'],
+    PAID: [],
+  };
+
+  if (!ALLOWED_NEXT[currentStatus]?.includes(targetStatus)) {
+    return {
+      allowed: false,
+      code: 'INVALID_PAYROLL_TRANSITION',
+      reason: `Cannot transition payroll run from ${currentStatus} to ${targetStatus}.`,
+    };
+  }
+
+  if (targetStatus === 'CALCULATED') {
+    if (!['HR_MANAGER', 'HR_OFFICER', 'FINANCE_MANAGER', 'EXECUTIVE_MD'].includes(actor.roleCode)) {
+      return { allowed: false, code: 'DENY_ROLE_SCOPE', reason: 'Only HR/Finance/Executive may calculate payroll.' };
+    }
+    return { allowed: true, code: 'ALLOW_PAYROLL_CALCULATE', reason: 'Payroll calculation permitted.' };
+  }
+
+  if (targetStatus === 'HR_REVIEWED') {
+    if (!['HR_MANAGER', 'EXECUTIVE_MD'].includes(actor.roleCode)) {
+      return { allowed: false, code: 'DENY_ROLE_SCOPE', reason: 'Only HR Manager may complete HR payroll review.' };
+    }
+    if (runActors.createdByUserId && runActors.createdByUserId === actor.id) {
+      return {
+        allowed: false,
+        code: 'DENY_SOD_PAYROLL_CREATOR_REVIEW',
+        reason: 'Separation of duties: payroll preparer cannot also sign off HR review.',
+      };
+    }
+    return { allowed: true, code: 'ALLOW_HR_REVIEW', reason: 'HR payroll review authorized.' };
+  }
+
+  if (targetStatus === 'FINANCE_REVIEWED') {
+    if (!['FINANCE_MANAGER', 'FINANCE_OFFICER', 'PAYROLL_OFFICER', 'EXECUTIVE_MD'].includes(actor.roleCode)) {
+      return { allowed: false, code: 'DENY_ROLE_SCOPE', reason: 'Only Finance Manager/Finance Officer/Payroll Officer may complete Finance review.' };
+    }
+    if (
+      (runActors.createdByUserId && runActors.createdByUserId === actor.id) ||
+      (runActors.hrReviewedByUserId && runActors.hrReviewedByUserId === actor.id)
+    ) {
+      return {
+        allowed: false,
+        code: 'DENY_SOD_PAYROLL_FINANCE_REVIEW',
+        reason: 'Separation of duties: Finance reviewer must be independent from payroll creator and HR reviewer.',
+      };
+    }
+    return { allowed: true, code: 'ALLOW_FINANCE_REVIEW', reason: 'Finance payroll review authorized.' };
+  }
+
+  if (targetStatus === 'APPROVED') {
+    if (actor.roleCode !== 'EXECUTIVE_MD') {
+      return { allowed: false, code: 'DENY_ROLE_SCOPE', reason: 'Only Managing Director (EXECUTIVE_MD) may approve payroll.' };
+    }
+    if (
+      runActors.createdByUserId === actor.id ||
+      runActors.hrReviewedByUserId === actor.id ||
+      runActors.financeReviewedByUserId === actor.id
+    ) {
+      return {
+        allowed: false,
+        code: 'DENY_SOD_PAYROLL_APPROVAL',
+        reason: 'Separation of duties: final payroll approver must be independent from preparer and reviewers.',
+      };
+    }
+    if (!actor.mfaVerified || !actor.stepUpVerified) {
+      return {
+        allowed: false,
+        code: 'DENY_STEP_UP_MFA_REQUIRED',
+        reason: 'Session-bound Step-Up MFA verification (within 15 min) is required to approve payroll.',
+      };
+    }
+    return { allowed: true, code: 'ALLOW_PAYROLL_APPROVE', reason: 'Executive payroll approval authorized.' };
+  }
+
+  if (targetStatus === 'FINALIZED' || targetStatus === 'PAID') {
+    if (!['FINANCE_MANAGER', 'EXECUTIVE_MD'].includes(actor.roleCode)) {
+      return {
+        allowed: false,
+        code: 'DENY_ROLE_SCOPE',
+        reason: 'Only Finance Manager or Managing Director may finalize or mark payroll paid.',
+      };
+    }
+    if (!actor.mfaVerified || !actor.stepUpVerified) {
+      return {
+        allowed: false,
+        code: 'DENY_STEP_UP_MFA_REQUIRED',
+        reason: 'Session-bound Step-Up MFA verification is required to finalize or disburse payroll.',
+      };
+    }
+    return { allowed: true, code: `ALLOW_PAYROLL_${targetStatus}`, reason: `Payroll ${targetStatus} authorized.` };
+  }
+
+  return { allowed: false, code: 'DENY_ROLE_SCOPE', reason: 'Unauthorized payroll operation.' };
+}
+
+/**
+ * Evaluates HRM Report & Export authorization (Section 25).
+ * Payroll & Tax/SSO reports strictly require authorized compensation roles + Step-Up MFA for export.
+ */
+export function canAccessHrmReport(
+  actor: HrmActorContext,
+  reportCode: HrmReportCode,
+  isExport: boolean,
+): HrmPolicyDecision {
+  const isPayrollReport =
+    reportCode === 'MONTHLY_PAYROLL_SUMMARY' || reportCode === 'PAYROLL_TAX_SSO_REPORT';
+
+  if (actor.roleCode === 'SUPER_ADMIN') {
+    return {
+      allowed: false,
+      code: 'DENY_IT_ADMIN_HR_REPORTS',
+      reason: 'IT Administrator is not authorized to view or export confidential HRM/Payroll reports.',
+    };
+  }
+
+  if (isPayrollReport) {
+    if (!isSensitiveCompensationAuthorized(actor.roleCode)) {
+      return {
+        allowed: false,
+        code: 'DENY_PAYROLL_REPORT_SCOPE',
+        reason: `Role ${actor.roleCode} is not authorized to access payroll or tax/SSO reports.`,
+      };
+    }
+    if (isExport && (!actor.mfaVerified || !actor.stepUpVerified)) {
+      return {
+        allowed: false,
+        code: 'DENY_STEP_UP_MFA_REQUIRED',
+        reason: 'Session-bound Step-Up MFA is required to export payroll or tax/SSO reports.',
+      };
+    }
+    return { allowed: true, code: 'ALLOW_PAYROLL_REPORT', reason: 'Authorized payroll report access.' };
+  }
+
+  if (actor.roleCode === 'EMPLOYEE') {
+    return {
+      allowed: false,
+      code: 'DENY_REPORT_ROLE_SCOPE',
+      reason: 'Standard employees cannot generate organization-wide HRM reports.',
+    };
+  }
+
+  return { allowed: true, code: 'ALLOW_HRM_REPORT', reason: 'Authorized HRM report access.' };
+}
+
+export function maskSensitiveString(value: string | null | undefined, visibleTail = 4): string {
+  const clean = (value || '').trim();
+  if (!clean) return '—';
+  if (clean.length <= visibleTail) return '••••';
+  return `${'•'.repeat(Math.min(8, clean.length - visibleTail))}${clean.slice(-visibleTail)}`;
+}

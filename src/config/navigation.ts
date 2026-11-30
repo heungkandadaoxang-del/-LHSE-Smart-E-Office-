@@ -1,36 +1,67 @@
 import {
+  Award,
   BarChart3,
   Bell,
   Briefcase,
   Building2,
   Calendar,
+  CalendarDays,
   CheckSquare,
   ClipboardCheck,
+  Clock,
+  Clock4,
   Factory,
   FileCheck2,
+  FileSpreadsheet,
   FileText,
+  Fingerprint,
   FolderKanban,
   FolderLock,
   GanttChartSquare,
+  GraduationCap,
+  HeartHandshake,
   Landmark,
   LayoutDashboard,
   LucideIcon,
   Mail,
   MessageSquare,
+  Network,
   Package,
+  Plane,
+  Receipt,
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Target,
   Truck,
+  UserCheck,
   Users,
+  Wallet,
 } from 'lucide-react';
 
 export type EnterpriseRoute =
   | 'dashboard'
   | 'workflows'
   | 'notifications'
+  | 'hrm-dashboard'
   | 'employees'
   | 'organization'
+  | 'hrm-org-chart'
+  | 'hrm-positions'
+  | 'hrm-contracts'
+  | 'hrm-transfers'
+  | 'hrm-attendance'
+  | 'hrm-shifts'
+  | 'hrm-holidays'
+  | 'hrm-leave'
+  | 'hrm-overtime'
+  | 'hrm-payroll'
+  | 'hrm-payslips'
+  | 'hrm-performance'
+  | 'hrm-training'
+  | 'hrm-welfare'
+  | 'hrm-business-trips'
+  | 'hrm-reports'
   | 'correspondence'
   | 'document-vault'
   | 'meetings'
@@ -99,10 +130,27 @@ export const ENTERPRISE_SIDEBAR_GROUPS: SidebarGroupConfig[] = [
     shortLo: 'HR',
     shortEn: 'HR',
     icon: Users,
-    defaultRoute: 'employees',
+    defaultRoute: 'hrm-dashboard',
     children: [
-      { route: 'employees', labelLo: 'ທະບຽນພະນັກງານ & ການຍ້າຍ', labelEn: 'Employees & Transfers', icon: Users, phaseBadge: 'LIVE' },
+      { route: 'hrm-dashboard', labelLo: 'ພາບລວມຊັບພະຍາກອນມະນຸດ', labelEn: 'HRM Dashboard', icon: LayoutDashboard, phaseBadge: 'LIVE' },
+      { route: 'employees', labelLo: 'ທະບຽນພະນັກງານ', labelEn: 'Employee Directory', icon: Users, phaseBadge: 'LIVE' },
       { route: 'organization', labelLo: 'ພະແນກ & ຫ້ອງການ', labelEn: 'Departments & Offices', icon: Building2, phaseBadge: 'LIVE' },
+      { route: 'hrm-org-chart', labelLo: 'ໂຄງສ້າງ ແລະ ຜັງອົງກອນ', labelEn: 'Org Structure & Chart', icon: Network, phaseBadge: 'LIVE' },
+      { route: 'hrm-positions', labelLo: 'ຕຳແໜ່ງງານ', labelEn: 'Job Positions', icon: Award, phaseBadge: 'LIVE' },
+      { route: 'hrm-contracts', labelLo: 'ສັນຍາຈ້າງງານ', labelEn: 'Employment Contracts', icon: FileText, phaseBadge: 'LIVE' },
+      { route: 'hrm-transfers', labelLo: 'ການໂອນຍ້າຍ ແລະ ແຕ່ງຕັ້ງ', labelEn: 'Transfers & Assignments', icon: UserCheck, phaseBadge: 'LIVE' },
+      { route: 'hrm-attendance', labelLo: 'ການລົງເວລາ & ZKTeco K50', labelEn: 'Attendance & ZKTeco K50', icon: Fingerprint, phaseBadge: 'LIVE' },
+      { route: 'hrm-shifts', labelLo: 'ຕາຕະລາງກະເຮັດວຽກ', labelEn: 'Work Shift Schedules', icon: Clock, phaseBadge: 'LIVE' },
+      { route: 'hrm-holidays', labelLo: 'ປະຕິທິນວັນພັກ', labelEn: 'Holiday Calendar', icon: CalendarDays, phaseBadge: 'LIVE' },
+      { route: 'hrm-leave', labelLo: 'ການລາພັກ & ຍອດຄົງເຫຼືອ', labelEn: 'Leave & Balances', icon: Calendar, phaseBadge: 'LIVE' },
+      { route: 'hrm-overtime', labelLo: 'ການເຮັດວຽກລ່ວງເວລາ (OT)', labelEn: 'Overtime (OT)', icon: Clock4, phaseBadge: 'LIVE' },
+      { route: 'hrm-payroll', labelLo: 'ລະບົບຄິດໄລ່ເງິນເດືອນ', labelEn: 'Payroll Engine', icon: Wallet, phaseBadge: 'LIVE' },
+      { route: 'hrm-payslips', labelLo: 'ໃບເງິນເດືອນສ່ວນຕົວ', labelEn: 'My Payslips', icon: Receipt, phaseBadge: 'LIVE' },
+      { route: 'hrm-performance', labelLo: 'ປະເມີນຜົນງານ (KPI)', labelEn: 'Performance KPI', icon: Target, phaseBadge: 'LIVE' },
+      { route: 'hrm-training', labelLo: 'ການຝຶກອົບຮົມ & ໃບຢັ້ງຢືນ', labelEn: 'Training & Certificates', icon: GraduationCap, phaseBadge: 'LIVE' },
+      { route: 'hrm-welfare', labelLo: 'ສະຫວັດດີການພະນັກງານ', labelEn: 'Employee Welfare', icon: HeartHandshake, phaseBadge: 'LIVE' },
+      { route: 'hrm-business-trips', labelLo: 'ການເດີນທາງໄປວຽກ', labelEn: 'Business Trips', icon: Plane, phaseBadge: 'LIVE' },
+      { route: 'hrm-reports', labelLo: 'ລາຍງານ HRM & Payroll (14)', labelEn: '14 HRM & Payroll Reports', icon: FileSpreadsheet, phaseBadge: 'LIVE' },
     ],
   },
   {
@@ -217,7 +265,7 @@ export const ENTERPRISE_SIDEBAR_GROUPS: SidebarGroupConfig[] = [
     defaultRoute: 'audit',
     children: [
       { route: 'audit', labelLo: 'ບັນທຶກກວດສອບ & Hash Chain', labelEn: 'Immutable Audit Trail', icon: FileCheck2, phaseBadge: 'LIVE' },
-      { route: 'security-verification', labelLo: 'ຜົນກວດສອບຄວາມປອດໄພ V2.2', labelEn: 'V2.2 Security Verification', icon: ShieldAlert, phaseBadge: 'LIVE' },
+      { route: 'security-verification', labelLo: 'ຄວາມປອດໄພ & ສະຖານະ V3.0', labelEn: 'V3.0 Security & Infra Status', icon: ShieldAlert, phaseBadge: 'LIVE' },
     ],
   },
   {

@@ -39,6 +39,13 @@ import { MeetingsPage } from './components/phase2/MeetingsPage';
 import { NotificationsPage } from './components/phase2/NotificationsPage';
 import { MfaModal } from './components/phase2/MfaModal';
 import { GlobalSearchModal, SearchJumpTarget } from './components/phase0/GlobalSearchModal';
+import { HrmDashboardPage } from './components/phase3/HrmDashboardPage';
+import { HrmOrgStructurePage } from './components/phase3/HrmOrgStructurePage';
+import { HrmAttendancePage } from './components/phase3/HrmAttendancePage';
+import { HrmLeaveOtPage } from './components/phase3/HrmLeaveOtPage';
+import { HrmPayrollPage } from './components/phase3/HrmPayrollPage';
+import { HrmTalentWelfarePage } from './components/phase3/HrmTalentWelfarePage';
+import { HrmReportsPage } from './components/phase3/HrmReportsPage';
 
 const MOBILE_SHORTCUT_ITEMS: Array<{
   route: EnterpriseRoute;
@@ -585,7 +592,10 @@ function EnterpriseShell() {
               onRefresh={refreshWorkspaceData}
             />
           )}
-          {activeRoute === 'employees' && (
+          {activeRoute === 'hrm-dashboard' && (
+            <HrmDashboardPage lang={lang} api={api} onNavigate={navigateTo} />
+          )}
+          {(activeRoute === 'employees' || activeRoute === 'hrm-transfers') && (
             <EmployeesPage
               lang={lang}
               employees={employees}
@@ -593,6 +603,86 @@ function EnterpriseShell() {
               departments={departments}
               api={api}
               onRefresh={refreshWorkspaceData}
+            />
+          )}
+          {(activeRoute === 'hrm-org-chart' ||
+            activeRoute === 'hrm-positions' ||
+            activeRoute === 'hrm-contracts') && (
+            <HrmOrgStructurePage
+              lang={lang}
+              initialTab={
+                activeRoute === 'hrm-positions'
+                  ? 'positions'
+                  : activeRoute === 'hrm-contracts'
+                    ? 'contracts'
+                    : 'org-chart'
+              }
+              offices={offices}
+              departments={departments}
+              employees={employees}
+              api={api}
+            />
+          )}
+          {(activeRoute === 'hrm-attendance' ||
+            activeRoute === 'hrm-shifts' ||
+            activeRoute === 'hrm-holidays') && (
+            <HrmAttendancePage
+              lang={lang}
+              initialTab={
+                activeRoute === 'hrm-shifts'
+                  ? 'shifts'
+                  : activeRoute === 'hrm-holidays'
+                    ? 'holidays'
+                    : 'attendance'
+              }
+              offices={offices}
+              departments={departments}
+              employees={employees}
+              api={api}
+            />
+          )}
+          {(activeRoute === 'hrm-leave' || activeRoute === 'hrm-overtime') && (
+            <HrmLeaveOtPage
+              lang={lang}
+              initialTab={activeRoute === 'hrm-overtime' ? 'overtime' : 'leave'}
+              employees={employees}
+              api={api}
+            />
+          )}
+          {(activeRoute === 'hrm-payroll' || activeRoute === 'hrm-payslips') && (
+            <HrmPayrollPage
+              lang={lang}
+              initialTab={activeRoute === 'hrm-payslips' ? 'payslips' : 'payroll'}
+              employees={employees}
+              api={api}
+              onOpenMfa={() => setMfaModalOpen(true)}
+            />
+          )}
+          {(activeRoute === 'hrm-performance' ||
+            activeRoute === 'hrm-training' ||
+            activeRoute === 'hrm-welfare' ||
+            activeRoute === 'hrm-business-trips') && (
+            <HrmTalentWelfarePage
+              lang={lang}
+              initialTab={
+                activeRoute === 'hrm-training'
+                  ? 'training'
+                  : activeRoute === 'hrm-welfare'
+                    ? 'welfare'
+                    : activeRoute === 'hrm-business-trips'
+                      ? 'business-trips'
+                      : 'performance'
+              }
+              employees={employees}
+              api={api}
+            />
+          )}
+          {activeRoute === 'hrm-reports' && (
+            <HrmReportsPage
+              lang={lang}
+              offices={offices}
+              departments={departments}
+              api={api}
             />
           )}
           {activeRoute === 'workflows' && (

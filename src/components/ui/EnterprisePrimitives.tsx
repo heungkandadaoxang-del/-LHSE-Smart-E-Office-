@@ -152,13 +152,50 @@ interface StatusTextProps {
 export function StatusText({ status }: StatusTextProps) {
   const upper = status.toUpperCase();
   const colorClass =
-    upper === 'APPROVED' || upper === 'COMPLETED' || upper === 'ACTIVE' || upper === 'PASS' || upper === 'VERIFIED'
+    upper === 'APPROVED' ||
+    upper === 'COMPLETED' ||
+    upper === 'ACTIVE' ||
+    upper === 'PASS' ||
+    upper === 'VERIFIED' ||
+    upper === 'CONNECTED' ||
+    upper === 'CLEAN' ||
+    upper === 'FINALIZED' ||
+    upper === 'PAID' ||
+    upper === 'DISBURSED' ||
+    upper === 'PRESENT'
       ? 'text-[#16A34A] dark:text-emerald-400'
-      : upper === 'REJECTED' || upper === 'RETURNED' || upper === 'FAIL' || upper === 'CANCELLED' || upper === 'BLOCKED' || upper === 'QUARANTINED'
-        ? 'text-[#DC2626] dark:text-red-400'
-        : upper === 'PARTIAL' || upper === 'SUBMITTED' || upper === 'UNDER_REVIEW' || upper === 'PENDING'
-          ? 'text-[#D97706] dark:text-amber-400'
-          : 'text-slate-600 dark:text-slate-400';
+      : upper === 'CONFIGURED' ||
+          upper === 'IMPLEMENTED' ||
+          upper === 'CALCULATED' ||
+          upper === 'HR_REVIEWED' ||
+          upper === 'FINANCE_REVIEWED' ||
+          upper === 'HOLIDAY' ||
+          upper === 'BUSINESS_TRIP' ||
+          upper === 'ON_LEAVE'
+        ? 'text-[#2879C5] dark:text-sky-400'
+        : upper === 'REJECTED' ||
+            upper === 'RETURNED' ||
+            upper === 'FAIL' ||
+            upper === 'FAILED' ||
+            upper === 'CANCELLED' ||
+            upper === 'BLOCKED' ||
+            upper === 'QUARANTINED' ||
+            upper === 'INFECTED' ||
+            upper === 'SCAN_FAILED' ||
+            upper === 'ABSENT' ||
+            upper === 'OFFLINE'
+          ? 'text-[#DC2626] dark:text-red-400'
+          : upper === 'PARTIAL' ||
+              upper === 'SUBMITTED' ||
+              upper === 'UNDER_REVIEW' ||
+              upper === 'PENDING' ||
+              upper === 'SCANNING' ||
+              upper === 'UPLOADING' ||
+              upper === 'LATE' ||
+              upper === 'EARLY_LEAVE' ||
+              upper === 'MISSING_CHECKOUT'
+            ? 'text-[#D97706] dark:text-amber-400'
+            : 'text-slate-600 dark:text-slate-400';
 
   return <span className={`font-mono text-xs font-semibold ${colorClass}`}>{status}</span>;
 }

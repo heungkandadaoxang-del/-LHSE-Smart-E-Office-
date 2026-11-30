@@ -125,7 +125,9 @@ export function DocumentVaultPage({
   const confidentialCount = docs.filter(
     (d) => d.classification === 'CONFIDENTIAL' || d.classification === 'RESTRICTED',
   ).length;
-  const quarantinedCount = docs.filter((d) => d.scanStatus === 'QUARANTINED').length;
+  const quarantinedCount = docs.filter(
+    (d) => d.scanStatus && d.scanStatus !== 'CLEAN',
+  ).length;
 
   const handleCopyHash = async (doc: VaultDocumentRecord) => {
     try {
@@ -364,34 +366,41 @@ export function DocumentVaultPage({
         }
       />
 
-      {/* Honest Infrastructure Transparency Banner */}
-      {infraStatus && (infraStatus.gcsStatus === 'BLOCKED' || infraStatus.malwareScannerStatus === 'BLOCKED') && (
-        <div className="p-4 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/30 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
-          <div className="flex items-start gap-2.5 text-amber-950 dark:text-amber-200">
-            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
-            <div className="space-y-1">
-              <div className="font-semibold">
-                {lang === 'lo'
-                  ? 'ສະຖານະໂຄງສ້າງພື້ນຖານ Cloud ຂອງຄັງເອກະສານ (ລາຍງານຕາມຄວາມຈິງ)'
-                  : 'Document Vault Cloud Infrastructure Status (Transparent Disclosure)'}
+      {/* Honest V3.0 Live GCS & Malware Scanner Infrastructure Disclosure */}
+      {infraStatus &&
+        (infraStatus.gcsStatus !== 'CONNECTED' || infraStatus.malwareScannerStatus !== 'CONNECTED') && (
+          <div className="p-4 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/30 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+            <div className="flex items-start gap-2.5 text-amber-950 dark:text-amber-200">
+              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
+              <div className="space-y-1">
+                <div className="font-semibold">
+                  {lang === 'lo'
+                    ? 'ສະຖານະໂຄງສ້າງ Cloud Storage & Antivirus V3.0 (Live Probe)'
+                    : 'V3.0 Document Vault Storage & Malware Scanner Status (Live Probe)'}
+                </div>
+                <p className="text-amber-900/90 dark:text-amber-300/90 leading-relaxed">
+                  {lang === 'lo'
+                    ? 'ໄຟລ໌ທີ່ອັບໂຫຼດຈະຜ່ານວົງຈອນ UPLOADING -> QUARANTINED -> SCANNING -> CLEAN/INFECTED/SCAN_FAILED. ສະເພາະໄຟລ໌ທີ່ມີສະຖານະ CLEAN ເທົ່ານັ້ນຈຶ່ງຈະດາວໂຫຼດໄດ້. ໃນ Staging ຫາກຍັງບໍ່ໄດ້ Provision GCS/ClamAV ລະບົບຈະລາຍງານ BLOCKED ຢ່າງຊັດເຈນ.'
+                    : 'Every upload follows UPLOADING -> QUARANTINED -> SCANNING -> CLEAN | INFECTED | SCAN_FAILED. Only CLEAN verified files can be downloaded. Unprovisioned GCS or ClamAV/AV endpoints are explicitly reported as BLOCKED.'}
+                </p>
+                {(infraStatus.gcsDetail || infraStatus.malwareScannerDetail) && (
+                  <p className="font-mono text-[11px] text-amber-900/80 dark:text-amber-300/80">
+                    {infraStatus.gcsDetail ? `GCS: ${infraStatus.gcsDetail}` : ''}{' '}
+                    {infraStatus.malwareScannerDetail ? `· AV: ${infraStatus.malwareScannerDetail}` : ''}
+                  </p>
+                )}
               </div>
-              <p className="text-amber-900/90 dark:text-amber-300/90 leading-relaxed">
-                {lang === 'lo'
-                  ? 'ລະບົບກຳລັງໃຊ້ Local Private Encrypted Vault (AES-256-GCM) ພ້ອມການກວດ Magic Bytes & EICAR ຝັ່ງ Server. ການເຊື່ອມຕໍ່ GCS Private Bucket ແລະ External Antivirus Engine ຍັງຢູ່ໃນສະຖານະ BLOCKED ຈົນກວ່າຈະຕັ້ງຄ່າ GCS_VAULT_BUCKET ແລະ MALWARE_SCANNER_ENDPOINT ໃນ GCP.'
-                  : 'Files are currently encrypted at rest in the private server vault (AES-256-GCM) with static magic-byte & EICAR screening. Cloud GCS Private Bucket and External Antivirus Engine remain explicitly BLOCKED until GCS_VAULT_BUCKET and MALWARE_SCANNER_ENDPOINT are provisioned in GCP.'}
-              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0 font-mono text-[11px]">
+              <span className="px-2 py-1 rounded bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300">
+                GCS: {infraStatus.gcsStatus}
+              </span>
+              <span className="px-2 py-1 rounded bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300">
+                AV: {infraStatus.malwareScannerStatus}
+              </span>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0 font-mono text-[11px]">
-            <span className="px-2 py-1 rounded bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300">
-              GCS Bucket: {infraStatus.gcsStatus}
-            </span>
-            <span className="px-2 py-1 rounded bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300">
-              External AV: {infraStatus.malwareScannerStatus}
-            </span>
-          </div>
-        </div>
-      )}
+        )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard
@@ -465,7 +474,9 @@ export function DocumentVaultPage({
                 {filtered.map((doc) => {
                   const dept = deptMap.get(doc.departmentId);
                   const office = officeMap.get(doc.officeId);
-                  const isQuarantined = doc.scanStatus === 'QUARANTINED';
+                  const scanStatus = doc.scanStatus ?? 'QUARANTINED';
+                  const isDownloadable = scanStatus === 'CLEAN';
+                  const isQuarantined = scanStatus === 'QUARANTINED' || scanStatus === 'INFECTED' || scanStatus === 'SCAN_FAILED';
                   return (
                     <tr key={doc.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
                       <td className="px-4 py-3.5 align-top whitespace-nowrap">
@@ -503,9 +514,9 @@ export function DocumentVaultPage({
                           ))}
                         </select>
                         <div className="flex items-center gap-2 text-[11px] font-mono">
-                          <StatusText status={isQuarantined ? 'QUARANTINED' : doc.status} />
+                          <StatusText status={scanStatus} />
                           <span className="text-slate-400">
-                            {doc.hasBinaryFile ? 'AES-256' : 'META'}
+                            {doc.storageProvider === 'GCS_PRIVATE' ? 'GCS' : doc.hasBinaryFile ? 'AES-256' : 'META'}
                           </span>
                         </div>
                       </td>
@@ -534,18 +545,34 @@ export function DocumentVaultPage({
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
-                            disabled={isQuarantined}
+                            disabled={!isDownloadable}
                             onClick={() => handleAuthorizedDownload(doc, 'inline')}
-                            title={lang === 'lo' ? 'ເປີດເບິ່ງແບບປອດໄພ (Preview)' : 'Safe Preview'}
+                            title={
+                              isDownloadable
+                                ? lang === 'lo'
+                                  ? 'ເປີດເບິ່ງແບບປອດໄພ (Preview)'
+                                  : 'Safe Preview'
+                                : lang === 'lo'
+                                  ? `ບລັອກການເປີດເບິ່ງ (ສະຖານະ: ${scanStatus} — ຕ້ອງຜ່ານການສະແກນ CLEAN ກ່ອນ)`
+                                  : `Preview blocked (scan status: ${scanStatus} — CLEAN required)`
+                            }
                             className="p-1.5 text-slate-500 hover:text-[#12365B] dark:hover:text-sky-400 disabled:opacity-35 rounded"
                           >
                             <Eye className="w-4 h-4" />
                           </button>
                           <button
                             type="button"
-                            disabled={isQuarantined}
+                            disabled={!isDownloadable}
                             onClick={() => handleAuthorizedDownload(doc, 'attachment')}
-                            title={lang === 'lo' ? 'ດາວໂຫຼດດ້ວຍ Signed Token' : 'Authorized Download'}
+                            title={
+                              isDownloadable
+                                ? lang === 'lo'
+                                  ? 'ດາວໂຫຼດດ້ວຍ Signed Token'
+                                  : 'Authorized Download'
+                                : lang === 'lo'
+                                  ? `ບລັອກການດາວໂຫຼດ (ສະຖານະ: ${scanStatus} — ຕ້ອງຜ່ານການສະແກນ CLEAN ກ່ອນ)`
+                                  : `Download blocked (scan status: ${scanStatus} — CLEAN required)`
+                            }
                             className="p-1.5 text-slate-500 hover:text-[#16A34A] dark:hover:text-emerald-400 disabled:opacity-35 rounded"
                           >
                             <Download className="w-4 h-4" />
@@ -889,14 +916,25 @@ export function DocumentVaultPage({
                         <div className="font-mono text-[11px] text-slate-500 truncate">
                           SHA-256: {v.sha256Checksum}
                         </div>
-                        <div className="text-[11px] text-slate-500">
-                          {v.detectedMimeType} · {v.scanStatus} · {new Date(v.createdAt).toLocaleString()}
+                        <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-1.5">
+                          <span>{v.detectedMimeType}</span>
+                          <span>·</span>
+                          <StatusText status={v.scanStatus} />
+                          {v.scannerEngine && (
+                            <>
+                              <span>·</span>
+                              <span className="font-mono">{v.scannerEngine}</span>
+                            </>
+                          )}
+                          <span>·</span>
+                          <span>{new Date(v.scannedAt ?? v.createdAt).toLocaleString()}</span>
                         </div>
                       </div>
                       <button
                         type="button"
+                        disabled={v.scanStatus !== 'CLEAN'}
                         onClick={() => handleAuthorizedDownload(inspectDoc, 'attachment', v.versionNumber)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 shrink-0"
                       >
                         <Download className="w-3 h-3" />
                         <span>v{v.versionNumber}</span>

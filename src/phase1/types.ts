@@ -278,8 +278,16 @@ export interface VaultDocumentRecord {
   mimeType: string;
   fileSizeBytes: number;
   sha256Checksum: string;
-  storageProvider?: 'GCS_PRIVATE' | 'LOCAL_PRIVATE_ENCRYPTED' | 'METADATA_ONLY';
-  scanStatus?: 'CLEAN_STATIC_CHECKS' | 'QUARANTINED' | 'EXTERNAL_AV_BLOCKED';
+  storageProvider?: 'GCS_PRIVATE' | 'LOCAL_PRIVATE_ENCRYPTED' | 'METADATA_ONLY' | 'UNAVAILABLE';
+  scanStatus?:
+    | 'UPLOADING'
+    | 'QUARANTINED'
+    | 'SCANNING'
+    | 'CLEAN'
+    | 'INFECTED'
+    | 'SCAN_FAILED'
+    | 'CLEAN_STATIC_CHECKS'
+    | 'EXTERNAL_AV_BLOCKED';
   quarantineReason?: string | null;
   archivedAt?: string | null;
   currentVersionNumber?: number;
@@ -303,7 +311,10 @@ export interface VaultDocumentVersionRecord {
   fileSizeBytes: number;
   sha256Checksum: string;
   storageProvider: string;
+  storageGeneration?: string | null;
   scanStatus: string;
+  scannerEngine?: string;
+  scannedAt?: string | null;
   scanNotes: string;
   status: string;
   createdAt: string;
@@ -324,9 +335,11 @@ export interface VaultDocumentAccessLogRecord {
 export interface VaultInfrastructureStatus {
   gcsBucketConfigured: boolean;
   externalAvConfigured: boolean;
-  activeStorageProvider: 'GCS_PRIVATE' | 'LOCAL_PRIVATE_ENCRYPTED' | 'METADATA_ONLY';
-  gcsStatus: 'CONFIGURED' | 'BLOCKED';
-  malwareScannerStatus: 'CONFIGURED' | 'BLOCKED';
+  activeStorageProvider: 'GCS_PRIVATE' | 'LOCAL_PRIVATE_ENCRYPTED' | 'METADATA_ONLY' | 'UNAVAILABLE';
+  gcsStatus: 'CONFIGURED' | 'CONNECTED' | 'IMPLEMENTED' | 'VERIFIED' | 'PARTIAL' | 'BLOCKED' | 'FAILED';
+  gcsDetail?: string;
+  malwareScannerStatus: 'CONFIGURED' | 'CONNECTED' | 'IMPLEMENTED' | 'VERIFIED' | 'PARTIAL' | 'BLOCKED' | 'FAILED';
+  malwareScannerDetail?: string;
 }
 
 export type MeetingType = 'EXECUTIVE' | 'DEPARTMENT' | 'PROJECT' | 'AUDIT' | 'OPERATIONS';

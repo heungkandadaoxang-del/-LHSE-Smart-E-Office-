@@ -219,19 +219,40 @@ export const requireAuth = async (req: AuthRequest, res: Response, next: NextFun
   }
 
   let sessionRecord;
+  let issuedBindingToken: string | null = null;
   try {
-    const requestedSessionId =
-      typeof req.headers['x-lhse-session-id'] === 'string' ? req.headers['x-lhse-session-id'].trim() : undefined;
+    const sessionBindingToken =
+      typeof req.headers['x-lhse-session-token'] === 'string'
+        ? req.headers['x-lhse-session-token'].trim()
+        : undefined;
+    const legacyRequestedSessionId =
+      !sessionBindingToken && typeof req.headers['x-lhse-session-id'] === 'string'
+        ? req.headers['x-lhse-session-id'].trim()
+        : undefined;
 
-    sessionRecord = await resolveOrCreatePersistentSession({
+    const resolved = await resolveOrCreatePersistentSession({
       user: syncedUser,
       firebaseUid: decodedToken.uid,
       tokenAuthTime: decodedToken.auth_time ?? decodedToken.iat ?? Math.floor(Date.now() / 1000),
-      requestedSessionId,
+      sessionBindingToken,
+      legacyRequestedSessionId,
       ipAddress: getClientIp(req),
       userAgent: String(req.headers['user-agent'] ?? '').slice(0, 240),
     });
+    sessionRecord = resolved.session;
+    issuedBindingToken = resolved.issuedBindingToken;
   } catch (error) {
+    const errCode =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : 'SESSION_STORE_UNAVAILABLE';
+    if (errCode === 'INVALID_SESSION_BINDING') {
+      return res.status(401).json({
+        code: 'INVALID_SESSION_BINDING',
+        error: 'Session binding credential is invalid or forged. Please sign in again.',
+        correlationId,
+      });
+    }
     console.error(`[LHSE Auth][${correlationId}] Persistent session resolution failed`);
     return res.status(503).json({
       code: 'SESSION_STORE_UNAVAILABLE',
@@ -267,6 +288,9 @@ export const requireAuth = async (req: AuthRequest, res: Response, next: NextFun
   });
 
   res.setHeader('X-LHSE-Session-Id', sessionRecord.id);
+  if (issuedBindingToken) {
+    res.setHeader('X-LHSE-Session-Token', issuedBindingToken);
+  }
 
   req.dbUser = {
     id: syncedUser.id,

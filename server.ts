@@ -17,13 +17,18 @@ import {
   getFirebaseRevocationPolicySummary,
   revokeFirebaseRefreshTokensIfAvailable,
 } from './src/lib/firebase-admin.ts';
-import { getEncryptionKeyConfigurationStatus } from './src/lib/cryptoEnvelope.ts';
 import {
+  getEncryptionKeyConfigurationStatus,
+  verifyKmsConnectivity,
+} from './src/lib/cryptoEnvelope.ts';
+import { isScanStatusDownloadable } from './src/lib/malwareScanner.ts';
+import {
+  checkVaultInfrastructureLive,
   createSignedDownloadToken,
   DEFAULT_VAULT_MAX_FILE_BYTES,
   getVaultInfrastructureStatus,
-  inspectUploadedFile,
   readEncryptedPrivateBlob,
+  scanUploadedBuffer,
   storeEncryptedPrivateBlob,
   verifySignedDownloadToken,
 } from './src/lib/vaultStorage.ts';
@@ -32,6 +37,7 @@ import {
   adminResetUserMfa,
   beginUserMfaSetup,
   countUnreadNotifications,
+  createAuditIntegrityCheckpoint,
   createCorrespondence,
   createDepartment,
   createEmployee,
@@ -59,7 +65,9 @@ import {
   getVaultDocumentById,
   getVaultDocumentVersion,
   getWorkflowRequestById,
+  inspectAuditDbRoleSeparation,
   listApprovalActions,
+  listAuditIntegrityCheckpoints,
   listAuditLogs,
   listCorrespondence,
   listDepartments,
@@ -97,6 +105,8 @@ import {
   writeAuditLog,
   writeSecurityEvent,
 } from './src/db/repository.ts';
+import { listAttendanceDevices } from './src/db/hrmRepository.ts';
+import { hrmRouter } from './src/routes/hrmRoutes.ts';
 import {
   validateLakAmount,
   validateServerWorkflowAction,
@@ -117,11 +127,13 @@ import {
   canReadWorkflowRecord,
   createRateLimiter,
   evaluateSessionValidity,
+  isMfaSessionActive,
   isTrustedMutationOrigin,
   validateRoleChangeAuthorization,
 } from './src/phase1/securityPolicy.ts';
 import { ROLE_DEFINITIONS, RoleCode } from './src/phase0/policyEngine.ts';
 import { WorkflowAction, WorkflowStatus } from './src/phase0/workflowEngine.ts';
+import { SecurityStatusItem, SecurityStatusSnapshot } from './src/phase3/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -180,7 +192,8 @@ function sendSafeServerError(res: Response, error: unknown, fallbackMessage: str
     errCode === 'AUTH_REAUTH_REQUIRED' ||
     errCode === 'MFA_CURRENT_VERIFICATION_REQUIRED' ||
     errCode === 'MFA_DISABLED_BY_ADMIN' ||
-    errCode === 'DENY_SELF_MFA_RESET'
+    errCode === 'DENY_SELF_MFA_RESET' ||
+    errCode === 'VAULT_INFECTED_RELEASE_BLOCKED'
   ) {
     return res.status(403).json({ code: errCode, error: errMsg, correlationId });
   }
@@ -198,8 +211,15 @@ function sendSafeServerError(res: Response, error: unknown, fallbackMessage: str
   ) {
     return res.status(400).json({ code: errCode, error: errMsg, correlationId });
   }
-  if (errCode === 'ENCRYPTION_KEY_UNAVAILABLE' || errCode === 'ENCRYPTION_KEY_INVALID') {
+  if (
+    errCode === 'ENCRYPTION_KEY_UNAVAILABLE' ||
+    errCode === 'ENCRYPTION_KEY_INVALID' ||
+    errCode === 'STORAGE_SERVICE_UNAVAILABLE'
+  ) {
     return res.status(503).json({ code: errCode, error: errMsg, correlationId });
+  }
+  if (errCode === 'VAULT_CHECKSUM_MISMATCH') {
+    return res.status(500).json({ code: 'VAULT_CHECKSUM_MISMATCH', error: errMsg, correlationId });
   }
   return res.status(500).json({ code: 'INTERNAL_SERVER_ERROR', error: fallbackMessage, correlationId });
 }
@@ -522,7 +542,7 @@ async function startServer() {
     res.json({
       ok: true,
       service: 'lhse-smart-e-office',
-      phase: '2.2',
+      phase: '3.0',
       security: {
         revocation: getFirebaseRevocationPolicySummary(),
         encryption: getEncryptionKeyConfigurationStatus(),
@@ -530,6 +550,168 @@ async function startServer() {
       },
     });
   });
+
+  // V3.0 Part A — Honest Live Production Security Readiness & Infrastructure Status Probe
+  app.get(
+    '/api/security/status',
+    requireAuth,
+    requireRoles(AUDIT_READ_ROLES, { allowAuditorRead: true }),
+    async (_req: AuthRequest, res) => {
+      try {
+        const checkedAt = new Date().toISOString();
+        const [vaultLive, kmsLive, auditRoleLive, zktecoDevices] = await Promise.all([
+          checkVaultInfrastructureLive(),
+          verifyKmsConnectivity(),
+          inspectAuditDbRoleSeparation(),
+          listAttendanceDevices().catch(() => []),
+        ]);
+
+        const encCfg = getEncryptionKeyConfigurationStatus();
+        const revocation = getFirebaseRevocationPolicySummary();
+        const zktecoConnected = zktecoDevices.filter((d) => d.connectivityStatus === 'CONNECTED').length;
+
+        const items: SecurityStatusItem[] = [
+          {
+            id: 'gcs-private-vault',
+            category: 'STORAGE',
+            titleLo: 'Google Cloud Storage ຄັງເອກະສານສ່ວນຕົວ',
+            titleEn: 'Private Google Cloud Storage Vault Bucket',
+            status: vaultLive.gcsStatus,
+            detail: vaultLive.detail || `Active provider: ${vaultLive.activeStorageProvider}`,
+            checkedAt,
+            evidence: {
+              activeStorageProvider: vaultLive.activeStorageProvider,
+              gcsBucketConfigured: vaultLive.gcsBucketConfigured,
+              gcsConnected: vaultLive.gcsConnected,
+            },
+          },
+          {
+            id: 'malware-scanner',
+            category: 'MALWARE',
+            titleLo: 'ລະບົບສະແກນໄວຣັດພາຍນອກ (ClamAV / HTTP AV)',
+            titleEn: 'External Malware Scanning Engine (ClamAV / HTTP AV)',
+            status: vaultLive.malwareScannerStatus,
+            detail: vaultLive.externalAvConnected
+              ? 'External AV engine verified connected; only verified CLEAN files may be downloaded.'
+              : 'External malware scanner is not provisioned/connected. Static binary checks active; unscanned files stay quarantined and blocked from download.',
+            checkedAt,
+            evidence: {
+              externalAvConfigured: vaultLive.externalAvConfigured,
+              externalAvConnected: vaultLive.externalAvConnected,
+            },
+          },
+          {
+            id: 'kms-and-domain-keys',
+            category: 'CRYPTO_KMS',
+            titleLo: 'Cloud KMS ແລະ ການແຍກກະແຈເຂົ້າລະຫັດ 5 ໂດເມນ',
+            titleEn: 'Google Cloud KMS & 5-Domain Key Separation',
+            status: kmsLive.connected && encCfg.allProductionDomainsConfigured ? 'CONNECTED' : kmsLive.configured || encCfg.configuredExternalKey ? 'PARTIAL' : 'BLOCKED',
+            detail: `${kmsLive.detail} | Domain keys configured: ${encCfg.domains.filter((d) => d.configured).length}/${encCfg.domains.length}.`,
+            checkedAt,
+            evidence: {
+              kmsConfigured: kmsLive.configured,
+              kmsConnected: kmsLive.connected,
+              mode: encCfg.mode,
+            },
+          },
+          {
+            id: 'session-binding-revocation',
+            category: 'AUTH_SESSION',
+            titleLo: 'ການຜູກມັດ Session ດ້ວຍ HMAC ແລະ ການຖອນສິດ Firebase',
+            titleEn: 'HMAC Session Binding & Firebase Revocation',
+            status: revocation.strictRequired ? 'VERIFIED' : 'IMPLEMENTED',
+            detail: `HMAC-SHA256 session binding enforced on all requests. Strict revocation required: ${revocation.strictRequired} (${revocation.persistentSessionStore}).`,
+            checkedAt,
+            evidence: {
+              projectId: revocation.projectId,
+              strictRequired: revocation.strictRequired,
+              persistentSessionStore: revocation.persistentSessionStore,
+            },
+          },
+          {
+            id: 'audit-db-role-separation',
+            category: 'AUDIT_DB',
+            titleLo: 'ການແຍກສິດຖານຂໍ້ມູນ Audit (Non-Owner Append-Only Role)',
+            titleEn: 'PostgreSQL Audit Table Role Separation',
+            status: auditRoleLive.status,
+            detail: auditRoleLive.detail,
+            checkedAt: auditRoleLive.checkedAt,
+            evidence: {
+              runtimeRole: auditRoleLive.runtimeRole,
+              auditTableOwner: auditRoleLive.auditTableOwner,
+              canUpdateAuditLogs: auditRoleLive.canUpdateAuditLogs,
+              canDeleteAuditLogs: auditRoleLive.canDeleteAuditLogs,
+              immutableTriggersInstalled: auditRoleLive.immutableTriggersInstalled,
+            },
+          },
+          {
+            id: 'zkteco-k50-hardware',
+            category: 'ZKTECO',
+            titleLo: 'ເຄື່ອງສະແກນນິ້ວມື ZKTeco K50 (VTE-HQ & HSA-OFFICE)',
+            titleEn: 'ZKTeco K50 Office-Local Biometric Integration',
+            status: zktecoConnected > 0 ? 'CONNECTED' : 'BLOCKED',
+            detail:
+              zktecoConnected > 0
+                ? `${zktecoConnected}/${zktecoDevices.length} office-local ZKTeco K50 collector agents reporting live heartbeats.`
+                : `Integration framework implemented (${zktecoDevices.length} devices registered); physical office LAN ZKTeco K50 hardware connectivity is BLOCKED until local collector agent connects.`,
+            checkedAt,
+            evidence: { registeredDevices: zktecoDevices.length, connectedDevices: zktecoConnected },
+          },
+          {
+            id: 'phase2-owner-uat',
+            category: 'UAT_GATE',
+            titleLo: 'ການຢືນຢັນ UAT ໄລຍະ 2 ໂດຍເຈົ້າຂອງລະບົບ (Live Google OAuth)',
+            titleEn: 'Phase 2 Owner Live Google OAuth UAT Gate',
+            status: 'PARTIAL',
+            detail: 'PENDING — Requires human sign-in verification with real Google OAuth account and MFA authenticator.',
+            checkedAt,
+          },
+          {
+            id: 'phase3-staging-uat',
+            category: 'UAT_GATE',
+            titleLo: 'ການທົດສອບ UAT ໄລຍະ 3 HRM & Payroll (Staging)',
+            titleEn: 'Phase 3 HRM, Attendance & Payroll Staging UAT Gate',
+            status: 'IMPLEMENTED',
+            detail: 'PENDING — Phase 3 modules deployed in staging mode; awaiting HR, Finance, and MD staging sign-off before Phase 4.',
+            checkedAt,
+          },
+        ];
+
+        const overallProductionReady =
+          vaultLive.gcsConnected &&
+          vaultLive.externalAvConnected &&
+          kmsLive.connected &&
+          encCfg.allProductionDomainsConfigured &&
+          auditRoleLive.trueDbImmutabilityEnforced;
+
+        const snapshot: SecurityStatusSnapshot = {
+          version: '3.0.0-staging',
+          environment: process.env.NODE_ENV || 'development',
+          checkedAt,
+          overallProductionReady,
+          phase2OwnerUatStatus: 'PENDING',
+          phase3StagingUatStatus: 'PENDING',
+          items,
+          auditDbRole: {
+            runtimeRole: auditRoleLive.runtimeRole,
+            expectedRuntimeRole: auditRoleLive.expectedRuntimeRole,
+            auditTableOwner: auditRoleLive.auditTableOwner,
+            runtimeIsOwner: auditRoleLive.runtimeIsOwner,
+            canUpdateAuditLogs: auditRoleLive.canUpdateAuditLogs,
+            canDeleteAuditLogs: auditRoleLive.canDeleteAuditLogs,
+            immutableTriggersInstalled: auditRoleLive.immutableTriggersInstalled,
+            trueDbImmutabilityEnforced: auditRoleLive.trueDbImmutabilityEnforced,
+            status: auditRoleLive.status,
+          },
+          cryptoDomains: encCfg.domains,
+        };
+
+        return res.json(snapshot);
+      } catch (error: unknown) {
+        return sendSafeServerError(res, error, 'Failed to evaluate live security status');
+      }
+    },
+  );
 
   // Current authenticated profile
   app.get('/api/me', requireAuth, async (req: AuthRequest, res) => {
@@ -632,7 +814,7 @@ async function startServer() {
   app.post('/api/auth/sessions/rotate', requireAuth, async (req: AuthRequest, res) => {
     try {
       const actor = req.dbUser!;
-      const rotated = await rotatePersistentSession(
+      const { session: rotated, issuedBindingToken } = await rotatePersistentSession(
         actor.sessionId,
         actor,
         req.user?.auth_time ?? req.user?.iat ?? Math.floor(Date.now() / 1000),
@@ -641,6 +823,7 @@ async function startServer() {
         req.correlationId,
       );
       res.setHeader('X-LHSE-Session-Id', rotated.id);
+      res.setHeader('X-LHSE-Session-Token', issuedBindingToken);
       return res.json({ rotated: true, session: { ...rotated, isCurrent: true } });
     } catch (error: unknown) {
       return sendSafeServerError(res, error, 'Failed to rotate session');
@@ -1405,8 +1588,12 @@ async function startServer() {
 
   // --- Phase 2 Module 2: Secure Enterprise Document Vault (V2.2 Binary Upload, Versioning, Signed Downloads & Quarantine) ---
 
-  app.get('/api/vault-documents/status', requireAuth, (_req: AuthRequest, res) => {
-    res.json(getVaultInfrastructureStatus());
+  app.get('/api/vault-documents/status', requireAuth, async (_req: AuthRequest, res) => {
+    try {
+      res.json(await checkVaultInfrastructureLive());
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to inspect vault infrastructure');
+    }
   });
 
   app.get('/api/vault-documents', requireAuth, async (req: AuthRequest, res) => {
@@ -1419,7 +1606,7 @@ async function startServer() {
     }
   });
 
-  // Real multipart/form-data binary file upload with magic-byte sniffing, SHA-256 verification, & encrypted private storage
+  // Real multipart/form-data binary file upload with V3.0 full malware scanning pipeline & private GCS encrypted storage
   app.post('/api/vault-documents/upload', requireAuth, (req: AuthRequest, res: Response) => {
     vaultUploadMiddleware.single('file')(req, res, async (uploadErr: unknown) => {
       if (uploadErr) {
@@ -1449,33 +1636,37 @@ async function startServer() {
         return res.status(403).json({ code: authz.code, error: authz.reason });
       }
 
-      const inspection = inspectUploadedFile({
+      const scan = await scanUploadedBuffer({
         fileName: req.file.originalname,
         claimedMimeType: req.file.mimetype,
         buffer: req.file.buffer,
       });
-      if (!inspection.allowed) {
+
+      if (!scan.allowedToStore || scan.scanStatus === 'INFECTED') {
         await writeSecurityEvent({
           organizationId: actor.organizationId,
           officeId: parsed.data.officeId,
           departmentId: parsed.data.departmentId,
           actorUserId: actor.id,
           actorEmail: actor.email,
-          eventType: 'VAULT_UNSAFE_UPLOAD_BLOCKED',
+          eventType: scan.scanStatus === 'INFECTED' ? 'VAULT_MALWARE_BLOCKED' : 'VAULT_UNSAFE_UPLOAD_BLOCKED',
           severity: 'HIGH',
           correlationId: req.correlationId,
           ipAddress: req.ip || 'unknown',
           detailsJson: {
-            code: inspection.code,
-            fileName: inspection.sanitizedFileName,
-            fileSizeBytes: inspection.fileSizeBytes,
-            scanNotes: inspection.scanNotes,
+            code: scan.code,
+            fileName: scan.sanitizedFileName,
+            fileSizeBytes: scan.fileSizeBytes,
+            scanStatus: scan.scanStatus,
+            scannerEngine: scan.scannerEngine,
+            scanNotes: scan.scanNotes,
           },
         });
         return res.status(400).json({
-          code: inspection.code,
-          error: inspection.reason,
-          scanStatus: inspection.scanStatus,
+          code: scan.code,
+          error: scan.reason,
+          scanStatus: scan.scanStatus,
+          scannerEngine: scan.scannerEngine,
         });
       }
 
@@ -1486,6 +1677,7 @@ async function startServer() {
           documentId: docId,
           versionNumber: 1,
           buffer: req.file.buffer,
+          contentType: scan.detectedMimeType,
         });
 
         const created = await createVaultDocumentWithBinary(actor, {
@@ -1496,15 +1688,19 @@ async function startServer() {
           titleEn: parsed.data.titleEn,
           category: parsed.data.category,
           classification: parsed.data.classification,
-          fileName: inspection.sanitizedFileName,
-          detectedMimeType: inspection.detectedMimeType,
+          fileName: scan.sanitizedFileName,
+          detectedMimeType: scan.detectedMimeType,
           claimedMimeType: req.file.mimetype || '',
-          fileSizeBytes: inspection.fileSizeBytes,
-          sha256Checksum: inspection.sha256Checksum,
+          fileSizeBytes: scan.fileSizeBytes,
+          sha256Checksum: scan.sha256Checksum,
           storageProvider: stored.storageProvider,
           storageObjectKey: stored.storageObjectKey,
-          scanStatus: inspection.scanStatus,
-          scanNotes: inspection.scanNotes,
+          storageGeneration: stored.storageGeneration,
+          scanStatus: scan.scanStatus,
+          scannerEngine: scan.scannerEngine,
+          scannedAt: scan.scannedAt,
+          scannerEvidenceJson: scan.scannerEvidenceJson,
+          scanNotes: scan.scanNotes,
           description: parsed.data.description,
           retentionUntil: parsed.data.retentionUntil,
           ipAddress: req.ip || 'unknown',
@@ -1540,13 +1736,13 @@ async function startServer() {
             return res.status(403).json({ code: authz.code, error: authz.reason });
           }
 
-          const inspection = inspectUploadedFile({
+          const scan = await scanUploadedBuffer({
             fileName: req.file.originalname,
             claimedMimeType: req.file.mimetype,
             buffer: req.file.buffer,
           });
-          if (!inspection.allowed) {
-            return res.status(400).json({ code: inspection.code, error: inspection.reason });
+          if (!scan.allowedToStore || scan.scanStatus === 'INFECTED') {
+            return res.status(400).json({ code: scan.code, error: scan.reason, scanStatus: scan.scanStatus });
           }
 
           const nextVersionNum = (existing.currentVersionNumber ?? 1) + 1;
@@ -1555,18 +1751,23 @@ async function startServer() {
             documentId: existing.id,
             versionNumber: nextVersionNum,
             buffer: req.file.buffer,
+            contentType: scan.detectedMimeType,
           });
 
           const updated = await addVaultDocumentVersion(existing.id, actor, {
-            fileName: inspection.sanitizedFileName,
-            detectedMimeType: inspection.detectedMimeType,
+            fileName: scan.sanitizedFileName,
+            detectedMimeType: scan.detectedMimeType,
             claimedMimeType: req.file.mimetype || '',
-            fileSizeBytes: inspection.fileSizeBytes,
-            sha256Checksum: inspection.sha256Checksum,
+            fileSizeBytes: scan.fileSizeBytes,
+            sha256Checksum: scan.sha256Checksum,
             storageProvider: stored.storageProvider,
             storageObjectKey: stored.storageObjectKey,
-            scanStatus: inspection.scanStatus,
-            scanNotes: inspection.scanNotes,
+            storageGeneration: stored.storageGeneration,
+            scanStatus: scan.scanStatus,
+            scannerEngine: scan.scannerEngine,
+            scannedAt: scan.scannedAt,
+            scannerEvidenceJson: scan.scannerEvidenceJson,
+            scanNotes: scan.scanNotes,
             ipAddress: req.ip || 'unknown',
             correlationId: req.correlationId || '',
           });
@@ -1606,7 +1807,7 @@ async function startServer() {
     }
   });
 
-  // Issue a short-lived (60s) signed authorized download/preview token bound to userId + sessionId + docId
+  // Issue a short-lived (60s) signed authorized download/preview token (strict version + CLEAN scan enforcement)
   app.post(
     '/api/vault-documents/:id/download-token',
     requireAuth,
@@ -1639,10 +1840,20 @@ async function startServer() {
           return res.status(403).json({ code: access.code, error: access.reason });
         }
 
-        if (existing.status === 'QUARANTINED' || existing.scanStatus === 'QUARANTINED') {
+        const targetVersionNumber = parsed.data.versionNumber ?? existing.currentVersionNumber ?? 1;
+        const versionRow = await getVaultDocumentVersion(existing.id, targetVersionNumber);
+        if (!versionRow || !versionRow.storageObjectKey) {
+          return res.status(404).json({
+            code: 'VAULT_VERSION_NOT_FOUND',
+            error: `Requested version v${targetVersionNumber} binary does not exist.`,
+          });
+        }
+
+        if (existing.status === 'QUARANTINED' || !isScanStatusDownloadable(versionRow.scanStatus)) {
           return res.status(403).json({
-            code: 'VAULT_DOCUMENT_QUARANTINED',
-            error: 'This document is quarantined and cannot be downloaded until released by an authorized manager.',
+            code: 'VAULT_SCAN_NOT_CLEAN',
+            error: `Download blocked: file scan status is "${versionRow.scanStatus}". Only files verified CLEAN by an active malware scanner may be downloaded.`,
+            scanStatus: versionRow.scanStatus,
           });
         }
 
@@ -1650,16 +1861,6 @@ async function startServer() {
           return res.status(403).json({
             code: 'DENY_STEP_UP_MFA_REQUIRED',
             error: 'Downloading RESTRICTED vault documents requires recent (15-minute) session-bound MFA verification.',
-          });
-        }
-
-        const targetVersionNumber = parsed.data.versionNumber ?? existing.currentVersionNumber ?? 1;
-        const versionRow = await getVaultDocumentVersion(existing.id, targetVersionNumber);
-        const hasBinary = Boolean(versionRow?.storageObjectKey || existing.storageObjectKey);
-        if (!hasBinary) {
-          return res.status(404).json({
-            code: 'VAULT_BINARY_NOT_UPLOADED',
-            error: 'This legacy record contains metadata only. Upload a real file version to enable authorized download.',
           });
         }
 
@@ -1683,7 +1884,7 @@ async function startServer() {
     },
   );
 
-  // Authorized decrypted binary download / safe inline preview via short-lived HMAC token
+  // Authorized decrypted binary download / safe inline preview via short-lived HMAC token (V3.0 Full Revalidation!)
   app.get('/api/vault-documents/download/:token', async (req: AuthRequest, res) => {
     try {
       const check = verifySignedDownloadToken(req.params.token);
@@ -1716,18 +1917,79 @@ async function startServer() {
       if (!doc || !user || user.status !== 'ACTIVE') {
         return res.status(404).json({ error: 'Document or authorized account not found.' });
       }
-      if (doc.status === 'QUARANTINED' || doc.scanStatus === 'QUARANTINED') {
-        return res.status(403).json({ code: 'VAULT_DOCUMENT_QUARANTINED', error: 'Document is quarantined.' });
+
+      // Live revalidation immediately before streaming (Section 06)
+      if (user.organizationId !== doc.organizationId) {
+        return res.status(403).json({ code: 'DENY_ORG_MISMATCH', error: 'Cross-organization download blocked.' });
       }
 
-      const objectKey = ver?.storageObjectKey || doc.storageObjectKey;
-      if (!objectKey) {
-        return res.status(404).json({ code: 'VAULT_BINARY_NOT_UPLOADED', error: 'Encrypted file binary not found.' });
+      const mfaEval = isMfaSessionActive({
+        mfaEnabled: Boolean(user.mfaEnabled),
+        sessionStatus: session.status,
+        sessionRevokedAt: session.revokedAt,
+        sessionMfaVerifiedAt: session.mfaVerifiedAt,
+        sessionStepUpVerifiedAt: session.stepUpVerifiedAt,
+      });
+
+      const liveAccess = canReadVaultDocument(
+        {
+          id: user.id,
+          email: user.email,
+          roleCode: user.roleCode as RoleCode,
+          officeId: user.officeId,
+          departmentId: user.departmentId,
+          mfaVerified: mfaEval.verified,
+        },
+        doc,
+      );
+      if (!liveAccess.allowed) {
+        await recordVaultAccessLog({
+          organizationId: doc.organizationId,
+          officeId: doc.officeId,
+          departmentId: doc.departmentId,
+          documentId: doc.id,
+          versionNumber,
+          actorUserId: user.id,
+          actorEmail: user.email,
+          actorRole: user.roleCode,
+          action: 'DOWNLOAD_DENIED',
+          ipAddress: req.ip || 'unknown',
+          correlationId: req.correlationId || '',
+        });
+        return res.status(403).json({ code: liveAccess.code, error: liveAccess.reason });
       }
 
-      const decryptedBytes = await readEncryptedPrivateBlob(objectKey);
-      const fileName = ver?.fileName || doc.fileName;
-      const mimeType = ver?.detectedMimeType || doc.mimeType || 'application/octet-stream';
+      // Strictly require exact requested version row — never substitute current version
+      if (!ver || !ver.storageObjectKey) {
+        return res.status(404).json({
+          code: 'VAULT_VERSION_NOT_FOUND',
+          error: `Requested version v${versionNumber} binary was not found.`,
+        });
+      }
+
+      if (doc.status === 'QUARANTINED' || !isScanStatusDownloadable(ver.scanStatus)) {
+        return res.status(403).json({
+          code: 'VAULT_SCAN_NOT_CLEAN',
+          error: `Download blocked: file scan status is "${ver.scanStatus}".`,
+        });
+      }
+
+      if (doc.classification === 'RESTRICTED') {
+        if (!mfaEval.verified || !mfaEval.stepUpVerified) {
+          return res.status(403).json({
+            code: 'DENY_STEP_UP_MFA_REQUIRED',
+            error: 'Active session-bound Step-Up MFA verification is required immediately before downloading RESTRICTED documents.',
+          });
+        }
+      }
+
+      const decryptedBytes = await readEncryptedPrivateBlob(ver.storageObjectKey, {
+        storageProvider: ver.storageProvider,
+        expectedSha256: ver.sha256Checksum || undefined,
+      });
+
+      const fileName = ver.fileName || doc.fileName;
+      const mimeType = ver.detectedMimeType || doc.mimeType || 'application/octet-stream';
 
       await recordVaultAccessLog({
         organizationId: doc.organizationId,
@@ -2033,6 +2295,36 @@ async function startServer() {
     },
   );
 
+  // V3.0 Signed Audit Integrity Checkpoints
+  app.get(
+    '/api/audit-logs/checkpoints',
+    requireAuth,
+    requireRoles(AUDIT_READ_ROLES, { allowAuditorRead: true }),
+    async (_req: AuthRequest, res) => {
+      try {
+        res.json(await listAuditIntegrityCheckpoints(25));
+      } catch (error: unknown) {
+        return sendSafeServerError(res, error, 'Failed to list audit integrity checkpoints');
+      }
+    },
+  );
+
+  app.post(
+    '/api/audit-logs/checkpoints',
+    requireAuth,
+    requireRoles(['EXECUTIVE_MD', 'SUPER_ADMIN', 'FINANCE_MANAGER']),
+    requireStepUpMfa('capturing a signed audit integrity checkpoint'),
+    async (req: AuthRequest, res) => {
+      try {
+        const ref = typeof req.body?.backupVerificationRef === 'string' ? req.body.backupVerificationRef.trim() : '';
+        const result = await createAuditIntegrityCheckpoint(req.dbUser!, ref);
+        return res.status(201).json(result);
+      } catch (error: unknown) {
+        return sendSafeServerError(res, error, 'Failed to create audit integrity checkpoint');
+      }
+    },
+  );
+
   // Configurable Organization Settings (Language, Timezone, Currency, Tax & Payroll)
   app.get('/api/settings', requireAuth, async (_req: AuthRequest, res) => {
     try {
@@ -2060,6 +2352,9 @@ async function startServer() {
       }
     },
   );
+
+  // Phase 3 HRM, Attendance, ZKTeco K50, Leave, Overtime, Payroll, Talent, Welfare & 14 Reports
+  app.use('/api/hrm', hrmRouter);
 
   // Explicit 404 JSON fallback for unknown /api/* paths
   app.use('/api', (_req, res) => {
