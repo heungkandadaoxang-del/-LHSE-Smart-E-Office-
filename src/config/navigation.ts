@@ -1,17 +1,21 @@
 import {
   BarChart3,
+  Bell,
   Briefcase,
   Building2,
+  Calendar,
   CheckSquare,
   ClipboardCheck,
   Factory,
   FileCheck2,
   FileText,
   FolderKanban,
+  FolderLock,
   GanttChartSquare,
   Landmark,
   LayoutDashboard,
   LucideIcon,
+  Mail,
   MessageSquare,
   Package,
   Settings,
@@ -24,8 +28,12 @@ import {
 export type EnterpriseRoute =
   | 'dashboard'
   | 'workflows'
+  | 'notifications'
   | 'employees'
   | 'organization'
+  | 'correspondence'
+  | 'document-vault'
+  | 'meetings'
   | 'iam'
   | 'audit'
   | 'security-verification'
@@ -79,6 +87,7 @@ export const ENTERPRISE_SIDEBAR_GROUPS: SidebarGroupConfig[] = [
     children: [
       { route: 'dashboard', labelLo: 'ແດຊບອດບໍລິຫານອົງກອນ', labelEn: 'Enterprise Dashboard', icon: LayoutDashboard, phaseBadge: 'LIVE' },
       { route: 'workflows', labelLo: 'ສູນອະນຸມັດກາງ', labelEn: 'Approval Center', icon: CheckSquare, phaseBadge: 'LIVE' },
+      { route: 'notifications', labelLo: 'ສູນແຈ້ງເຕືອນອົງກອນ', labelEn: 'Notification Center', icon: Bell, phaseBadge: 'LIVE' },
     ],
   },
   {
@@ -189,9 +198,11 @@ export const ENTERPRISE_SIDEBAR_GROUPS: SidebarGroupConfig[] = [
     shortLo: 'ເອກະສານ',
     shortEn: 'E-Doc',
     icon: FileText,
-    defaultRoute: 'mod-edocument',
+    defaultRoute: 'correspondence',
     children: [
-      { route: 'mod-edocument', labelLo: 'ໜັງສືເຂົ້າ-ອອກ & ສັນຍາ', labelEn: 'E-Document Repository', icon: FileText, phaseBadge: 'PHASE 7+' },
+      { route: 'correspondence', labelLo: 'ລະບົບໜັງສືເຂົ້າ-ອອກ', labelEn: 'Official Correspondence', icon: Mail, phaseBadge: 'LIVE' },
+      { route: 'document-vault', labelLo: 'ຄັງເອກະສານປອດໄພ', labelEn: 'Secure Document Vault', icon: FolderLock, phaseBadge: 'LIVE' },
+      { route: 'mod-edocument', labelLo: 'ສັນຍາ & ພາບລວມ E-Doc', labelEn: 'Contracts & E-Doc Hub', icon: FileText, phaseBadge: 'PHASE 7+' },
     ],
   },
   {
@@ -206,7 +217,7 @@ export const ENTERPRISE_SIDEBAR_GROUPS: SidebarGroupConfig[] = [
     defaultRoute: 'audit',
     children: [
       { route: 'audit', labelLo: 'ບັນທຶກກວດສອບ & Hash Chain', labelEn: 'Immutable Audit Trail', icon: FileCheck2, phaseBadge: 'LIVE' },
-      { route: 'security-verification', labelLo: 'ຜົນກວດສອບຄວາມປອດໄພ ໄລຍະ 1', labelEn: 'Phase 1 Security Verification', icon: ShieldAlert, phaseBadge: 'LIVE' },
+      { route: 'security-verification', labelLo: 'ຜົນກວດສອບຄວາມປອດໄພ V2.1', labelEn: 'V2.1 Security Verification', icon: ShieldAlert, phaseBadge: 'LIVE' },
     ],
   },
   {
@@ -218,8 +229,9 @@ export const ENTERPRISE_SIDEBAR_GROUPS: SidebarGroupConfig[] = [
     shortLo: 'ສື່ສານ',
     shortEn: 'Collab',
     icon: MessageSquare,
-    defaultRoute: 'mod-collab',
+    defaultRoute: 'meetings',
     children: [
+      { route: 'meetings', labelLo: 'ຈັດການກອງປະຊຸມ & ບົດບັນທຶກ', labelEn: 'Meeting Management', icon: Calendar, phaseBadge: 'LIVE' },
       { route: 'mod-collab', labelLo: 'ປະກາດ, ຫ້ອງສົນທະນາ & Helpdesk', labelEn: 'Workplace Collaboration', icon: MessageSquare, phaseBadge: 'PHASE 8' },
     ],
   },

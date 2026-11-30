@@ -120,12 +120,24 @@ test('validateServerWorkflowAction blocks SOD-01 self-approval and SOD-03 intern
   });
   assert.equal(rejectNoReason.allowed, false);
 
+  const noMfaApprove = validateServerWorkflowAction({
+    role: 'EXECUTIVE_MD',
+    actorUserId: 'user-md',
+    requesterUserId: 'user-2',
+    currentStatus: 'UNDER_REVIEW',
+    action: 'APPROVE',
+    mfaVerified: false,
+  });
+  assert.equal(noMfaApprove.allowed, false);
+  assert.equal(noMfaApprove.code, 'DENY_MFA_REQUIRED');
+
   const validApprove = validateServerWorkflowAction({
     role: 'EXECUTIVE_MD',
     actorUserId: 'user-md',
     requesterUserId: 'user-2',
     currentStatus: 'UNDER_REVIEW',
     action: 'APPROVE',
+    mfaVerified: true,
   });
   assert.equal(validApprove.allowed, true);
   assert.equal(validApprove.nextStatus, 'APPROVED');

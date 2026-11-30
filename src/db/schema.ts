@@ -96,7 +96,10 @@ export const users = pgTable('users', {
   email: text('email').notNull(),
   displayName: text('display_name').notNull(),
   roleCode: varchar('role_code', { length: 40 }).notNull().default('EMPLOYEE'),
-  mfaVerified: boolean('mfa_verified').notNull().default(true),
+  mfaVerified: boolean('mfa_verified').notNull().default(false),
+  mfaEnabled: boolean('mfa_enabled').notNull().default(false),
+  mfaSecret: text('mfa_secret'),
+  mfaVerifiedAt: timestamp('mfa_verified_at', { withTimezone: true }),
   lastLoginAt: timestamp('last_login_at', { withTimezone: true }).defaultNow(),
   createdBy: uuid('created_by'),
   updatedBy: uuid('updated_by'),
@@ -245,6 +248,139 @@ export const approvalActions = pgTable('approval_actions', {
   version: integer('version').notNull().default(1),
 });
 
+export interface MeetingActionItemJson {
+  id: string;
+  task: string;
+  owner: string;
+  dueDate: string;
+  done: boolean;
+}
+
+export const correspondenceRecords = pgTable('correspondence_records', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id')
+    .references(() => offices.id)
+    .notNull(),
+  departmentId: uuid('department_id')
+    .references(() => departments.id)
+    .notNull(),
+  documentNo: varchar('document_no', { length: 40 }).notNull().unique(),
+  direction: varchar('direction', { length: 20 }).notNull(), // INCOMING | OUTGOING
+  subjectLo: text('subject_lo').notNull(),
+  subjectEn: text('subject_en').notNull(),
+  senderOrg: text('sender_org').notNull(),
+  recipientOrg: text('recipient_org').notNull(),
+  referenceNo: varchar('reference_no', { length: 80 }).notNull().default(''),
+  priority: varchar('priority', { length: 20 }).notNull().default('NORMAL'),
+  documentDate: varchar('document_date', { length: 20 }).notNull(),
+  dueDate: varchar('due_date', { length: 20 }),
+  assignedToName: text('assigned_to_name').notNull().default(''),
+  summary: text('summary').notNull().default(''),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('REGISTERED'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+export const vaultDocuments = pgTable('vault_documents', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id')
+    .references(() => offices.id)
+    .notNull(),
+  departmentId: uuid('department_id')
+    .references(() => departments.id)
+    .notNull(),
+  docCode: varchar('doc_code', { length: 40 }).notNull().unique(),
+  titleLo: text('title_lo').notNull(),
+  titleEn: text('title_en').notNull(),
+  category: varchar('category', { length: 30 }).notNull().default('POLICY'),
+  classification: varchar('classification', { length: 20 }).notNull().default('INTERNAL'),
+  fileName: text('file_name').notNull(),
+  mimeType: varchar('mime_type', { length: 120 }).notNull().default('application/pdf'),
+  fileSizeBytes: integer('file_size_bytes').notNull().default(0),
+  sha256Checksum: varchar('sha256_checksum', { length: 64 }).notNull(),
+  description: text('description').notNull().default(''),
+  retentionUntil: varchar('retention_until', { length: 20 }),
+  ownerUserId: uuid('owner_user_id').references(() => users.id),
+  ownerName: text('owner_name').notNull().default(''),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('ACTIVE'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+export const meetings = pgTable('meetings', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id')
+    .references(() => offices.id)
+    .notNull(),
+  departmentId: uuid('department_id')
+    .references(() => departments.id)
+    .notNull(),
+  meetingCode: varchar('meeting_code', { length: 40 }).notNull().unique(),
+  titleLo: text('title_lo').notNull(),
+  titleEn: text('title_en').notNull(),
+  meetingType: varchar('meeting_type', { length: 30 }).notNull().default('DEPARTMENT'),
+  scheduledStart: varchar('scheduled_start', { length: 40 }).notNull(),
+  scheduledEnd: varchar('scheduled_end', { length: 40 }).notNull(),
+  location: text('location').notNull(),
+  meetingUrl: text('meeting_url').notNull().default(''),
+  chairpersonName: text('chairperson_name').notNull(),
+  attendeesText: text('attendees_text').notNull().default(''),
+  agenda: text('agenda').notNull().default(''),
+  minutes: text('minutes').notNull().default(''),
+  actionItemsJson: jsonb('action_items_json').$type<MeetingActionItemJson[]>().notNull(),
+  organizerUserId: uuid('organizer_user_id').references(() => users.id),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('SCHEDULED'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
+export const notifications = pgTable('notifications', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id)
+    .notNull(),
+  officeId: uuid('office_id').references(() => offices.id),
+  departmentId: uuid('department_id').references(() => departments.id),
+  recipientUserId: uuid('recipient_user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  category: varchar('category', { length: 30 }).notNull().default('SYSTEM'),
+  severity: varchar('severity', { length: 20 }).notNull().default('INFO'),
+  titleLo: text('title_lo').notNull(),
+  titleEn: text('title_en').notNull(),
+  messageLo: text('message_lo').notNull(),
+  messageEn: text('message_en').notNull(),
+  targetRoute: varchar('target_route', { length: 60 }).notNull().default('dashboard'),
+  entityType: varchar('entity_type', { length: 60 }),
+  entityId: text('entity_id'),
+  isRead: boolean('is_read').notNull().default(false),
+  readAt: timestamp('read_at', { withTimezone: true }),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  status: varchar('status', { length: 30 }).notNull().default('ACTIVE'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  version: integer('version').notNull().default(1),
+});
+
 export const organizationsRelations = relations(organizations, ({ many }) => ({
   offices: many(offices),
   departments: many(departments),
@@ -253,6 +389,10 @@ export const organizationsRelations = relations(organizations, ({ many }) => ({
   workflowRequests: many(workflowRequests),
   approvalActions: many(approvalActions),
   auditLogs: many(auditLogs),
+  correspondenceRecords: many(correspondenceRecords),
+  vaultDocuments: many(vaultDocuments),
+  meetings: many(meetings),
+  notifications: many(notifications),
 }));
 
 export const officesRelations = relations(offices, ({ one, many }) => ({
@@ -312,5 +452,12 @@ export const approvalActionsRelations = relations(approvalActions, ({ one }) => 
   workflowRequest: one(workflowRequests, {
     fields: [approvalActions.workflowRequestId],
     references: [workflowRequests.id],
+  }),
+}));
+
+export const notificationsRelations = relations(notifications, ({ one }) => ({
+  recipient: one(users, {
+    fields: [notifications.recipientUserId],
+    references: [users.id],
   }),
 }));

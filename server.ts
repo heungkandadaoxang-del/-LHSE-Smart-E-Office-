@@ -5,35 +5,62 @@ import { fileURLToPath } from 'url';
 import { z } from 'zod';
 import { createServer as createViteServer } from 'vite';
 import { AuthRequest, requireAuth, requireRoles } from './src/middleware/auth.ts';
+import { recordUserLogoutRevocation } from './src/lib/firebase-admin.ts';
 import {
+  beginUserMfaSetup,
+  clearUserMfaSession,
+  countUnreadNotifications,
+  createCorrespondence,
   createDepartment,
   createEmployee,
+  createMeeting,
+  createNotification,
   createOffice,
+  createVaultDocument,
   createWorkflowRequest,
+  deleteCorrespondence,
   deleteDepartment,
   deleteEmployee,
+  deleteMeeting,
   deleteOffice,
+  deleteVaultDocument,
   deleteWorkflowRequest,
+  getCorrespondenceById,
   getDashboardData,
   getEmployeeAssignments,
   getEmployeeById,
+  getMeetingById,
   getPrimaryOrganization,
   getUserById,
+  getVaultDocumentById,
   getWorkflowRequestById,
   listApprovalActions,
   listAuditLogs,
+  listCorrespondence,
   listDepartments,
   listEmployees,
+  listMeetings,
+  listNotificationsForUser,
   listOffices,
   listUsers,
+  listVaultDocuments,
   listWorkflowRequests,
+  markAllNotificationsRead,
+  markNotificationRead,
+  notifyScopedUsers,
+  preRegisterAuthorizedUser,
   transferEmployee,
+  updateCorrespondenceStatus,
   updateDepartment,
+  updateMeeting,
   updateOffice,
   updateOrganizationSettings,
   updateUserRoleAndScope,
+  updateVaultDocument,
   updateWorkflowRequestStatus,
   verifyAuditChainInDb,
+  verifyUserMfaTotp,
+  writeAuditLog,
 } from './src/db/repository.ts';
 import {
   validateLakAmount,
@@ -42,8 +69,16 @@ import {
 } from './src/phase1/domainLogic.ts';
 import {
   canActOnWorkflowRecord,
+  canCreateWorkflowForScope,
+  canMutateCorrespondenceRecord,
+  canMutateMeetingRecord,
+  canMutateVaultDocument,
+  canReadCorrespondenceRecord,
   canReadEmployeeRecord,
+  canReadMeetingRecord,
+  canReadVaultDocument,
   canReadWorkflowRecord,
+  createRateLimiter,
   isTrustedMutationOrigin,
   validateRoleChangeAuthorization,
 } from './src/phase1/securityPolicy.ts';
@@ -70,6 +105,31 @@ const USER_DIRECTORY_READ_ROLES: RoleCode[] = [
   'HR_MANAGER',
   'INTERNAL_AUDITOR',
 ];
+
+const readRateLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 300 });
+const mutationRateLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 80 });
+
+function sendSafeServerError(res: Response, error: unknown, fallbackMessage: string) {
+  const errCode =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+  const errMsg = error instanceof Error ? error.message : fallbackMessage;
+
+  if (errCode === 'DB_UNIQUE_VIOLATION') {
+    return res.status(409).json({ code: 'DB_UNIQUE_VIOLATION', error: errMsg });
+  }
+  if (errCode === 'DB_FOREIGN_KEY_VIOLATION') {
+    return res.status(400).json({ code: 'DB_FOREIGN_KEY_VIOLATION', error: errMsg });
+  }
+  if (errCode === 'WORKFLOW_VERSION_CONFLICT') {
+    return res.status(409).json({ code: 'WORKFLOW_VERSION_CONFLICT', error: errMsg });
+  }
+  if (errCode === 'INVALID_MFA_CODE' || errCode === 'MFA_NOT_ENROLLED' || errCode === 'MFA_CODE_REPLAYED') {
+    return res.status(400).json({ code: errCode, error: errMsg });
+  }
+  return res.status(500).json({ code: 'INTERNAL_SERVER_ERROR', error: fallbackMessage });
+}
 
 function validateUuidParam(paramName = 'id') {
   return (req: Request, res: Response, next: NextFunction) => {
@@ -144,11 +204,23 @@ const workflowTransitionSchema = z.object({
   reason: z.string().trim().max(500).optional(),
 });
 
+const userPreRegisterSchema = z.object({
+  email: z.string().trim().email().max(200),
+  displayName: z.string().trim().min(2).max(160),
+  roleCode: z.enum(VALID_ROLE_CODES),
+  officeId: z.string().uuid().nullable(),
+  departmentId: z.string().uuid().nullable(),
+});
+
 const userRoleUpdateSchema = z.object({
   roleCode: z.enum(VALID_ROLE_CODES),
   officeId: z.string().uuid().nullable(),
   departmentId: z.string().uuid().nullable(),
   status: z.enum(['ACTIVE', 'INACTIVE']).optional(),
+});
+
+const mfaVerifySchema = z.object({
+  code: z.string().trim().regex(/^\d{6}$/, 'MFA code must be a 6-digit number'),
 });
 
 const orgSettingsSchema = z.object({
@@ -175,6 +247,100 @@ const orgSettingsSchema = z.object({
   }),
 });
 
+const correspondenceCreateSchema = z.object({
+  officeId: z.string().uuid(),
+  departmentId: z.string().uuid(),
+  direction: z.enum(['INCOMING', 'OUTGOING']),
+  subjectLo: z.string().trim().min(3).max(260),
+  subjectEn: z.string().trim().min(3).max(260),
+  senderOrg: z.string().trim().min(2).max(200),
+  recipientOrg: z.string().trim().min(2).max(200),
+  referenceNo: z.string().trim().max(80).default(''),
+  priority: z.enum(['NORMAL', 'URGENT', 'CONFIDENTIAL']).default('NORMAL'),
+  documentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  assignedToName: z.string().trim().max(160).default(''),
+  summary: z.string().trim().max(1500).default(''),
+});
+
+const correspondenceStatusSchema = z.object({
+  status: z.enum(['REGISTERED', 'IN_REVIEW', 'DISPATCHED', 'ARCHIVED']),
+});
+
+const vaultDocCreateSchema = z.object({
+  officeId: z.string().uuid(),
+  departmentId: z.string().uuid(),
+  titleLo: z.string().trim().min(3).max(240),
+  titleEn: z.string().trim().min(3).max(240),
+  category: z.enum(['POLICY', 'CONTRACT', 'FINANCE', 'HR', 'OPERATIONS', 'AUDIT']).default('POLICY'),
+  classification: z.enum(['PUBLIC', 'INTERNAL', 'CONFIDENTIAL', 'RESTRICTED']).default('INTERNAL'),
+  fileName: z.string().trim().min(3).max(220),
+  mimeType: z.string().trim().min(3).max(120).default('application/pdf'),
+  fileSizeBytes: z.coerce.number().int().min(0).max(200_000_000).default(0),
+  description: z.string().trim().max(1500).default(''),
+  retentionUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+});
+
+const vaultDocUpdateSchema = z.object({
+  classification: z.enum(['PUBLIC', 'INTERNAL', 'CONFIDENTIAL', 'RESTRICTED']).optional(),
+  description: z.string().trim().max(1500).optional(),
+  retentionUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  status: z.enum(['ACTIVE', 'ARCHIVED']).optional(),
+});
+
+const safeUrlSchema = z
+  .string()
+  .trim()
+  .max(400)
+  .refine(
+    (val) => val === '' || /^https:\/\//i.test(val),
+    'Meeting URL must be empty or use https://',
+  );
+
+const meetingActionItemSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  task: z.string().trim().min(2).max(300),
+  owner: z.string().trim().min(1).max(140),
+  dueDate: z.string().trim().max(20).default(''),
+  done: z.boolean().default(false),
+});
+
+const meetingCreateSchema = z.object({
+  officeId: z.string().uuid(),
+  departmentId: z.string().uuid(),
+  titleLo: z.string().trim().min(3).max(240),
+  titleEn: z.string().trim().min(3).max(240),
+  meetingType: z.enum(['EXECUTIVE', 'DEPARTMENT', 'PROJECT', 'AUDIT', 'OPERATIONS']).default('DEPARTMENT'),
+  scheduledStart: z.string().trim().min(10).max(40),
+  scheduledEnd: z.string().trim().min(10).max(40),
+  location: z.string().trim().min(2).max(200),
+  meetingUrl: safeUrlSchema.default(''),
+  chairpersonName: z.string().trim().min(2).max(160),
+  attendeesText: z.string().trim().max(600).default(''),
+  agenda: z.string().trim().max(2000).default(''),
+  minutes: z.string().trim().max(4000).default(''),
+  actionItemsJson: z.array(meetingActionItemSchema).max(50).default([]),
+});
+
+const meetingUpdateSchema = z.object({
+  status: z.enum(['SCHEDULED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED']).optional(),
+  agenda: z.string().trim().max(2000).optional(),
+  minutes: z.string().trim().max(4000).optional(),
+  actionItemsJson: z.array(meetingActionItemSchema).max(50).optional(),
+});
+
+const notificationCreateSchema = z.object({
+  departmentId: z.string().uuid().nullable().optional(),
+  officeId: z.string().uuid().nullable().optional(),
+  category: z.enum(['WORKFLOW', 'CORRESPONDENCE', 'DOCUMENT', 'MEETING', 'SECURITY', 'SYSTEM']).default('SYSTEM'),
+  severity: z.enum(['INFO', 'WARNING', 'URGENT']).default('INFO'),
+  titleLo: z.string().trim().min(3).max(200),
+  titleEn: z.string().trim().min(3).max(200),
+  messageLo: z.string().trim().min(3).max(1000),
+  messageEn: z.string().trim().min(3).max(1000),
+  targetRoute: z.string().trim().min(2).max(60).default('notifications'),
+});
+
 async function startServer() {
   const app = express();
   const port = Number(process.env.PORT) || 3000;
@@ -183,7 +349,7 @@ async function startServer() {
   app.disable('x-powered-by');
   app.use(express.json({ limit: '1mb' }));
 
-  // Baseline security headers (avoid X-Frame-Options so iframe preview works; allow popups for Firebase Auth)
+  // Baseline security headers (avoid X-Frame-Options so preview iframe works; allow popups for Firebase Auth)
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -192,12 +358,31 @@ async function startServer() {
     next();
   });
 
-  // Same-origin CSRF protection for mutating API endpoints
+  // Strict no-cache, rate-limiting, and same-origin CSRF enforcement on all /api/* routes
   app.use('/api', (req, res, next) => {
-    if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' || req.method === 'DELETE') {
+    res.setHeader('Cache-Control', 'no-store, private');
+    res.setHeader('Pragma', 'no-cache');
+
+    const isMutation =
+      req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' || req.method === 'DELETE';
+
+    const clientKey = `${req.ip || 'unknown'}:${isMutation ? 'mut' : 'read'}`;
+    const limitResult = isMutation
+      ? mutationRateLimiter.consume(clientKey)
+      : readRateLimiter.consume(clientKey);
+    if (!limitResult.allowed) {
+      res.setHeader('Retry-After', String(limitResult.retryAfterSeconds));
+      return res.status(429).json({
+        code: 'RATE_LIMIT_EXCEEDED',
+        error: 'Too many requests. Please slow down and try again shortly.',
+      });
+    }
+
+    if (isMutation) {
       const origin = req.headers.origin;
+      const referer = req.headers.referer;
       const host = (req.headers['x-forwarded-host'] as string | undefined) ?? req.headers.host;
-      if (!isTrustedMutationOrigin(origin, host)) {
+      if (!isTrustedMutationOrigin(origin, host, referer)) {
         return res.status(403).json({
           code: 'DENY_CSRF_ORIGIN',
           error: 'Cross-origin state-changing API requests are blocked.',
@@ -209,7 +394,7 @@ async function startServer() {
 
   // Liveness endpoint (no DB exposure)
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'lhse-smart-e-office', phase: 2 });
+    res.json({ ok: true, service: 'lhse-smart-e-office', phase: '2.1' });
   });
 
   // Current authenticated profile
@@ -218,8 +403,70 @@ async function startServer() {
       const org = await getPrimaryOrganization();
       res.json({ user: req.dbUser, organization: org });
     } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : 'Failed to load profile';
-      res.status(500).json({ error: msg });
+      return sendSafeServerError(res, error, 'Failed to load profile');
+    }
+  });
+
+  // Server-side logout revocation + MFA session clear + audit trail
+  app.post('/api/auth/logout', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const actor = req.dbUser!;
+      recordUserLogoutRevocation(req.user!.uid);
+      await clearUserMfaSession(actor.id);
+      await writeAuditLog({
+        organizationId: actor.organizationId,
+        officeId: actor.officeId,
+        departmentId: actor.departmentId,
+        actorUserId: actor.id,
+        actorEmail: actor.email,
+        actorRole: actor.roleCode,
+        module: 'AUTH',
+        action: 'AUTH_LOGOUT',
+        entityType: 'users',
+        entityId: actor.id,
+        summaryLo: `ອອກຈາກລະບົບ ແລະ ຖອນສິດ Session ຂອງ ${actor.email}`,
+        summaryEn: `Signed out and revoked active session for ${actor.email}`,
+      });
+      return res.json({ signedOut: true });
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to process logout');
+    }
+  });
+
+  // Real RFC 6238 TOTP MFA endpoints
+  app.get('/api/auth/mfa/status', requireAuth, (req: AuthRequest, res) => {
+    const u = req.dbUser!;
+    res.json({
+      mfaEnabled: u.mfaEnabled,
+      mfaVerified: u.mfaVerified,
+      mfaVerifiedAt: u.mfaVerifiedAt,
+      method: u.mfaMethod,
+    });
+  });
+
+  app.post('/api/auth/mfa/setup', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const setup = await beginUserMfaSetup(req.dbUser!);
+      return res.json(setup);
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to initialize MFA setup');
+    }
+  });
+
+  app.post('/api/auth/mfa/verify', requireAuth, async (req: AuthRequest, res) => {
+    const parsed = mfaVerifySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ code: 'INVALID_MFA_CODE', error: 'Please enter a valid 6-digit code.' });
+    }
+    try {
+      const updated = await verifyUserMfaTotp(req.dbUser!, parsed.data.code);
+      return res.json({
+        verified: true,
+        user: updated,
+        mfaVerifiedAt: updated.mfaVerifiedAt,
+      });
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to verify MFA code');
     }
   });
 
@@ -227,7 +474,10 @@ async function startServer() {
   app.get('/api/dashboard', requireAuth, async (req: AuthRequest, res) => {
     try {
       const actor = req.dbUser!;
-      const data = await getDashboardData();
+      const [data, unreadCount] = await Promise.all([
+        getDashboardData(),
+        countUnreadNotifications(actor.id),
+      ]);
       const scopedEmployees = data.employees.filter((emp) => canReadEmployeeRecord(actor, emp).allowed);
       const scopedWorkflows = data.workflows.filter((wf) => canReadWorkflowRecord(actor, wf).allowed);
       const scopedAudits = AUDIT_READ_ROLES.includes(actor.roleCode) ? data.recentAudits : [];
@@ -240,10 +490,10 @@ async function startServer() {
         workflows: scopedWorkflows,
         recentAudits: scopedAudits,
         usersCount: USER_DIRECTORY_READ_ROLES.includes(actor.roleCode) ? data.usersCount : 0,
+        unreadNotificationsCount: unreadCount,
       });
     } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : 'Failed to load dashboard';
-      res.status(500).json({ error: msg });
+      return sendSafeServerError(res, error, 'Failed to load dashboard');
     }
   });
 
@@ -252,8 +502,7 @@ async function startServer() {
     try {
       res.json(await listOffices());
     } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : 'Failed to list offices';
-      res.status(500).json({ error: msg });
+      return sendSafeServerError(res, error, 'Failed to list offices');
     }
   });
 
@@ -270,8 +519,7 @@ async function startServer() {
         const created = await createOffice(req.dbUser!, parsed.data);
         return res.status(201).json(created);
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Failed to create office';
-        return res.status(500).json({ error: msg });
+        return sendSafeServerError(res, error, 'Failed to create office');
       }
     },
   );
@@ -291,8 +539,7 @@ async function startServer() {
         if (!updated) return res.status(404).json({ error: 'Office not found' });
         return res.json(updated);
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Failed to update office';
-        return res.status(500).json({ error: msg });
+        return sendSafeServerError(res, error, 'Failed to update office');
       }
     },
   );
@@ -313,8 +560,7 @@ async function startServer() {
             error: 'Cannot delete an office with active employee assignments. Transfer employees first.',
           });
         }
-        const msg = error instanceof Error ? error.message : 'Failed to delete office';
-        return res.status(500).json({ error: msg });
+        return sendSafeServerError(res, error, 'Failed to delete office');
       }
     },
   );
@@ -324,8 +570,7 @@ async function startServer() {
     try {
       res.json(await listDepartments());
     } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : 'Failed to list departments';
-      res.status(500).json({ error: msg });
+      return sendSafeServerError(res, error, 'Failed to list departments');
     }
   });
 
@@ -342,8 +587,7 @@ async function startServer() {
         const created = await createDepartment(req.dbUser!, parsed.data);
         return res.status(201).json(created);
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Failed to create department';
-        return res.status(500).json({ error: msg });
+        return sendSafeServerError(res, error, 'Failed to create department');
       }
     },
   );
@@ -363,8 +607,7 @@ async function startServer() {
         if (!updated) return res.status(404).json({ error: 'Department not found' });
         return res.json(updated);
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Failed to update department';
-        return res.status(500).json({ error: msg });
+        return sendSafeServerError(res, error, 'Failed to update department');
       }
     },
   );
@@ -385,8 +628,7 @@ async function startServer() {
             error: 'Cannot delete a department with assigned employees. Reassign employees first.',
           });
         }
-        const msg = error instanceof Error ? error.message : 'Failed to delete department';
-        return res.status(500).json({ error: msg });
+        return sendSafeServerError(res, error, 'Failed to delete department');
       }
     },
   );
@@ -399,8 +641,7 @@ async function startServer() {
       const scoped = all.filter((emp) => canReadEmployeeRecord(actor, emp).allowed);
       res.json(scoped);
     } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : 'Failed to list employees';
-      res.status(500).json({ error: msg });
+      return sendSafeServerError(res, error, 'Failed to list employees');
     }
   });
 
@@ -416,8 +657,7 @@ async function startServer() {
       }
       return res.json(await getEmployeeAssignments(req.params.id));
     } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : 'Failed to load assignment history';
-      return res.status(500).json({ error: msg });
+      return sendSafeServerError(res, error, 'Failed to load assignment history');
     }
   });
 
@@ -437,8 +677,7 @@ async function startServer() {
         });
         return res.status(201).json(created);
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Failed to create employee';
-        return res.status(500).json({ error: msg });
+        return sendSafeServerError(res, error, 'Failed to create employee');
       }
     },
   );
@@ -452,6 +691,12 @@ async function startServer() {
       const parsed = employeeTransferSchema.safeParse(req.body);
       if (!parsed.success) {
         return res.status(400).json({ error: 'Invalid transfer payload', details: parsed.error.flatten() });
+      }
+      if (parsed.data.reportingManagerId && parsed.data.reportingManagerId === req.params.id) {
+        return res.status(400).json({
+          code: 'INVALID_MANAGER_CYCLE',
+          error: 'An employee cannot be assigned as their own reporting manager.',
+        });
       }
       try {
         const current = await getEmployeeById(req.params.id);
@@ -488,8 +733,7 @@ async function startServer() {
         });
         return res.json(result);
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Failed to record transfer';
-        return res.status(500).json({ error: msg });
+        return sendSafeServerError(res, error, 'Failed to record transfer');
       }
     },
   );
@@ -505,13 +749,12 @@ async function startServer() {
         if (!deleted) return res.status(404).json({ error: 'Employee not found' });
         return res.json({ deleted: true, id: deleted.id });
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Failed to delete employee';
-        return res.status(500).json({ error: msg });
+        return sendSafeServerError(res, error, 'Failed to delete employee');
       }
     },
   );
 
-  // Central Workflow Requests (IDOR / BOLA, Department/Office Scope & SoD Protected)
+  // Central Workflow Requests (IDOR / BOLA, Scope, Real MFA, Optimistic Concurrency & SoD Protected)
   app.get('/api/workflows', requireAuth, async (req: AuthRequest, res) => {
     try {
       const all = await listWorkflowRequests();
@@ -519,8 +762,7 @@ async function startServer() {
       const scoped = all.filter((wf) => canReadWorkflowRecord(actor, wf).allowed);
       res.json(scoped);
     } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : 'Failed to list workflow requests';
-      res.status(500).json({ error: msg });
+      return sendSafeServerError(res, error, 'Failed to list workflow requests');
     }
   });
 
@@ -534,21 +776,22 @@ async function startServer() {
       }
       return res.json(await listApprovalActions(req.params.id));
     } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : 'Failed to load workflow timeline';
-      return res.status(500).json({ error: msg });
+      return sendSafeServerError(res, error, 'Failed to load workflow timeline');
     }
   });
 
   app.post('/api/workflows', requireAuth, async (req: AuthRequest, res) => {
-    if (req.dbUser!.roleCode === 'INTERNAL_AUDITOR') {
-      return res.status(403).json({
-        code: 'DENY_SOD_AUDITOR_READ_ONLY',
-        error: 'Blocked by SOD-03: Internal Auditor cannot create operational workflow requests.',
-      });
-    }
     const parsed = workflowCreateSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: 'Invalid workflow request', details: parsed.error.flatten() });
+    }
+    const scopeCheck = canCreateWorkflowForScope(req.dbUser!, {
+      departmentId: parsed.data.departmentId,
+      officeId: parsed.data.officeId,
+      currentApproverRole: parsed.data.currentApproverRole,
+    });
+    if (!scopeCheck.allowed) {
+      return res.status(403).json({ code: scopeCheck.code, error: scopeCheck.reason });
     }
     const lakCheck = validateLakAmount(parsed.data.amountLak);
     if (!lakCheck.valid) {
@@ -565,10 +808,26 @@ async function startServer() {
         amountLak: lakCheck.normalized,
         currentApproverRole: parsed.data.currentApproverRole,
       });
+
+      await notifyScopedUsers({
+        organizationId: created.organizationId,
+        officeId: created.officeId,
+        departmentId: created.departmentId,
+        category: 'WORKFLOW',
+        severity: 'INFO',
+        titleLo: `ຄຳຂໍອະນຸມັດໃໝ່ ${created.requestCode}`,
+        titleEn: `New Approval Request ${created.requestCode}`,
+        messageLo: `${req.dbUser!.displayName} ໄດ້ສົ່ງຄຳຂໍ: ${created.titleLo}`,
+        messageEn: `${req.dbUser!.displayName} submitted: ${created.titleEn}`,
+        targetRoute: 'workflows',
+        entityType: 'workflow_requests',
+        entityId: created.id,
+        actorUserId: req.dbUser!.id,
+      });
+
       return res.status(201).json(created);
     } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : 'Failed to create workflow request';
-      return res.status(500).json({ error: msg });
+      return sendSafeServerError(res, error, 'Failed to create workflow request');
     }
   });
 
@@ -618,11 +877,31 @@ async function startServer() {
         check.nextStatus,
         parsed.data.action,
         parsed.data.reason,
+        existing.version,
       );
+
+      if (updated && existing.requesterUserId) {
+        await createNotification({
+          organizationId: updated.organizationId,
+          officeId: updated.officeId,
+          departmentId: updated.departmentId,
+          recipientUserId: existing.requesterUserId,
+          category: 'WORKFLOW',
+          severity: check.nextStatus === 'REJECTED' ? 'WARNING' : 'INFO',
+          titleLo: `ຄຳຂໍ ${updated.requestCode} → ${check.nextStatus}`,
+          titleEn: `Request ${updated.requestCode} → ${check.nextStatus}`,
+          messageLo: `${req.dbUser!.displayName} ໄດ້ດຳເນີນການ ${parsed.data.action} ຕໍ່ຄຳຂໍຂອງທ່ານ.`,
+          messageEn: `${req.dbUser!.displayName} performed ${parsed.data.action} on your request.`,
+          targetRoute: 'workflows',
+          entityType: 'workflow_requests',
+          entityId: updated.id,
+          actorUserId: req.dbUser!.id,
+        }).catch(() => undefined);
+      }
+
       return res.json(updated);
     } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : 'Failed to transition workflow request';
-      return res.status(500).json({ error: msg });
+      return sendSafeServerError(res, error, 'Failed to transition workflow request');
     }
   });
 
@@ -643,13 +922,12 @@ async function startServer() {
         if (!deleted) return res.status(404).json({ error: 'Workflow request not found' });
         return res.json({ deleted: true, id: deleted.id });
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Failed to delete workflow request';
-        return res.status(500).json({ error: msg });
+        return sendSafeServerError(res, error, 'Failed to delete workflow request');
       }
     },
   );
 
-  // IAM Users & Role Management (Privilege Escalation Protected)
+  // IAM Users & Role Management (Pre-Registration + Privilege Escalation Protected)
   app.get(
     '/api/users',
     requireAuth,
@@ -658,8 +936,35 @@ async function startServer() {
       try {
         res.json(await listUsers());
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Failed to list users';
-        res.status(500).json({ error: msg });
+        return sendSafeServerError(res, error, 'Failed to list users');
+      }
+    },
+  );
+
+  app.post(
+    '/api/users',
+    requireAuth,
+    requireRoles(['EXECUTIVE_MD', 'SUPER_ADMIN', 'HR_MANAGER']),
+    async (req: AuthRequest, res) => {
+      const parsed = userPreRegisterSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: 'Invalid user pre-registration payload', details: parsed.error.flatten() });
+      }
+      const authz = validateRoleChangeAuthorization({
+        actorUserId: req.dbUser!.id,
+        actorRole: req.dbUser!.roleCode,
+        targetUserId: 'new-user',
+        targetCurrentRole: 'EMPLOYEE',
+        nextRole: parsed.data.roleCode,
+      });
+      if (!authz.allowed) {
+        return res.status(403).json({ code: authz.code, error: authz.reason });
+      }
+      try {
+        const created = await preRegisterAuthorizedUser(req.dbUser!, parsed.data);
+        return res.status(201).json(created);
+      } catch (error: unknown) {
+        return sendSafeServerError(res, error, 'Failed to pre-register user');
       }
     },
   );
@@ -693,11 +998,318 @@ async function startServer() {
         if (!updated) return res.status(404).json({ error: 'User not found' });
         return res.json(updated);
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Failed to update user role';
-        return res.status(500).json({ error: msg });
+        return sendSafeServerError(res, error, 'Failed to update user role');
       }
     },
   );
+
+  // --- Phase 2 Module 1: Official Correspondence (Incoming / Outgoing Letters) ---
+  app.get('/api/correspondence', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const all = await listCorrespondence();
+      const actor = req.dbUser!;
+      res.json(all.filter((rec) => canReadCorrespondenceRecord(actor, rec).allowed));
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to list correspondence records');
+    }
+  });
+
+  app.post('/api/correspondence', requireAuth, async (req: AuthRequest, res) => {
+    const parsed = correspondenceCreateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid correspondence payload', details: parsed.error.flatten() });
+    }
+    const authz = canMutateCorrespondenceRecord(req.dbUser!, {
+      departmentId: parsed.data.departmentId,
+      officeId: parsed.data.officeId,
+    });
+    if (!authz.allowed) {
+      return res.status(403).json({ code: authz.code, error: authz.reason });
+    }
+    try {
+      const created = await createCorrespondence(req.dbUser!, {
+        ...parsed.data,
+        dueDate: parsed.data.dueDate ?? null,
+      });
+
+      await notifyScopedUsers({
+        organizationId: created.organizationId,
+        officeId: created.officeId,
+        departmentId: created.departmentId,
+        category: 'CORRESPONDENCE',
+        severity: created.priority === 'URGENT' ? 'URGENT' : 'INFO',
+        titleLo: `ໜັງສື ${created.documentNo} (${created.direction})`,
+        titleEn: `${created.direction} Correspondence ${created.documentNo}`,
+        messageLo: `${created.subjectLo} — ${created.senderOrg} → ${created.recipientOrg}`,
+        messageEn: `${created.subjectEn} — ${created.senderOrg} → ${created.recipientOrg}`,
+        targetRoute: 'correspondence',
+        entityType: 'correspondence_records',
+        entityId: created.id,
+        actorUserId: req.dbUser!.id,
+      });
+
+      return res.status(201).json(created);
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to register correspondence');
+    }
+  });
+
+  app.patch('/api/correspondence/:id/status', requireAuth, validateUuidParam('id'), async (req: AuthRequest, res) => {
+    const parsed = correspondenceStatusSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid correspondence status payload' });
+    }
+    try {
+      const existing = await getCorrespondenceById(req.params.id);
+      if (!existing) return res.status(404).json({ error: 'Correspondence record not found' });
+      const authz = canMutateCorrespondenceRecord(req.dbUser!, existing);
+      if (!authz.allowed) {
+        return res.status(403).json({ code: authz.code, error: authz.reason });
+      }
+      const updated = await updateCorrespondenceStatus(req.params.id, req.dbUser!, parsed.data.status);
+      return res.json(updated);
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to update correspondence status');
+    }
+  });
+
+  app.delete('/api/correspondence/:id', requireAuth, validateUuidParam('id'), async (req: AuthRequest, res) => {
+    try {
+      const existing = await getCorrespondenceById(req.params.id);
+      if (!existing) return res.status(404).json({ error: 'Correspondence record not found' });
+      const authz = canMutateCorrespondenceRecord(req.dbUser!, existing);
+      if (!authz.allowed) {
+        return res.status(403).json({ code: authz.code, error: authz.reason });
+      }
+      const deleted = await deleteCorrespondence(req.params.id, req.dbUser!);
+      if (!deleted) return res.status(404).json({ error: 'Correspondence record not found' });
+      return res.json({ deleted: true, id: deleted.id });
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to delete correspondence record');
+    }
+  });
+
+  // --- Phase 2 Module 2: Secure Enterprise Document Vault ---
+  app.get('/api/vault-documents', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const all = await listVaultDocuments();
+      const actor = req.dbUser!;
+      res.json(all.filter((doc) => canReadVaultDocument(actor, doc).allowed));
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to list vault documents');
+    }
+  });
+
+  app.post('/api/vault-documents', requireAuth, async (req: AuthRequest, res) => {
+    const parsed = vaultDocCreateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid vault document payload', details: parsed.error.flatten() });
+    }
+    const authz = canMutateVaultDocument(req.dbUser!, {
+      departmentId: parsed.data.departmentId,
+      officeId: parsed.data.officeId,
+      classification: parsed.data.classification,
+    });
+    if (!authz.allowed) {
+      return res.status(403).json({ code: authz.code, error: authz.reason });
+    }
+    try {
+      const created = await createVaultDocument(req.dbUser!, {
+        ...parsed.data,
+        retentionUntil: parsed.data.retentionUntil ?? null,
+      });
+      return res.status(201).json(created);
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to store vault document');
+    }
+  });
+
+  app.patch('/api/vault-documents/:id', requireAuth, validateUuidParam('id'), async (req: AuthRequest, res) => {
+    const parsed = vaultDocUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid vault document update payload' });
+    }
+    try {
+      const existing = await getVaultDocumentById(req.params.id);
+      if (!existing) return res.status(404).json({ error: 'Vault document not found' });
+      const authz = canMutateVaultDocument(req.dbUser!, {
+        departmentId: existing.departmentId,
+        officeId: existing.officeId,
+        classification: parsed.data.classification ?? existing.classification,
+      });
+      if (!authz.allowed) {
+        return res.status(403).json({ code: authz.code, error: authz.reason });
+      }
+      const updated = await updateVaultDocument(req.params.id, req.dbUser!, parsed.data);
+      return res.json(updated);
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to update vault document');
+    }
+  });
+
+  app.delete('/api/vault-documents/:id', requireAuth, validateUuidParam('id'), async (req: AuthRequest, res) => {
+    try {
+      const existing = await getVaultDocumentById(req.params.id);
+      if (!existing) return res.status(404).json({ error: 'Vault document not found' });
+      const authz = canMutateVaultDocument(req.dbUser!, existing);
+      if (!authz.allowed) {
+        return res.status(403).json({ code: authz.code, error: authz.reason });
+      }
+      const deleted = await deleteVaultDocument(req.params.id, req.dbUser!);
+      if (!deleted) return res.status(404).json({ error: 'Vault document not found' });
+      return res.json({ deleted: true, id: deleted.id });
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to delete vault document');
+    }
+  });
+
+  // --- Phase 2 Module 3: Meeting Management ---
+  app.get('/api/meetings', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const all = await listMeetings();
+      const actor = req.dbUser!;
+      res.json(all.filter((m) => canReadMeetingRecord(actor, m).allowed));
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to list meetings');
+    }
+  });
+
+  app.post('/api/meetings', requireAuth, async (req: AuthRequest, res) => {
+    const parsed = meetingCreateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid meeting payload', details: parsed.error.flatten() });
+    }
+    const authz = canMutateMeetingRecord(req.dbUser!, {
+      departmentId: parsed.data.departmentId,
+      officeId: parsed.data.officeId,
+    });
+    if (!authz.allowed) {
+      return res.status(403).json({ code: authz.code, error: authz.reason });
+    }
+    try {
+      const created = await createMeeting(req.dbUser!, parsed.data);
+
+      await notifyScopedUsers({
+        organizationId: created.organizationId,
+        officeId: created.officeId,
+        departmentId: created.departmentId,
+        category: 'MEETING',
+        severity: 'INFO',
+        titleLo: `ນັດໝາຍກອງປະຊຸມ ${created.meetingCode}`,
+        titleEn: `Meeting Scheduled ${created.meetingCode}`,
+        messageLo: `${created.titleLo} — ${created.scheduledStart} (${created.location})`,
+        messageEn: `${created.titleEn} — ${created.scheduledStart} (${created.location})`,
+        targetRoute: 'meetings',
+        entityType: 'meetings',
+        entityId: created.id,
+        actorUserId: req.dbUser!.id,
+      });
+
+      return res.status(201).json(created);
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to schedule meeting');
+    }
+  });
+
+  app.patch('/api/meetings/:id', requireAuth, validateUuidParam('id'), async (req: AuthRequest, res) => {
+    const parsed = meetingUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid meeting update payload' });
+    }
+    try {
+      const existing = await getMeetingById(req.params.id);
+      if (!existing) return res.status(404).json({ error: 'Meeting not found' });
+      const authz = canMutateMeetingRecord(req.dbUser!, existing);
+      if (!authz.allowed) {
+        return res.status(403).json({ code: authz.code, error: authz.reason });
+      }
+      const updated = await updateMeeting(req.params.id, req.dbUser!, parsed.data);
+      return res.json(updated);
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to update meeting');
+    }
+  });
+
+  app.delete('/api/meetings/:id', requireAuth, validateUuidParam('id'), async (req: AuthRequest, res) => {
+    try {
+      const existing = await getMeetingById(req.params.id);
+      if (!existing) return res.status(404).json({ error: 'Meeting not found' });
+      const authz = canMutateMeetingRecord(req.dbUser!, existing);
+      if (!authz.allowed) {
+        return res.status(403).json({ code: authz.code, error: authz.reason });
+      }
+      const deleted = await deleteMeeting(req.params.id, req.dbUser!);
+      if (!deleted) return res.status(404).json({ error: 'Meeting not found' });
+      return res.json({ deleted: true, id: deleted.id });
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to delete meeting');
+    }
+  });
+
+  // --- Phase 2 Module 4: Enterprise Notification Center (Strict Ownership Enforced) ---
+  app.get('/api/notifications', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const list = await listNotificationsForUser(req.dbUser!.id, 100);
+      res.json(list);
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to load notifications');
+    }
+  });
+
+  app.post(
+    '/api/notifications',
+    requireAuth,
+    requireRoles(['EXECUTIVE_MD', 'HR_MANAGER', 'FINANCE_MANAGER', 'DEPT_MANAGER']),
+    async (req: AuthRequest, res) => {
+      const parsed = notificationCreateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: 'Invalid notification payload', details: parsed.error.flatten() });
+      }
+      try {
+        const count = await notifyScopedUsers({
+          organizationId: req.dbUser!.organizationId,
+          officeId: parsed.data.officeId ?? req.dbUser!.officeId,
+          departmentId: parsed.data.departmentId ?? null,
+          category: parsed.data.category,
+          severity: parsed.data.severity,
+          titleLo: parsed.data.titleLo,
+          titleEn: parsed.data.titleEn,
+          messageLo: parsed.data.messageLo,
+          messageEn: parsed.data.messageEn,
+          targetRoute: parsed.data.targetRoute,
+          actorUserId: req.dbUser!.id,
+        });
+        return res.status(201).json({ sentCount: count });
+      } catch (error: unknown) {
+        return sendSafeServerError(res, error, 'Failed to send notification');
+      }
+    },
+  );
+
+  app.patch('/api/notifications/:id/read', requireAuth, validateUuidParam('id'), async (req: AuthRequest, res) => {
+    try {
+      const result = await markNotificationRead(req.params.id, req.dbUser!.id);
+      if (!result.found) return res.status(404).json({ error: 'Notification not found' });
+      if (result.forbidden) {
+        return res.status(403).json({
+          code: 'DENY_OWNERSHIP_MISMATCH',
+          error: 'Forbidden: you may only acknowledge your own notifications.',
+        });
+      }
+      return res.json(result.row);
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to mark notification read');
+    }
+  });
+
+  app.post('/api/notifications/read-all', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const updatedCount = await markAllNotificationsRead(req.dbUser!.id);
+      return res.json({ updatedCount });
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to mark notifications read');
+    }
+  });
 
   // Immutable Audit Logs & Hash-Chain Integrity Verifier (Read-Only, Restricted Roles)
   app.get(
@@ -709,8 +1321,7 @@ async function startServer() {
         const limit = Number(req.query.limit ?? 100);
         res.json(await listAuditLogs(Number.isFinite(limit) ? limit : 100));
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Failed to load audit logs';
-        res.status(500).json({ error: msg });
+        return sendSafeServerError(res, error, 'Failed to load audit logs');
       }
     },
   );
@@ -723,8 +1334,7 @@ async function startServer() {
       try {
         res.json(await verifyAuditChainInDb());
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Failed to verify audit hash chain';
-        res.status(500).json({ error: msg });
+        return sendSafeServerError(res, error, 'Failed to verify audit hash chain');
       }
     },
   );
@@ -734,8 +1344,7 @@ async function startServer() {
     try {
       res.json(await getPrimaryOrganization());
     } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : 'Failed to load settings';
-      res.status(500).json({ error: msg });
+      return sendSafeServerError(res, error, 'Failed to load settings');
     }
   });
 
@@ -752,8 +1361,7 @@ async function startServer() {
         const updated = await updateOrganizationSettings(req.dbUser!, parsed.data);
         return res.json(updated);
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : 'Failed to update settings';
-        return res.status(500).json({ error: msg });
+        return sendSafeServerError(res, error, 'Failed to update settings');
       }
     },
   );

@@ -2,13 +2,29 @@ import {
   ApprovalActionRecord,
   AuditChainVerificationResult,
   AuditLogRecord,
+  CorrespondenceDirection,
+  CorrespondencePriority,
+  CorrespondenceRecord,
+  CorrespondenceStatus,
   DashboardPayload,
   DepartmentRecord,
+  DocumentCategory,
+  DocumentClassification,
   EmployeeAssignmentRecord,
   EmployeeRecord,
+  MeetingActionItem,
+  MeetingRecord,
+  MeetingStatus,
+  MeetingType,
+  MfaSetupResponse,
+  MfaStatusResponse,
+  NotificationCategory,
+  NotificationRecord,
+  NotificationSeverity,
   OfficeRecord,
   OrganizationRecord,
   UserAccountRecord,
+  VaultDocumentRecord,
   WorkflowRequestRecord,
 } from './types';
 import {
@@ -52,6 +68,10 @@ interface DemoDatabaseState {
   approvalActions: ApprovalActionRecord[];
   users: UserAccountRecord[];
   audits: AuditLogRecord[];
+  correspondence: CorrespondenceRecord[];
+  vaultDocuments: VaultDocumentRecord[];
+  meetings: MeetingRecord[];
+  notifications: NotificationRecord[];
 }
 
 function createInitialDemoState(): DemoDatabaseState {
@@ -477,6 +497,8 @@ function createInitialDemoState(): DemoDatabaseState {
         displayName: 'Executive Preview (Demo)',
         roleCode: 'EXECUTIVE_MD',
         mfaVerified: true,
+        mfaEnabled: true,
+        mfaVerifiedAt: created,
         status: 'ACTIVE',
         lastLoginAt: created,
         version: 1,
@@ -491,6 +513,8 @@ function createInitialDemoState(): DemoDatabaseState {
         displayName: 'HR Manager (Demo)',
         roleCode: 'HR_MANAGER',
         mfaVerified: true,
+        mfaEnabled: true,
+        mfaVerifiedAt: created,
         status: 'ACTIVE',
         lastLoginAt: created,
         version: 1,
@@ -505,6 +529,8 @@ function createInitialDemoState(): DemoDatabaseState {
         displayName: 'Hongsa Supervisor (Demo)',
         roleCode: 'FLY_ASH_SUPERVISOR',
         mfaVerified: true,
+        mfaEnabled: true,
+        mfaVerifiedAt: created,
         status: 'ACTIVE',
         lastLoginAt: created,
         version: 1,
@@ -519,6 +545,8 @@ function createInitialDemoState(): DemoDatabaseState {
         displayName: 'Internal Auditor (Demo)',
         roleCode: 'INTERNAL_AUDITOR',
         mfaVerified: true,
+        mfaEnabled: true,
+        mfaVerifiedAt: created,
         status: 'ACTIVE',
         lastLoginAt: created,
         version: 1,
@@ -534,12 +562,268 @@ function createInitialDemoState(): DemoDatabaseState {
         actorEmail: 'executive.preview@lhse.demo',
         actorRole: 'EXECUTIVE_MD',
         module: 'SYSTEM',
-        action: 'PHASE1_FOUNDATION_INITIALIZED',
+        action: 'PHASE2_1_SECURITY_INITIALIZED',
         entityType: 'organizations',
         entityId: ORG_ID,
-        summaryLo: 'ເລີ່ມຕົ້ນລະບົບ LHSE Smart E-Office ໄລຍະ 1 (ໂໝດຕົວຢ່າງແຍກຈາກຖານຂໍ້ມູນຈິງ)',
-        summaryEn: 'Initialized LHSE Smart E-Office Phase 1 (Isolated Demo Preview Mode)',
+        summaryLo: 'ເລີ່ມຕົ້ນລະບົບ LHSE Smart E-Office V2.1 (ໂໝດຕົວຢ່າງແຍກຈາກຖານຂໍ້ມູນຈິງ)',
+        summaryEn: 'Initialized LHSE Smart E-Office V2.1 (Isolated Demo Preview Mode)',
         status: 'RECORDED',
+        createdAt: created,
+      },
+    ],
+    correspondence: [
+      {
+        id: makeId(),
+        organizationId: ORG_ID,
+        officeId: OFF_VTE,
+        departmentId: DEPT_ADM,
+        documentNo: 'IN-2026-0001',
+        direction: 'INCOMING',
+        subjectLo: 'ໜັງສືແຈ້ງການປັບປຸງລະບຽບອາກອນລາຍໄດ້ ແລະ ປະກັນສັງຄົມ ປະຈຳປີ 2026',
+        subjectEn: 'Official Notice on 2026 Personal Income Tax & Social Security Compliance',
+        senderOrg: 'ກະຊວງການເງິນ / Ministry of Finance',
+        recipientOrg: 'LHSE Enterprise — VTE-HQ',
+        referenceNo: 'MOF-2026/0841',
+        priority: 'URGENT',
+        documentDate: '2026-11-24',
+        dueDate: '2026-12-10',
+        assignedToName: 'Somphone Vongsavath (Sample)',
+        summary: 'Requires review by ADM-FIN before Q4 payroll cutoff on the 25th.',
+        status: 'IN_REVIEW',
+        version: 1,
+        createdAt: created,
+        updatedAt: created,
+      },
+      {
+        id: makeId(),
+        organizationId: ORG_ID,
+        officeId: OFF_HSA,
+        departmentId: DEPT_FLY,
+        documentNo: 'OUT-2026-0002',
+        direction: 'OUTGOING',
+        subjectLo: 'ໜັງສືຢັ້ງຢືນແຜນຂົນສົ່ງຂີ້ເທົ່າລອຍ ປະຈຳເດືອນ 12/2026 ໜ້າງານຫົງສາ',
+        subjectEn: 'December 2026 Fly Ash Dispatch & Weighbridge Schedule Confirmation',
+        senderOrg: 'LHSE Hongsa Fly Ash Office (HSA-OFFICE)',
+        recipientOrg: 'Hongsa Power Plant Operations',
+        referenceNo: 'LHSE-HSA/2026-112',
+        priority: 'NORMAL',
+        documentDate: '2026-11-27',
+        dueDate: '2026-12-05',
+        assignedToName: 'Bounmy Xayavong (Sample)',
+        summary: 'Monthly dispatch slot allocation and load-cell calibration certificate.',
+        status: 'DISPATCHED',
+        version: 1,
+        createdAt: created,
+        updatedAt: created,
+      },
+      {
+        id: makeId(),
+        organizationId: ORG_ID,
+        officeId: OFF_VTE,
+        departmentId: DEPT_AUD,
+        documentNo: 'IN-2026-0003',
+        direction: 'INCOMING',
+        subjectLo: 'ບົດລາຍງານຜົນກວດສອບຄວາມປອດໄພລະບົບ IT ພາຍໃນ ໄຕມາດ 4',
+        subjectEn: 'Q4 Internal IT Security & Access Control Audit Memorandum',
+        senderOrg: 'ຫ້ອງການກວດສອບພາຍໃນ / Internal Audit Office',
+        recipientOrg: 'LHSE Executive Committee',
+        referenceNo: 'AUD-2026/019',
+        priority: 'CONFIDENTIAL',
+        documentDate: '2026-11-28',
+        dueDate: null,
+        assignedToName: 'Vilaiphone Chanthavong (Sample)',
+        summary: 'Confidential summary of RBAC/ABAC and audit hash chain controls.',
+        status: 'REGISTERED',
+        version: 1,
+        createdAt: created,
+        updatedAt: created,
+      },
+    ],
+    vaultDocuments: [
+      {
+        id: makeId(),
+        organizationId: ORG_ID,
+        officeId: OFF_VTE,
+        departmentId: DEPT_ADM,
+        docCode: 'DOC-2026-0001',
+        titleLo: 'ນະໂຍບາຍຄວາມປອດໄພຂໍ້ມູນ ແລະ ການຄວບຄຸມສິດ RBAC/ABAC ສະບັບ V2.1',
+        titleEn: 'LHSE Enterprise Information Security & RBAC/ABAC Policy V2.1',
+        category: 'POLICY',
+        classification: 'INTERNAL',
+        fileName: 'LHSE_Security_Policy_v2.1.pdf',
+        mimeType: 'application/pdf',
+        fileSizeBytes: 1843200,
+        sha256Checksum: '7c4e9b2f5a813d6c01e4a7f2b9d8c3e14f6a8b0d2c5e7f9a1b3c4d5e6f7a8b9c',
+        description: 'Governs authentication, TOTP MFA enforcement, separation of duties, and audit log integrity.',
+        retentionUntil: '2031-12-31',
+        ownerUserId: USER_DEMO_MD,
+        ownerName: 'Executive Preview (Demo)',
+        status: 'ACTIVE',
+        version: 2,
+        createdAt: created,
+        updatedAt: created,
+      },
+      {
+        id: makeId(),
+        organizationId: ORG_ID,
+        officeId: OFF_HSA,
+        departmentId: DEPT_FLY,
+        docCode: 'DOC-2026-0002',
+        titleLo: 'ສັນຍາບໍລິການຂົນສົ່ງ ແລະ ຄວບຄຸມຄຸນນະພາບຂີ້ເທົ່າລອຍ ຫົງສາ 2026',
+        titleEn: 'Hongsa Fly Ash Logistics & Quality Assurance Master Agreement 2026',
+        category: 'CONTRACT',
+        classification: 'CONFIDENTIAL',
+        fileName: 'HSA_FlyAsh_Master_Contract_2026.pdf',
+        mimeType: 'application/pdf',
+        fileSizeBytes: 4215800,
+        sha256Checksum: 'a1d3e5f7092b4c6d8e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f',
+        description: 'Signed master service agreement covering Hongsa weighbridge dispatch tolerances.',
+        retentionUntil: '2033-06-30',
+        ownerUserId: USER_DEMO_FA,
+        ownerName: 'Hongsa Supervisor (Demo)',
+        status: 'ACTIVE',
+        version: 1,
+        createdAt: created,
+        updatedAt: created,
+      },
+      {
+        id: makeId(),
+        organizationId: ORG_ID,
+        officeId: OFF_VTE,
+        departmentId: DEPT_AUD,
+        docCode: 'DOC-2026-0003',
+        titleLo: 'ບົດລາຍງານປະເມີນຄວາມສ່ຽງ ແລະ ແຜນ CAPA ປະຈຳປີ 2026',
+        titleEn: '2026 Annual Enterprise Risk Assessment & CAPA Register',
+        category: 'AUDIT',
+        classification: 'RESTRICTED',
+        fileName: 'LHSE_Audit_CAPA_2026_Restricted.pdf',
+        mimeType: 'application/pdf',
+        fileSizeBytes: 982400,
+        sha256Checksum: 'f9e8d7c6b5a4938271605f4e3d2c1b0a9f8e7d6c5b4a39281706f5e4d3c2b1a0',
+        description: 'Restricted to Executive MD, Internal Audit Office, and Super Admin.',
+        retentionUntil: '2036-12-31',
+        ownerUserId: USER_DEMO_AUD,
+        ownerName: 'Internal Auditor (Demo)',
+        status: 'ACTIVE',
+        version: 1,
+        createdAt: created,
+        updatedAt: created,
+      },
+    ],
+    meetings: [
+      {
+        id: makeId(),
+        organizationId: ORG_ID,
+        officeId: OFF_VTE,
+        departmentId: DEPT_ADM,
+        meetingCode: 'MTG-2026-0001',
+        titleLo: 'ກອງປະຊຸມຄະນະບໍລິຫານປະຈຳເດືອນ 12 — ສະຫຼຸບ Phase 2 UAT',
+        titleEn: 'December Executive Committee — Phase 2 UAT Sign-Off',
+        meetingType: 'EXECUTIVE',
+        scheduledStart: '2026-12-03 09:00',
+        scheduledEnd: '2026-12-03 11:00',
+        location: 'ຫ້ອງປະຊຸມໃຫຍ່ ຊັ້ນ 3 (VTE-HQ)',
+        meetingUrl: 'https://meet.google.com/lhse-exec-uat',
+        chairpersonName: 'Somphone Vongsavath (Sample)',
+        attendeesText: 'ADM-FIN, BIZ-PLAN, FLY-ASH, DEV, AUDIT Heads',
+        agenda: '1. Review Phase 2 Security Hardening\n2. Correspondence & Document Vault Rollout\n3. Hongsa Operations Readiness',
+        minutes: 'All 5 department leads confirmed readiness for Phase 2 UAT sign-off.',
+        actionItemsJson: [
+          { id: 'ai-1', task: 'Verify TOTP MFA enrollment for all approver roles', owner: 'HR Manager', dueDate: '2026-12-05', done: true },
+          { id: 'ai-2', task: 'Confirm Hongsa weighbridge correspondence numbering', owner: 'Bounmy Xayavong', dueDate: '2026-12-07', done: false },
+        ],
+        organizerUserId: USER_DEMO_MD,
+        status: 'SCHEDULED',
+        version: 1,
+        createdAt: created,
+        updatedAt: created,
+      },
+      {
+        id: makeId(),
+        organizationId: ORG_ID,
+        officeId: OFF_HSA,
+        departmentId: DEPT_FLY,
+        meetingCode: 'MTG-2026-0002',
+        titleLo: 'ກອງປະຊຸມຄວາມປອດໄພໜ້າງານ ແລະ ແຜນຈັດສົ່ງຂີ້ເທົ່າລອຍ ຫົງສາ',
+        titleEn: 'Hongsa Fly Ash Site Safety & Dispatch Weekly Sync',
+        meetingType: 'OPERATIONS',
+        scheduledStart: '2026-12-04 14:00',
+        scheduledEnd: '2026-12-04 15:30',
+        location: 'ຫ້ອງປະຊຸມໜ້າງານ ຫົງສາ (HSA-OFFICE)',
+        meetingUrl: '',
+        chairpersonName: 'Bounmy Xayavong (Sample)',
+        attendeesText: 'Fly Ash Supervisors, Weighbridge Team, Site Admin',
+        agenda: '1. Load-cell calibration check\n2. Fleet dispatch schedule\n3. Safety checklist review',
+        minutes: '',
+        actionItemsJson: [
+          { id: 'ai-3', task: 'Inspect lane 1 weighbridge sensor logs', owner: 'Bounmy Xayavong', dueDate: '2026-12-06', done: false },
+        ],
+        organizerUserId: USER_DEMO_FA,
+        status: 'SCHEDULED',
+        version: 1,
+        createdAt: created,
+        updatedAt: created,
+      },
+    ],
+    notifications: [
+      {
+        id: makeId(),
+        organizationId: ORG_ID,
+        officeId: OFF_VTE,
+        departmentId: DEPT_ADM,
+        recipientUserId: USER_DEMO_MD,
+        category: 'SECURITY',
+        severity: 'INFO',
+        titleLo: 'ຢືນຢັນ MFA (RFC 6238 TOTP) ພ້ອມໃຊ້ງານແລ້ວ',
+        titleEn: 'Real TOTP MFA Enforcement Active (V2.1)',
+        messageLo: 'ລະບົບບັງຄັບໃຊ້ການຢືນຢັນ MFA ຈິງສຳລັບທຸກການອະນຸມັດ ແລະ ປິດການລົງທະບຽນອັດຕະໂນມັດແລ້ວ.',
+        messageEn: 'Fail-closed TOTP MFA is enforced on approvals and unauthorized self-registration is disabled.',
+        targetRoute: 'security-verification',
+        entityType: 'users',
+        entityId: USER_DEMO_MD,
+        isRead: false,
+        readAt: null,
+        status: 'ACTIVE',
+        createdAt: created,
+      },
+      {
+        id: makeId(),
+        organizationId: ORG_ID,
+        officeId: OFF_HSA,
+        departmentId: DEPT_FLY,
+        recipientUserId: USER_DEMO_MD,
+        category: 'WORKFLOW',
+        severity: 'WARNING',
+        titleLo: 'ຄຳຂໍ WF-2026-0001 ລໍຖ້າການອະນຸມັດ',
+        titleEn: 'Approval Pending: WF-2026-0001',
+        messageLo: 'ຂໍອະນຸມັດຈັດຊື້ອາໄຫຼ່ບຳລຸງຮັກສາຕາຊັ່ງນ້ຳໜັກ ຫົງສາ (18,500,000 LAK).',
+        messageEn: 'Weighbridge Calibration & Spare Parts Request (Hongsa) requires executive review.',
+        targetRoute: 'workflows',
+        entityType: 'workflow_requests',
+        entityId: null,
+        isRead: false,
+        readAt: null,
+        status: 'ACTIVE',
+        createdAt: created,
+      },
+      {
+        id: makeId(),
+        organizationId: ORG_ID,
+        officeId: OFF_VTE,
+        departmentId: DEPT_ADM,
+        recipientUserId: USER_DEMO_MD,
+        category: 'CORRESPONDENCE',
+        severity: 'URGENT',
+        titleLo: 'ໜັງສືເຂົ້າດ່ວນ IN-2026-0001 ຈາກກະຊວງການເງິນ',
+        titleEn: 'Urgent Incoming Letter IN-2026-0001',
+        messageLo: 'ໜັງສືແຈ້ງການປັບປຸງລະບຽບອາກອນລາຍໄດ້ ແລະ ປະກັນສັງຄົມ 2026 ກຳນົດສົ່ງ 2026-12-10.',
+        messageEn: '2026 PIT & Social Security notice requires review before 2026-12-10.',
+        targetRoute: 'correspondence',
+        entityType: 'correspondence_records',
+        entityId: null,
+        isRead: true,
+        readAt: created,
+        status: 'ACTIVE',
         createdAt: created,
       },
     ],
@@ -584,6 +868,7 @@ function appendAudit(params: {
 
 export const demoStore = {
   getDashboard(): DashboardPayload {
+    const actor = getDemoCurrentUser();
     return {
       organization: { ...state.organization },
       offices: [...state.offices],
@@ -592,6 +877,9 @@ export const demoStore = {
       workflows: [...state.workflows],
       recentAudits: state.audits.slice(0, 12),
       usersCount: state.users.length,
+      unreadNotificationsCount: state.notifications.filter(
+        (n) => n.recipientUserId === actor.id && !n.isRead,
+      ).length,
     };
   },
   listOffices: () => [...state.offices],
@@ -954,20 +1242,480 @@ export const demoStore = {
     });
   },
   listUsers: () => [...state.users],
-  updateUserRole(userId: string, data: { roleCode: RoleCode; officeId: string | null; departmentId: string | null }) {
+  preRegisterUser(data: {
+    email: string;
+    displayName: string;
+    roleCode: RoleCode;
+    officeId: string | null;
+    departmentId: string | null;
+  }): UserAccountRecord {
+    const email = data.email.trim().toLowerCase();
+    if (state.users.some((u) => u.email.toLowerCase() === email)) {
+      throw new Error('A user account with this email already exists.');
+    }
+    const created: UserAccountRecord = {
+      id: makeId(),
+      uid: `pending:${email}`,
+      organizationId: ORG_ID,
+      officeId: data.officeId,
+      departmentId: data.departmentId,
+      email,
+      displayName: data.displayName.trim(),
+      roleCode: data.roleCode,
+      mfaVerified: false,
+      mfaEnabled: false,
+      mfaVerifiedAt: null,
+      status: 'ACTIVE',
+      lastLoginAt: null,
+      version: 1,
+    };
+    state.users = [...state.users, created];
+    appendAudit({
+      module: 'IAM',
+      action: 'USER_PREREGISTER',
+      entityType: 'users',
+      entityId: created.id,
+      officeId: created.officeId,
+      departmentId: created.departmentId,
+      summaryLo: `ລົງທະບຽນບັນຊີທີ່ອະນຸຍາດລ່ວງໜ້າ ${created.email} (${created.roleCode})`,
+      summaryEn: `Pre-registered authorized user ${created.email} (${created.roleCode})`,
+    });
+    return created;
+  },
+  updateUserRole(
+    userId: string,
+    data: { roleCode: RoleCode; officeId: string | null; departmentId: string | null; status?: 'ACTIVE' | 'INACTIVE' },
+  ) {
+    const actor = getDemoCurrentUser();
+    if (userId === actor.id) {
+      throw new Error('Self-role modification is prohibited (SOD-01).');
+    }
     const target = state.users.find((u) => u.id === userId);
     if (!target) throw new Error('User not found');
-    const updated = { ...target, ...data, version: target.version + 1 };
+    const updated: UserAccountRecord = {
+      ...target,
+      roleCode: data.roleCode,
+      officeId: data.officeId,
+      departmentId: data.departmentId,
+      status: data.status ?? target.status,
+      version: target.version + 1,
+    };
     state.users = state.users.map((u) => (u.id === userId ? updated : u));
     appendAudit({
       module: 'IAM',
       action: 'USER_ROLE_UPDATE',
       entityType: 'users',
       entityId: updated.id,
-      summaryLo: `ປັບປຸງບົດບາດຜູ້ໃຊ້ ${updated.email} ເປັນ ${updated.roleCode}`,
-      summaryEn: `Updated user ${updated.email} role to ${updated.roleCode}`,
+      summaryLo: `ປັບປຸງບົດບາດຜູ້ໃຊ້ ${updated.email} ເປັນ ${updated.roleCode} (${updated.status})`,
+      summaryEn: `Updated user ${updated.email} role to ${updated.roleCode} (${updated.status})`,
     });
     return updated;
+  },
+  getMfaStatus(): MfaStatusResponse {
+    const actor = getDemoCurrentUser();
+    return {
+      mfaEnabled: Boolean(actor.mfaEnabled),
+      mfaVerified: actor.mfaVerified,
+      mfaVerifiedAt: actor.mfaVerifiedAt ?? null,
+      method: actor.mfaVerified ? 'TOTP' : 'NONE',
+    };
+  },
+  setupMfa(): MfaSetupResponse {
+    const actor = getDemoCurrentUser();
+    const demoSecret = 'LHSE2026DEMOTOTPSECRET77';
+    return {
+      secret: demoSecret,
+      otpauthUri: `otpauth://totp/LHSE%20Smart%20E-Office:${encodeURIComponent(actor.email)}?secret=${demoSecret}&issuer=LHSE%20Smart%20E-Office&algorithm=SHA1&digits=6&period=30`,
+      issuer: 'LHSE Smart E-Office',
+      accountEmail: actor.email,
+    };
+  },
+  verifyMfa(code: string): { verified: boolean; user: UserAccountRecord; mfaVerifiedAt: string } {
+    if (!/^\d{6}$/.test(code.trim())) {
+      throw new Error('Please enter a valid 6-digit TOTP code.');
+    }
+    const verifiedAt = nowIso();
+    const actor = getDemoCurrentUser();
+    const updated: UserAccountRecord = {
+      ...actor,
+      mfaEnabled: true,
+      mfaVerified: true,
+      mfaVerifiedAt: verifiedAt,
+      version: actor.version + 1,
+    };
+    state.users = state.users.map((u) => (u.id === actor.id ? updated : u));
+    appendAudit({
+      module: 'AUTH',
+      action: 'MFA_TOTP_VERIFIED',
+      entityType: 'users',
+      entityId: actor.id,
+      summaryLo: `ຢືນຢັນ MFA (TOTP) ສຳເລັດສຳລັບ ${actor.email}`,
+      summaryEn: `Verified TOTP MFA session for ${actor.email}`,
+    });
+    return { verified: true, user: updated, mfaVerifiedAt: verifiedAt };
+  },
+  // --- Phase 2: Correspondence ---
+  listCorrespondence: () => [...state.correspondence],
+  createCorrespondence(data: {
+    officeId: string;
+    departmentId: string;
+    direction: CorrespondenceDirection;
+    subjectLo: string;
+    subjectEn: string;
+    senderOrg: string;
+    recipientOrg: string;
+    referenceNo: string;
+    priority: CorrespondencePriority;
+    documentDate: string;
+    dueDate?: string | null;
+    assignedToName: string;
+    summary: string;
+  }): CorrespondenceRecord {
+    const prefix = data.direction === 'INCOMING' ? 'IN' : 'OUT';
+    const created: CorrespondenceRecord = {
+      id: makeId(),
+      organizationId: ORG_ID,
+      officeId: data.officeId,
+      departmentId: data.departmentId,
+      documentNo: `${prefix}-2026-${String(state.correspondence.length + 1).padStart(4, '0')}`,
+      direction: data.direction,
+      subjectLo: data.subjectLo,
+      subjectEn: data.subjectEn,
+      senderOrg: data.senderOrg,
+      recipientOrg: data.recipientOrg,
+      referenceNo: data.referenceNo,
+      priority: data.priority,
+      documentDate: data.documentDate,
+      dueDate: data.dueDate ?? null,
+      assignedToName: data.assignedToName,
+      summary: data.summary,
+      status: 'REGISTERED',
+      version: 1,
+      createdAt: nowIso(),
+      updatedAt: nowIso(),
+    };
+    state.correspondence = [created, ...state.correspondence];
+    appendAudit({
+      module: 'CORRESPONDENCE',
+      action: `CORRESPONDENCE_${created.direction}_CREATE`,
+      entityType: 'correspondence_records',
+      entityId: created.id,
+      officeId: created.officeId,
+      departmentId: created.departmentId,
+      summaryLo: `ລົງທະບຽນໜັງສື ${created.documentNo}: ${created.subjectLo}`,
+      summaryEn: `Registered ${created.direction} letter ${created.documentNo}: ${created.subjectEn}`,
+    });
+    return created;
+  },
+  updateCorrespondenceStatus(id: string, status: CorrespondenceStatus): CorrespondenceRecord {
+    const target = state.correspondence.find((c) => c.id === id);
+    if (!target) throw new Error('Correspondence record not found');
+    const updated: CorrespondenceRecord = {
+      ...target,
+      status,
+      version: target.version + 1,
+      updatedAt: nowIso(),
+    };
+    state.correspondence = state.correspondence.map((c) => (c.id === id ? updated : c));
+    appendAudit({
+      module: 'CORRESPONDENCE',
+      action: 'CORRESPONDENCE_STATUS_UPDATE',
+      entityType: 'correspondence_records',
+      entityId: updated.id,
+      officeId: updated.officeId,
+      departmentId: updated.departmentId,
+      summaryLo: `ອັບເດດສະຖານະໜັງສື ${updated.documentNo} ເປັນ ${status}`,
+      summaryEn: `Updated correspondence ${updated.documentNo} status to ${status}`,
+    });
+    return updated;
+  },
+  deleteCorrespondence(id: string) {
+    const target = state.correspondence.find((c) => c.id === id);
+    if (!target) throw new Error('Correspondence record not found');
+    state.correspondence = state.correspondence.filter((c) => c.id !== id);
+    appendAudit({
+      module: 'CORRESPONDENCE',
+      action: 'CORRESPONDENCE_DELETE',
+      entityType: 'correspondence_records',
+      entityId: target.id,
+      summaryLo: `ລຶບທະບຽນໜັງສື ${target.documentNo}`,
+      summaryEn: `Deleted correspondence ${target.documentNo}`,
+    });
+  },
+  // --- Phase 2: Secure Document Vault ---
+  listVaultDocuments: () => [...state.vaultDocuments],
+  createVaultDocument(data: {
+    officeId: string;
+    departmentId: string;
+    titleLo: string;
+    titleEn: string;
+    category: DocumentCategory;
+    classification: DocumentClassification;
+    fileName: string;
+    mimeType: string;
+    fileSizeBytes: number;
+    description: string;
+    retentionUntil?: string | null;
+  }): VaultDocumentRecord {
+    const actor = getDemoCurrentUser();
+    const raw = `${data.fileName}|${data.titleEn}|${data.fileSizeBytes}|${Date.now()}`;
+    let hash = '';
+    for (let i = 0; i < 64; i++) {
+      const code = (raw.charCodeAt(i % raw.length) * (i + 17)) % 16;
+      hash += code.toString(16);
+    }
+    const created: VaultDocumentRecord = {
+      id: makeId(),
+      organizationId: ORG_ID,
+      officeId: data.officeId,
+      departmentId: data.departmentId,
+      docCode: `DOC-2026-${String(state.vaultDocuments.length + 1).padStart(4, '0')}`,
+      titleLo: data.titleLo,
+      titleEn: data.titleEn,
+      category: data.category,
+      classification: data.classification,
+      fileName: data.fileName,
+      mimeType: data.mimeType || 'application/pdf',
+      fileSizeBytes: data.fileSizeBytes,
+      sha256Checksum: hash,
+      description: data.description,
+      retentionUntil: data.retentionUntil ?? null,
+      ownerUserId: actor.id,
+      ownerName: actor.displayName,
+      status: 'ACTIVE',
+      version: 1,
+      createdAt: nowIso(),
+      updatedAt: nowIso(),
+    };
+    state.vaultDocuments = [created, ...state.vaultDocuments];
+    appendAudit({
+      module: 'DOCUMENT_VAULT',
+      action: 'VAULT_DOC_CREATE',
+      entityType: 'vault_documents',
+      entityId: created.id,
+      officeId: created.officeId,
+      departmentId: created.departmentId,
+      summaryLo: `ຈັດເກັບເອກະສານປອດໄພ ${created.docCode} (${created.classification})`,
+      summaryEn: `Stored secure document ${created.docCode} (${created.classification})`,
+    });
+    return created;
+  },
+  updateVaultDocument(
+    id: string,
+    data: {
+      classification?: DocumentClassification;
+      description?: string;
+      retentionUntil?: string | null;
+      status?: 'ACTIVE' | 'ARCHIVED';
+    },
+  ): VaultDocumentRecord {
+    const target = state.vaultDocuments.find((d) => d.id === id);
+    if (!target) throw new Error('Vault document not found');
+    const updated: VaultDocumentRecord = {
+      ...target,
+      classification: data.classification ?? target.classification,
+      description: data.description ?? target.description,
+      retentionUntil: data.retentionUntil !== undefined ? data.retentionUntil : target.retentionUntil,
+      status: data.status ?? target.status,
+      version: target.version + 1,
+      updatedAt: nowIso(),
+    };
+    state.vaultDocuments = state.vaultDocuments.map((d) => (d.id === id ? updated : d));
+    appendAudit({
+      module: 'DOCUMENT_VAULT',
+      action: 'VAULT_DOC_UPDATE',
+      entityType: 'vault_documents',
+      entityId: updated.id,
+      summaryLo: `ປັບປຸງເອກະສານ ${updated.docCode} (${updated.classification})`,
+      summaryEn: `Updated vault document ${updated.docCode} (${updated.classification})`,
+    });
+    return updated;
+  },
+  deleteVaultDocument(id: string) {
+    const target = state.vaultDocuments.find((d) => d.id === id);
+    if (!target) throw new Error('Vault document not found');
+    state.vaultDocuments = state.vaultDocuments.filter((d) => d.id !== id);
+    appendAudit({
+      module: 'DOCUMENT_VAULT',
+      action: 'VAULT_DOC_DELETE',
+      entityType: 'vault_documents',
+      entityId: target.id,
+      summaryLo: `ລຶບເອກະສານ ${target.docCode}`,
+      summaryEn: `Deleted vault document ${target.docCode}`,
+    });
+  },
+  // --- Phase 2: Meeting Management ---
+  listMeetings: () => [...state.meetings],
+  createMeeting(data: {
+    officeId: string;
+    departmentId: string;
+    titleLo: string;
+    titleEn: string;
+    meetingType: MeetingType;
+    scheduledStart: string;
+    scheduledEnd: string;
+    location: string;
+    meetingUrl: string;
+    chairpersonName: string;
+    attendeesText: string;
+    agenda: string;
+    minutes?: string;
+    actionItemsJson?: MeetingActionItem[];
+  }): MeetingRecord {
+    if (data.meetingUrl && !/^https:\/\//i.test(data.meetingUrl)) {
+      throw new Error('Meeting URL must use https://');
+    }
+    const actor = getDemoCurrentUser();
+    const created: MeetingRecord = {
+      id: makeId(),
+      organizationId: ORG_ID,
+      officeId: data.officeId,
+      departmentId: data.departmentId,
+      meetingCode: `MTG-2026-${String(state.meetings.length + 1).padStart(4, '0')}`,
+      titleLo: data.titleLo,
+      titleEn: data.titleEn,
+      meetingType: data.meetingType,
+      scheduledStart: data.scheduledStart,
+      scheduledEnd: data.scheduledEnd,
+      location: data.location,
+      meetingUrl: data.meetingUrl,
+      chairpersonName: data.chairpersonName,
+      attendeesText: data.attendeesText,
+      agenda: data.agenda,
+      minutes: data.minutes ?? '',
+      actionItemsJson: data.actionItemsJson ?? [],
+      organizerUserId: actor.id,
+      status: 'SCHEDULED',
+      version: 1,
+      createdAt: nowIso(),
+      updatedAt: nowIso(),
+    };
+    state.meetings = [created, ...state.meetings];
+    appendAudit({
+      module: 'MEETINGS',
+      action: 'MEETING_CREATE',
+      entityType: 'meetings',
+      entityId: created.id,
+      officeId: created.officeId,
+      departmentId: created.departmentId,
+      summaryLo: `ນັດໝາຍກອງປະຊຸມ ${created.meetingCode}: ${created.titleLo}`,
+      summaryEn: `Scheduled meeting ${created.meetingCode}: ${created.titleEn}`,
+    });
+    return created;
+  },
+  updateMeeting(
+    id: string,
+    data: {
+      status?: MeetingStatus;
+      agenda?: string;
+      minutes?: string;
+      actionItemsJson?: MeetingActionItem[];
+    },
+  ): MeetingRecord {
+    const target = state.meetings.find((m) => m.id === id);
+    if (!target) throw new Error('Meeting not found');
+    const updated: MeetingRecord = {
+      ...target,
+      status: data.status ?? target.status,
+      agenda: data.agenda ?? target.agenda,
+      minutes: data.minutes ?? target.minutes,
+      actionItemsJson: data.actionItemsJson ?? target.actionItemsJson,
+      version: target.version + 1,
+      updatedAt: nowIso(),
+    };
+    state.meetings = state.meetings.map((m) => (m.id === id ? updated : m));
+    appendAudit({
+      module: 'MEETINGS',
+      action: 'MEETING_UPDATE',
+      entityType: 'meetings',
+      entityId: updated.id,
+      summaryLo: `ອັບເດດບົດບັນທຶກກອງປະຊຸມ ${updated.meetingCode} (${updated.status})`,
+      summaryEn: `Updated meeting ${updated.meetingCode} (${updated.status})`,
+    });
+    return updated;
+  },
+  deleteMeeting(id: string) {
+    const target = state.meetings.find((m) => m.id === id);
+    if (!target) throw new Error('Meeting not found');
+    state.meetings = state.meetings.filter((m) => m.id !== id);
+    appendAudit({
+      module: 'MEETINGS',
+      action: 'MEETING_DELETE',
+      entityType: 'meetings',
+      entityId: target.id,
+      summaryLo: `ລຶບກອງປະຊຸມ ${target.meetingCode}`,
+      summaryEn: `Deleted meeting ${target.meetingCode}`,
+    });
+  },
+  // --- Phase 2: Notification Center ---
+  listNotifications: () => {
+    const actor = getDemoCurrentUser();
+    return state.notifications.filter((n) => n.recipientUserId === actor.id);
+  },
+  createNotification(data: {
+    departmentId?: string | null;
+    officeId?: string | null;
+    category: NotificationCategory;
+    severity: NotificationSeverity;
+    titleLo: string;
+    titleEn: string;
+    messageLo: string;
+    messageEn: string;
+    targetRoute?: string;
+  }): { sentCount: number } {
+    const actor = getDemoCurrentUser();
+    const created: NotificationRecord = {
+      id: makeId(),
+      organizationId: ORG_ID,
+      officeId: data.officeId ?? actor.officeId,
+      departmentId: data.departmentId ?? null,
+      recipientUserId: actor.id,
+      category: data.category,
+      severity: data.severity,
+      titleLo: data.titleLo,
+      titleEn: data.titleEn,
+      messageLo: data.messageLo,
+      messageEn: data.messageEn,
+      targetRoute: data.targetRoute ?? 'notifications',
+      entityType: null,
+      entityId: null,
+      isRead: false,
+      readAt: null,
+      status: 'ACTIVE',
+      createdAt: nowIso(),
+    };
+    state.notifications = [created, ...state.notifications];
+    appendAudit({
+      module: 'NOTIFICATIONS',
+      action: 'NOTIFICATION_BROADCAST',
+      entityType: 'notifications',
+      entityId: created.id,
+      summaryLo: `ສົ່ງແຈ້ງເຕືອນ: ${created.titleLo}`,
+      summaryEn: `Sent notification: ${created.titleEn}`,
+    });
+    return { sentCount: 1 };
+  },
+  markNotificationRead(id: string): NotificationRecord {
+    const actor = getDemoCurrentUser();
+    const target = state.notifications.find((n) => n.id === id);
+    if (!target) throw new Error('Notification not found');
+    if (target.recipientUserId !== actor.id) throw new Error('Forbidden');
+    const updated: NotificationRecord = { ...target, isRead: true, readAt: nowIso() };
+    state.notifications = state.notifications.map((n) => (n.id === id ? updated : n));
+    return updated;
+  },
+  markAllNotificationsRead(): { updatedCount: number } {
+    const actor = getDemoCurrentUser();
+    let count = 0;
+    const ts = nowIso();
+    state.notifications = state.notifications.map((n) => {
+      if (n.recipientUserId === actor.id && !n.isRead) {
+        count += 1;
+        return { ...n, isRead: true, readAt: ts };
+      }
+      return n;
+    });
+    return { updatedCount: count };
   },
   listAuditLogs: () => [...state.audits],
   verifyAuditChain(): AuditChainVerificationResult {

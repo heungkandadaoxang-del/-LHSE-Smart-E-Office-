@@ -119,6 +119,15 @@ export function canActorPerformPermission(params: {
   return evaluateAccessPolicy(params);
 }
 
+export const WORKFLOW_APPROVER_ROLES_LIST: RoleCode[] = [
+  'EXECUTIVE_MD',
+  'DEPT_MANAGER',
+  'HR_MANAGER',
+  'FINANCE_MANAGER',
+  'FLY_ASH_SUPERVISOR',
+  'PROJECT_MANAGER',
+];
+
 export function validateServerWorkflowAction(params: {
   role: RoleCode;
   actorUserId: string;
@@ -146,6 +155,19 @@ export function validateServerWorkflowAction(params: {
       code: 'DENY_SOD_SELF_APPROVAL',
       messageLo: 'ຖືກບລັອກໂດຍ SOD-01: ຫ້າມຜູ້ສ້າງຄຳຂໍອະນຸມັດຄຳຂໍຂອງຕົນເອງ',
       messageEn: 'Blocked by SOD-01: requesters may not approve their own requests.',
+    };
+  }
+
+  // Real MFA gate on sensitive workflow decisions (APPROVE / REJECT / COMPLETE)
+  if (
+    (params.action === 'APPROVE' || params.action === 'REJECT' || params.action === 'COMPLETE') &&
+    params.mfaVerified !== true
+  ) {
+    return {
+      allowed: false,
+      code: 'DENY_MFA_REQUIRED',
+      messageLo: 'ຕ້ອງຢືນຢັນຕົວຕົນ 2 ຂັ້ນຕອນ (MFA TOTP) ກ່ອນອະນຸມັດ ຫຼື ປະຕິເສດຄຳຂໍ',
+      messageEn: 'Real MFA verification (TOTP / 2FA) is required before approving, rejecting, or completing requests.',
     };
   }
 

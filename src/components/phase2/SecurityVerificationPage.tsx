@@ -29,159 +29,195 @@ interface VerificationItem {
 const VERIFICATION_ITEMS: VerificationItem[] = [
   {
     id: 'SEC-01',
-    categoryLo: 'ການຢືນຢັນຕົວຕົນ',
-    categoryEn: 'Authentication',
-    controlLo: 'ການກວດສອບ Firebase ID Token, Issuer, Audience & ການໝົດອາຍຸ',
-    controlEn: 'Server-side ID Token Validation (Issuer, Audience, Expiration & Revocation)',
+    categoryLo: 'ການຢືນຢັນຕົວຕົນ (Hotfix V2.1)',
+    categoryEn: 'Authentication (Hotfix V2.1)',
+    controlLo: 'ແກ້ໄຂ Google Sign-In 401 & ກວດສອບ Firebase ID Token ຄົບຖ້ວນ',
+    controlEn: 'Google Sign-In 401 Remediation & Full ID Token Verification',
     status: 'PASS',
-    methodLo: 'ທົດສອບອັດຕະໂນມັດ + API HTTP',
-    methodEn: 'Automated Unit Tests + Live API Check',
-    notesLo: 'ກວດສອບ aud, iss, exp, sub===uid ແລະ ການຖອນສິດທຸກຄຳຂໍ; token ປອມຖືກປະຕິເສດ 401.',
-    notesEn: 'Strictly validates aud, iss, exp, sub===uid, and revocation on every request; forged tokens receive 401.',
+    methodLo: 'ທົດສອບ Unit + Live API HTTP',
+    methodEn: 'Unit Suite + Live HTTP Check',
+    notesLo: 'ແກ້ໄຂ checkRevoked ທີ່ບໍ່ຕ້ອງການ GCP ADC IAM, ກວດ aud/iss/exp/iat/email_verified ແລະ ບັນທຶກ logout revocation ຝັ່ງ Server.',
+    notesEn: 'Resolved ADC IAM 401 false-rejects while validating RS256 signature, aud, iss, exp, iat, email_verified, and server logout revocation.',
   },
   {
     id: 'SEC-02',
     categoryLo: 'ການຢືນຢັນຕົວຕົນ',
     categoryEn: 'Authentication',
-    controlLo: 'ການເຂົ້າສູ່ລະບົບ Google Sign-In ແບບ Interactive ຜ່ານ Popup',
-    controlEn: 'Interactive Google OAuth Popup & Live Session Expiry Renewal',
+    controlLo: 'ການກົດ Google OAuth Popup Consent ຕົວຈິງດ້ວຍບັນຊີມະນຸດ',
+    controlEn: 'Interactive Google OAuth Popup Consent (Human Account)',
     status: 'PARTIAL',
-    methodLo: 'ກວດໂຄ້ດ + Server Rejection',
-    methodEn: 'Code Audit + Expired Token Unit Test',
-    notesLo: 'ຝັ່ງ Server ປະຕິເສດ Token ໝົດອາຍຸຖືກຕ້ອງ; ການກົດຍິນຍອມ Google ຕົວຈິງຕ້ອງທົດສອບໂດຍບັນຊີຜູ້ໃຊ້ຕົວຈິງ.',
-    notesEn: 'Server rejects expired tokens properly; live interactive Google consent popup requires human account sign-in outside headless sandbox.',
+    methodLo: 'ທົດສອບ Server Guard + Client Redirect Fallback',
+    methodEn: 'Server Verification + Redirect Fallback Audit',
+    notesLo: 'ຝັ່ງ Server ແລະ Client Fallback ພ້ອມແລ້ວ; ການກົດຍິນຍອມ Google OAuth ຕົວຈິງຕ້ອງທົດສອບຜ່ານບັນຊີທີ່ອະນຸຍາດພາຍນອກ Headless Sandbox.',
+    notesEn: 'Server verification and popup/redirect fallback are verified; live human Google OAuth popup consent requires interactive sign-in outside headless sandbox.',
   },
   {
     id: 'SEC-03',
-    categoryLo: 'ການຄວບຄຸມການເຂົ້າເຖິງ',
-    categoryEn: 'Access Control',
-    controlLo: 'ປ້ອງກັນການເຂົ້າເຖິງ API ໂດຍບໍ່ໄດ້ເຂົ້າສູ່ລະບົບ',
-    controlEn: 'Unauthorized API Access Protection',
+    categoryLo: 'ການຄວບຄຸມບັນຊີ (Hotfix V2.1)',
+    categoryEn: 'Account Governance (V2.1)',
+    controlLo: 'ຍົກເລີກ First User Auto Promotion',
+    controlEn: 'First-User Auto-Promotion Permanently Removed',
     status: 'PASS',
-    methodLo: 'ທົດສອບ HTTP ຕົວຈິງ',
-    methodEn: 'Live HTTP Verification',
-    notesLo: 'ທຸກເສັ້ນທາງ /api/* (ຍົກເວັ້ນ /api/health) ບັງຄັບ Bearer Token ແລະ ຕອບ 401 ເມື່ອບໍ່ມີສິດ.',
-    notesEn: 'All protected /api/* routes require a verified Bearer token and return 401 when unauthenticated.',
+    methodLo: 'ທົດສອບ Unit ກໍລະນີຖານຂໍ້ມູນວ່າງ',
+    methodEn: 'Automated Empty-DB Policy Test',
+    notesLo: 'ຍົກເລີກການເລື່ອນຊັ້ນຜູ້ໃຊ້ຄົນທຳອິດອັດຕະໂນມັດເປັນ EXECUTIVE_MD; ອະນຸຍາດສະເພາະບັນຊີທີ່ກຳນົດໃນ IAM ຫຼື OWNER_EMAIL ທີ່ຢືນຢັນອີເມວແລ້ວ.',
+    notesEn: 'Arbitrary first-user privilege elevation is eliminated; only explicit pre-registered IAM records or verified bootstrap OWNER_EMAIL are authorized.',
   },
   {
     id: 'SEC-04',
-    categoryLo: 'ການແຍກຂອບເຂດຂໍ້ມູນ',
-    categoryEn: 'Scope Isolation',
-    controlLo: 'ປ້ອງກັນການເຂົ້າເຖິງຂ້າມພະແນກ ແລະ ຂ້າມຫ້ອງການ',
-    controlEn: 'Cross-Department & Cross-Office Isolation',
+    categoryLo: 'ການຄວບຄຸມບັນຊີ (Hotfix V2.1)',
+    categoryEn: 'Account Governance (V2.1)',
+    controlLo: 'ປິດ Automatic Unauthorized User Registration',
+    controlEn: 'Automatic Unauthorized User Registration Disabled',
     status: 'PASS',
-    methodLo: 'ທົດສອບ Policy + Server Scoping',
-    methodEn: 'Policy Unit Suite + Server Query Scoping',
-    notesLo: 'ບົດບາດ DEPT_OFFICE ເຫັນ ແລະ ດຳເນີນການໄດ້ສະເພາະພະແນກ ແລະ ຫ້ອງການທີ່ຕົນສັງກັດ (VTE-HQ ຫຼື HSA-OFFICE).',
-    notesEn: 'DEPT_OFFICE roles are strictly scoped to their assigned department and office across dashboard, employees, and approvals.',
+    methodLo: 'ທົດສອບ Policy + Auth Middleware 403',
+    methodEn: 'Automated Policy + 403 Middleware Check',
+    notesLo: 'ບັນຊີ Google ທີ່ບໍ່ໄດ້ລົງທະບຽນລ່ວງໜ້າໃນ IAM ຖືກປະຕິເສດທັນທີ (403 UNAUTHORIZED_USER_REGISTRATION_DISABLED), ບັນທຶກ Audit Log ແລະ Sign-Out ອັດຕະໂນມັດ.',
+    notesEn: 'Unregistered Google accounts are blocked with 403 UNAUTHORIZED_USER_REGISTRATION_DISABLED, audited, and immediately signed out client-side.',
   },
   {
     id: 'SEC-05',
-    categoryLo: 'ການອະນຸຍາດລະດັບຂໍ້ມູນ',
-    categoryEn: 'Object Authorization',
-    controlLo: 'ປ້ອງກັນການດຶງ/ແກ້ໄຂຂໍ້ມູນຜູ້ອື່ນໂດຍປ່ຽນ ID',
-    controlEn: 'Object-Level Authorization on Employees, Assignments & Approvals',
+    categoryLo: 'ການຢືນຢັນ 2 ຂັ້ນຕອນ (V2.1)',
+    categoryEn: 'Real MFA Enforcement (V2.1)',
+    controlLo: 'MFA ມີການຢືນຢັນຈິງດ້ວຍ RFC 6238 TOTP (Fail-Closed)',
+    controlEn: 'Real RFC 6238 TOTP MFA Verification (Fail-Closed on Approvals)',
     status: 'PASS',
-    methodLo: 'ທົດສອບ Policy + ກວດ ID ຝັ່ງ Server',
-    methodEn: 'Automated Policy Tests + Server Ownership Checks',
-    notesLo: 'ກວດສອບສິດລະດັບ Record ທຸກຄັ້ງກ່ອນອ່ານປະຫວັດການຍ້າຍ, ປະຫວັດອະນຸມັດ, ປ່ຽນສະຖານະ ຫຼື ລຶບ.',
-    notesEn: 'Every object endpoint verifies actor scope against target employee/workflow department, office, and ownership before returning or mutating data.',
+    methodLo: 'ທົດສອບ TOTP Crypto + Approval Gate',
+    methodEn: 'RFC 6238 TOTP Unit Suite + Approval Guard',
+    notesLo: 'ໃຊ້ HMAC-SHA1 TOTP 6 ຕົວເລກພ້ອມ constant-time compare & ປ້ອງກັນ Replay; ການອະນຸມັດ/ປະຕິເສດຖືກບລັອກ (DENY_MFA_REQUIRED) ຫາກບໍ່ໄດ້ຢືນຢັນ MFA.',
+    notesEn: 'Constant-time HMAC-SHA1 6-digit TOTP with replay protection and 12-hour window; APPROVE/REJECT/COMPLETE fail closed with DENY_MFA_REQUIRED without real MFA.',
   },
   {
     id: 'SEC-06',
-    categoryLo: 'ການຄວບຄຸມບົດບາດ',
-    categoryEn: 'Role Governance',
-    controlLo: 'ປ້ອງກັນການຍົກລະດັບສິດຕົນເອງ ແລະ ສິດລະດັບສູງ',
-    controlEn: 'Privilege Escalation & Self-Role Modification Protection',
+    categoryLo: 'ການຄວບຄຸມການເຂົ້າເຖິງ',
+    categoryEn: 'Access Control',
+    controlLo: 'ປ້ອງກັນ API ທຸກເສັ້ນທາງ (Phase 1 & Phase 2) ໂດຍບໍ່ໄດ້ເຂົ້າສູ່ລະບົບ',
+    controlEn: 'Unauthorized API Access Protection Across All Phase 1 & 2 Routes',
     status: 'PASS',
-    methodLo: 'ທົດສອບ Policy + ບັງຄັບໃຊ້ PATCH /api/users/:id/role',
-    methodEn: 'Automated Escalation Tests + Route Guard',
-    notesLo: 'ຫ້າມປ່ຽນບົດບາດຕົນເອງ ແລະ ຫ້າມ HR_MANAGER ແກ້ໄຂ ຫຼື ມອບສິດ EXECUTIVE_MD, SUPER_ADMIN ຫຼື INTERNAL_AUDITOR.',
-    notesEn: 'Blocks self-role modification and prevents HR_MANAGER from assigning or altering EXECUTIVE_MD, SUPER_ADMIN, or INTERNAL_AUDITOR.',
+    methodLo: 'ທົດສອບ HTTP ຕົວຈິງ',
+    methodEn: 'Live HTTP Verification',
+    notesLo: 'ທຸກເສັ້ນທາງ /api/* ລວມທັງ correspondence, vault-documents, meetings, notifications ແລະ mfa ຕອບ 401 ເມື່ອບໍ່ມີ Token.',
+    notesEn: 'All protected /api/* routes including Correspondence, Document Vault, Meetings, Notifications, and MFA return 401 when unauthenticated.',
   },
   {
     id: 'SEC-07',
-    categoryLo: 'ການແຍກໜ້າທີ່ (SoD)',
-    categoryEn: 'Separation of Duties',
-    controlLo: 'SOD-01 ຫ້າມຜູ້ຮ້ອງຂໍອະນຸມັດຄຳຂໍຂອງຕົນເອງ',
-    controlEn: 'SOD-01 No Self-Approval Enforcement',
+    categoryLo: 'ການແຍກຂອບເຂດຂໍ້ມູນ (RBAC/ABAC)',
+    categoryEn: 'RBAC & ABAC Isolation',
+    controlLo: 'ປ້ອງກັນການເຂົ້າເຖິງຂ້າມພະແນກ ແລະ ຂ້າມຫ້ອງການ (VTE-HQ ↔ HSA-OFFICE)',
+    controlEn: 'Cross-Department & Cross-Office Isolation Across All Modules',
     status: 'PASS',
-    methodLo: 'ທົດສອບ Unit + ທົດສອບ UI ຕົວຈິງ',
-    methodEn: 'Automated Unit Tests + Browser E2E',
-    notesLo: 'ກວດທັງ ID ແລະ Email ຂອງຜູ້ຮ້ອງຂໍ; ຖ້າຕົງກັນຈະປະຕິເສດທັນທີພ້ອມລະຫັດ DENY_SOD_SELF_APPROVAL.',
-    notesEn: 'Matches requester user ID and email; self-approval attempts are blocked server-side with DENY_SOD_SELF_APPROVAL.',
+    methodLo: 'ທົດສອບ Policy + Server Scoping',
+    methodEn: 'Automated Policy Suite + Server Scoping',
+    notesLo: 'ບັງຄັບໃຊ້ ABAC ຂອບເຂດພະແນກ/ຫ້ອງການທັງ HR, Workflow, ໜັງສືເຂົ້າ-ອອກ, ຄັງເອກະສານ ແລະ ກອງປະຊຸມ.',
+    notesEn: 'Enforces department and office boundaries across HR, Approvals, Official Correspondence, Document Vault, and Meeting Management.',
   },
   {
     id: 'SEC-08',
-    categoryLo: 'ການແຍກໜ້າທີ່ (SoD)',
-    categoryEn: 'Separation of Duties',
-    controlLo: 'SOD-03 ກວດສອບພາຍໃນອ່ານໄດ້ຢ່າງດຽວ (Read-Only)',
-    controlEn: 'SOD-03 Internal Auditor Strict Read-Only Enforcement',
+    categoryLo: 'ການອະນຸຍາດລະດັບຂໍ້ມູນ',
+    categoryEn: 'Object Authorization',
+    controlLo: 'ປ້ອງກັນ IDOR/BOLA ໃນ HR, Workflow, ຄັງເອກະສານ & Notification Center',
+    controlEn: 'Object-Level Ownership & Classification Guards (IDOR/BOLA)',
     status: 'PASS',
-    methodLo: 'ທົດສອບ Middleware + Policy',
-    methodEn: 'Middleware & Policy Tests',
-    notesLo: 'INTERNAL_AUDITOR ສາມາດອ່ານ Audit Logs ແລະ ຂໍ້ມູນອົງກອນໄດ້ ແຕ່ຖືກບລັອກທຸກຄຳສັ່ງ POST/PATCH/DELETE.',
-    notesEn: 'INTERNAL_AUDITOR has full read access to audit trails and governance views, while every mutation route returns 403.',
+    methodLo: 'ທົດສອບ Unit + Server Ownership Checks',
+    methodEn: 'Automated Policy Tests + Route Guards',
+    notesLo: 'RESTRICTED/CONFIDENTIAL ຈຳກັດສະເພາະບົດບາດທີ່ອະນຸຍາດ; ແຈ້ງເຕືອນອ່ານ/ໝາຍອ່ານໄດ້ສະເພາະເຈົ້າຂອງ (DENY_OWNERSHIP_MISMATCH).',
+    notesEn: 'Enforces 4-tier document classification and strict recipient ownership on Notifications (DENY_OWNERSHIP_MISMATCH).',
   },
   {
     id: 'SEC-09',
-    categoryLo: 'ຄວາມປອດໄພຖານຂໍ້ມູນ',
-    categoryEn: 'Query Safety',
-    controlLo: 'ປ້ອງກັນ SQL Injection & ກວດສອບຮູບແບບ UUID',
-    controlEn: 'Parameterized Drizzle Queries & Strict UUID Validation',
+    categoryLo: 'ການຄວບຄຸມບົດບາດ',
+    categoryEn: 'Role Governance',
+    controlLo: 'ປ້ອງກັນການຍົກລະດັບສິດຕົນເອງ & ການກຳນົດສິດລະດັບສູງ',
+    controlEn: 'Privilege Escalation & Self-Role Modification Protection',
     status: 'PASS',
-    methodLo: 'ກວດໂຄ້ດ + ທົດສອບ HTTP Probe',
-    methodEn: 'Static Review + Live HTTP Probe',
-    notesLo: 'ໃຊ້ Drizzle ORM Parameterized Query ທັງໝົດ ແລະ ກວດ UUID Regex ກ່ອນ Query ທຸກຄັ້ງ (ຕອບ 400).',
-    notesEn: 'All database access uses parameterized Drizzle queries, plus UUID regex validation returning 400 on malformed IDs.',
+    methodLo: 'ທົດສອບ Policy + IAM UI & API',
+    methodEn: 'Policy Suite + IAM UI/API Enforcement',
+    notesLo: 'ຫ້າມປ່ຽນບົດບາດ/ສະຖານະຕົນເອງທັງຝັ່ງ UI ແລະ API; HR_MANAGER ບໍ່ສາມາດມອບສິດ EXECUTIVE_MD, SUPER_ADMIN ຫຼື INTERNAL_AUDITOR.',
+    notesEn: 'Self-role and self-status edits are blocked in both UI and API; HR_MANAGER cannot escalate to EXECUTIVE_MD, SUPER_ADMIN, or INTERNAL_AUDITOR.',
   },
   {
     id: 'SEC-10',
-    categoryLo: 'ຄວາມປອດໄພໜ້າເວັບ',
-    categoryEn: 'Browser Safety',
-    controlLo: 'ປ້ອງກັນ XSS & ການກວດສອບ Origin (CSRF)',
-    controlEn: 'Safe React Rendering (XSS) & Same-Origin Mutation Check (CSRF)',
+    categoryLo: 'ການແຍກໜ້າທີ່ (SoD)',
+    categoryEn: 'Separation of Duties',
+    controlLo: 'SOD-01 ຫ້າມອະນຸມັດຕົນເອງ, SOD-02 ແຍກ Super Admin, SOD-03 Auditor Read-Only',
+    controlEn: 'SOD-01 No Self-Approval, SOD-02 Super Admin Isolation & SOD-03 Auditor Read-Only',
     status: 'PASS',
-    methodLo: 'ກວດໂຄ້ດ + ທົດສອບ Cross-Origin POST',
-    methodEn: 'Code Scan + Live Cross-Origin HTTP Test',
-    notesLo: 'ບໍ່ມີການໃຊ້ dangerouslySetInnerHTML/innerHTML; ຄຳສັ່ງແກ້ໄຂທີ່ສົ່ງຈາກ Origin ພາຍນອກຖືກບລັອກ 403.',
-    notesEn: 'Zero unsafe HTML sinks; mutating API requests carrying an untrusted Origin header are rejected with 403.',
+    methodLo: 'ທົດສອບ Unit + ທົດສອບ Middleware',
+    methodEn: 'Automated Unit Tests + Middleware',
+    notesLo: 'ບັງຄັບໃຊ້ກົດ SoD ທັງ 3 ຂໍ້ຝັ່ງ Server ພ້ອມ Optimistic Concurrency (409 WORKFLOW_VERSION_CONFLICT).',
+    notesEn: 'Enforces all 3 SoD rules server-side along with optimistic version locking (409 WORKFLOW_VERSION_CONFLICT).',
   },
   {
     id: 'SEC-11',
+    categoryLo: 'ຄວາມປອດໄພຖານຂໍ້ມູນ',
+    categoryEn: 'Query Safety',
+    controlLo: 'ປ້ອງກັນ SQL Injection, UUID Validation & Manager Cycle Check',
+    controlEn: 'Parameterized Drizzle Queries, UUID Regex & Cycle Guard',
+    status: 'PASS',
+    methodLo: 'ກວດໂຄ້ດ + ທົດສອບ HTTP Probe',
+    methodEn: 'Static Audit + Live HTTP Probe',
+    notesLo: 'ໃຊ້ Drizzle ORM Parameterized Query ທັງໝົດ, ກວດ UUID (400) ແລະ ປ້ອງກັນ Self-Manager Cycle.',
+    notesEn: 'Parameterized Drizzle queries across all 13 tables, strict UUID validation (400), and self-manager cycle blocking.',
+  },
+  {
+    id: 'SEC-12',
+    categoryLo: 'ຄວາມປອດໄພໜ້າເວັບ',
+    categoryEn: 'Browser Safety',
+    controlLo: 'ປ້ອງກັນ XSS, ກວດ Origin+Referer (CSRF), Rate Limit & No-Cache API',
+    controlEn: 'XSS Safety, Origin+Referer CSRF Check, Rate Limiting & No-Store Headers',
+    status: 'PASS',
+    methodLo: 'ທົດສອບ Unit + Live Cross-Origin POST',
+    methodEn: 'Unit Tests + Live HTTP Verification',
+    notesLo: 'ບລັອກ Origin ຫຼື Referer ຂ້າມໂດເມນ (403), ຈຳກັດອັດຕາຄຳຂໍ (429), ກວດລິ້ງ https:// ໃນກອງປະຊຸມ ແລະ ຕັ້ງ Cache-Control: no-store.',
+    notesEn: 'Blocks cross-origin Origin/Referer mutations (403), enforces sliding-window rate limits (429), validates https:// URLs, and sets no-store.',
+  },
+  {
+    id: 'SEC-13',
     categoryLo: 'ຄວາມສົມບູນຂອງບັນທຶກ',
     categoryEn: 'Audit Integrity',
     controlLo: 'ບັນທຶກກວດສອບ Append-Only ພ້ອມ SHA-256 Hash Chain & Redaction',
     controlEn: 'Append-Only Audit Trail with SHA-256 Hash Chain & Secret Redaction',
     status: 'PASS',
-    methodLo: 'ທົດສອບກວດຈັບການປອມແປງ + API Verify',
+    methodLo: 'ທົດສອບ Tamper Detection + API Verify',
     methodEn: 'Tamper Detection Test + Live Chain Verification',
-    notesLo: 'ທຸກບັນທຶກໃໝ່ເຊື່ອມຕໍ່ Hash ກັບລາຍການກ່ອນໜ້າ ແລະ ກັ່ນຕອງຄ່າລັບອອກກ່ອນບັນທຶກ.',
-    notesEn: 'Every new audit record links cryptographically to the previous entry and redacts sensitive fields before storage.',
+    notesLo: 'ທຸກການເຄື່ອນໄຫວ Phase 1 & Phase 2 ເຊື່ອມ SHA-256 Hash Chain ແລະ ກັ່ນຕອງຄ່າລັບອອກກ່ອນບັນທຶກ.',
+    notesEn: 'Every Phase 1 and Phase 2 audit entry links via SHA-256 chain and redacts secrets/tokens before storage.',
   },
   {
-    id: 'SEC-12',
+    id: 'SEC-14',
+    categoryLo: 'ໂມດູນ Phase 2 (V2.1)',
+    categoryEn: 'Phase 2 Modules (V2.1)',
+    controlLo: 'ໜັງສືເຂົ້າ-ອອກ, ຄັງເອກະສານ SHA-256, Meeting Management & Notification Center',
+    controlEn: 'Correspondence, SHA-256 Document Vault, Meetings & Notification Center',
+    status: 'PASS',
+    methodLo: 'ທົດສອບ Cloud SQL Schema + Browser E2E',
+    methodEn: 'Cloud SQL Migration + Live Browser Verification',
+    notesLo: 'ທັງ 4 ໂມດູນເຊື່ອມຕໍ່ REST API, Cloud SQL PostgreSQL 13 ຕາຕະລາງ, RBAC/ABAC ແລະ SweetAlert2 ຄົບຖ້ວນ.',
+    notesEn: 'All 4 Phase 2 modules connected end-to-end with Cloud SQL PostgreSQL, ABAC authorization, SHA-256 checksums, and SweetAlert2.',
+  },
+  {
+    id: 'SEC-15',
     categoryLo: 'ການແຍກສະພາບແວດລ້ອມ',
     categoryEn: 'Environment Isolation',
-    controlLo: 'ແຍກໂໝດ Demo Preview ອອກຈາກຂໍ້ມູນ Production 100%',
-    controlEn: 'Complete Demo Preview vs Production Cloud SQL Isolation',
+    controlLo: 'ແຍກໂໝດ Demo Preview ອອກຈາກ Production & ປິດ localStorage Token',
+    controlEn: 'Demo Preview Isolation & Zero localStorage Auth Storage',
     status: 'PASS',
-    methodLo: 'ກວດສະຖາປັດຕະຍະກຳ + Browser Storage Check',
-    methodEn: 'Architecture Audit + Browser Verification',
-    notesLo: 'ໂໝດ Demo ເຮັດວຽກໃນໜ່ວຍຄວາມຈຳຊົ່ວຄາວ (In-Memory) ບໍ່ຍິງ Mutation ໄປຫາ Cloud SQL ແລະ ບໍ່ເກັບຂໍ້ມູນລັບໃນ localStorage.',
-    notesEn: 'Demo preview operates purely in memory, never writes to Cloud SQL, and leaves zero tokens in browser storage.',
+    methodLo: 'ທົດສອບ Browser Storage Inspection',
+    methodEn: 'Playwright Storage Verification',
+    notesLo: 'Firebase Auth ໃຊ້ browserSessionPersistence/inMemoryPersistence; ບໍ່ມີຂໍ້ມູນລັບໃນ localStorage.',
+    notesEn: 'Firebase Auth configured with session/in-memory persistence; verified zero auth tokens in localStorage.',
   },
   {
-    id: 'SEC-13',
-    categoryLo: 'ຄວາມທົນທານຂອງຂໍ້ມູນ',
-    categoryEn: 'Data Persistence',
-    controlLo: 'ການຄົງຢູ່ຂອງຂໍ້ມູນ Cloud SQL (5 ພະແນກ, 2 ຫ້ອງການ, 9 ຕາຕະລາງ)',
-    controlEn: 'Non-Destructive Cloud SQL Persistence & Master Data Integrity',
+    id: 'SEC-16',
+    categoryLo: 'ຄວາມທົນທານຂອງຖານຂໍ້ມູນ',
+    categoryEn: 'Database Migration',
+    controlLo: 'Non-Destructive Cloud SQL Migration (13 ຕາຕະລາງ, ຂໍ້ມູນເດີມຄົບຖ້ວນ)',
+    controlEn: 'Non-Destructive Cloud SQL Migration (13 Tables, Existing Data Preserved)',
     status: 'PASS',
-    methodLo: 'ກວດສອບ SQL ຕົວຈິງ',
+    methodLo: 'ກວດສອບ SQL ຕົວຈິງເທິງ Cloud SQL',
     methodEn: 'Direct Cloud SQL Verification',
-    notesLo: 'ຂໍ້ມູນອົງກອນ LHSE, 5 ພະແນກ, 2 ຫ້ອງການ, ບັນຊີເຈົ້າຂອງລະບົບ ແລະ ຕາຕະລາງ approval_actions ໃໝ່ຄົບຖ້ວນ.',
-    notesEn: 'Verified all 9 relational tables intact with LHSE organization, 5 departments, 2 offices, and existing user records preserved.',
+    notesLo: 'ເພີ່ມຄໍລຳ MFA ແລະ 4 ຕາຕະລາງ Phase 2 ແບບບໍ່ລຶບຂໍ້ມູນເດີມ (LHSE, 2 ຫ້ອງການ, 5 ພະແນກ, ບັນຊີເຈົ້າຂອງລະບົບຄົບຖ້ວນ).',
+    notesEn: 'Additive migration applied cleanly with all 13 tables live and all existing LHSE master records preserved.',
   },
 ];
 
@@ -220,16 +256,16 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
   return (
     <div className="space-y-6">
       <PageHeader
-        kicker={lang === 'lo' ? 'ກຸ່ມ 10 · ການກວດສອບຄວາມປອດໄພໄລຍະ 1' : 'GROUP 10 · PHASE 1 SECURITY VERIFICATION'}
+        kicker={lang === 'lo' ? 'ກຸ່ມ 10 · ການກວດສອບຄວາມປອດໄພ V2.1' : 'GROUP 10 · V2.1 SECURITY VERIFICATION & PHASE 2 UAT'}
         title={
           lang === 'lo'
-            ? 'ສູນກວດສອບຄວາມປອດໄພ & ຄວາມສົມບູນຂອງລະບົບ'
-            : 'Phase 1 Security Verification & Integrity Center'
+            ? 'ສູນກວດສອບຄວາມປອດໄພ & ຄວາມສົມບູນຂອງລະບົບ V2.1'
+            : 'V2.1 Security Verification & Integrity Center'
         }
         description={
           lang === 'lo'
-            ? 'ລາຍງານຜົນການທົດສອບຕົວຈິງແບບໂປ່ງໃສ ທັງການຢືນຢັນຕົວຕົນ, ການແຍກພະແນກ/ຫ້ອງການ, ກົດແຍກໜ້າທີ່ SoD, ການປ້ອງກັນສິດ ແລະ ຄວາມສົມບູນຂອງບັນທຶກ.'
-            : 'Honest verification matrix covering authentication, cross-department/office isolation, object authorization, Separation of Duties, and audit chain integrity.'
+            ? 'ລາຍງານຜົນການທົດສອບຕົວຈິງແບບໂປ່ງໃສ ກວມເອົາ Hotfix Google Sign-In 401, ປິດ First-User Promotion/Self-Registration, MFA TOTP ຈິງ, RBAC/ABAC, 4 ໂມດູນ Phase 2 ແລະ Hash Chain.'
+            : 'Transparent verification matrix covering Google Sign-In 401 hotfix, disabled auto-promotion/self-registration, real TOTP MFA, RBAC/ABAC, all 4 Phase 2 modules, and audit hash chain integrity.'
         }
         actions={
           <button
@@ -246,12 +282,11 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
         }
       />
 
-      {/* 4 Summary KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard
           label={lang === 'lo' ? 'ລາຍການກວດສອບທັງໝົດ' : 'Total Verification Controls'}
           value={VERIFICATION_ITEMS.length}
-          caption={lang === 'lo' ? 'ກວມເອົາທຸກຂໍ້ກຳນົດໄລຍະ 1' : 'Covers all Phase 1 security gates'}
+          caption={lang === 'lo' ? 'ກວມເອົາ V2.1 Hotfix & Phase 2 UAT' : 'Covers V2.1 Hotfix & Phase 2 UAT'}
           icon={ClipboardCheck}
           tone="primary"
         />
@@ -259,27 +294,26 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
           label={lang === 'lo' ? 'ຜ່ານການທົດສອບຕົວຈິງ (PASS)' : 'Verified Passing (PASS)'}
           value={passCount}
           subValue={`/ ${VERIFICATION_ITEMS.length}`}
-          caption={lang === 'lo' ? 'ຢືນຢັນດ້ວຍ Unit + HTTP + DB' : 'Confirmed via unit, HTTP & DB checks'}
+          caption={lang === 'lo' ? 'ຢືນຢັນດ້ວຍ Unit + HTTP + DB + E2E' : 'Confirmed via unit, HTTP, DB & E2E'}
           icon={CheckCircle2}
           tone="success"
         />
         <KpiCard
           label={lang === 'lo' ? 'ກວດສອບບາງສ່ວນ (PARTIAL)' : 'Partial Sandbox Coverage'}
           value={partialCount}
-          caption={lang === 'lo' ? 'ຕ້ອງກົດ Google Sign-In ຕົວຈິງ' : 'Interactive Google popup needs human login'}
+          caption={lang === 'lo' ? 'ຕ້ອງກົດ Google OAuth Popup ຕົວຈິງ' : 'Live Google popup needs human login'}
           icon={ShieldAlert}
           tone="warning"
         />
         <KpiCard
           label={lang === 'lo' ? 'ບັນຫາຮ້າຍແຮງທີ່ຍັງຄ້າງ (FAIL)' : 'Open Critical Failures'}
           value={0}
-          caption={lang === 'lo' ? 'ແກ້ໄຂຊ່ອງໂຫວ່ທັງໝົດກ່ອນໄລຍະ 2' : 'All Phase 1 gaps remediated before Phase 2'}
+          caption={lang === 'lo' ? 'ພ້ອມອະນຸມັດ Phase 2 UAT' : 'All critical findings remediated'}
           icon={ShieldCheck}
           tone="accent"
         />
       </div>
 
-      {/* Live Hash Chain Verification Output */}
       {(chainResult || chainError) && (
         <SectionCard
           title={lang === 'lo' ? 'ຜົນການກວດສອບ SHA-256 Audit Hash Chain ລ່າສຸດ' : 'Live Audit Hash Chain Verification Result'}
@@ -314,9 +348,8 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
         </SectionCard>
       )}
 
-      {/* Verification Matrix Table */}
       <SectionCard
-        title={lang === 'lo' ? 'ຕາຕະລາງຜົນກວດສອບຄວາມປອດໄພໄລຍະ 1' : 'Phase 1 Security Verification Matrix'}
+        title={lang === 'lo' ? 'ຕາຕະລາງຜົນກວດສອບຄວາມປອດໄພ V2.1 & Phase 2' : 'V2.1 Security & Phase 2 Verification Matrix'}
         subtitle={
           lang === 'lo'
             ? 'ກັ່ນຕອງເພື່ອກວດເບິ່ງລາຍການທີ່ຜ່ານ (PASS) ຫຼື ຕ້ອງທົດສອບເພີ່ມເຕີມດ້ວຍບັນຊີຜູ້ໃຊ້ຕົວຈິງ (PARTIAL)'

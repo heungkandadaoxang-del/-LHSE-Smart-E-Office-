@@ -1,5 +1,5 @@
 import { FormEvent, useMemo, useState } from 'react';
-import { CheckCircle2, History, Play, Plus, RotateCcw, Trash2, X, XCircle } from 'lucide-react';
+import { CheckCircle2, History, KeyRound, Play, Plus, RotateCcw, Trash2, X, XCircle } from 'lucide-react';
 import { Language } from '../../phase0/blueprintData';
 import { ROLE_DEFINITIONS, RoleCode } from '../../phase0/policyEngine';
 import { WorkflowAction } from '../../phase0/workflowEngine';
@@ -9,7 +9,7 @@ import {
   OfficeRecord,
   WorkflowRequestRecord,
 } from '../../phase1/types';
-import { formatLakCurrency } from '../../phase1/domainLogic';
+import { formatLakCurrency, WORKFLOW_APPROVER_ROLES_LIST } from '../../phase1/domainLogic';
 import { EnterpriseApi } from '../../services/apiClient';
 import {
   alertError,
@@ -23,6 +23,8 @@ interface WorkflowsPageProps {
   workflows: WorkflowRequestRecord[];
   offices: OfficeRecord[];
   departments: DepartmentRecord[];
+  mfaVerified?: boolean;
+  onOpenMfa?: () => void;
   api: EnterpriseApi;
   onRefresh: () => Promise<void>;
 }
@@ -34,6 +36,8 @@ export function WorkflowsPage({
   workflows,
   offices,
   departments,
+  mfaVerified = true,
+  onOpenMfa,
   api,
   onRefresh,
 }: WorkflowsPageProps) {
@@ -235,6 +239,26 @@ export function WorkflowsPage({
             <span>{lang === 'lo' ? 'ສ້າງຄຳຂໍອະນຸມັດໃໝ່' : 'New Approval Request'}</span>
           </button>
         </div>
+
+        {!mfaVerified && onOpenMfa && (
+          <div className="mt-4 p-3.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs text-amber-900 dark:text-amber-200">
+              <KeyRound className="w-4 h-4 shrink-0" />
+              <span>
+                {lang === 'lo'
+                  ? 'Session ຂອງທ່ານຍັງບໍ່ທັນໄດ້ຢືນຢັນ MFA (TOTP) — ລະບົບຈະບລັອກການອະນຸມັດ/ປະຕິເສດ ຈົນກວ່າຈະຢືນຢັນ MFA ຈິງ.'
+                  : 'Your current session is not MFA-verified. Server blocks APPROVE/REJECT/COMPLETE actions until RFC 6238 TOTP MFA is verified.'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenMfa}
+              className="px-3 py-1.5 text-xs font-medium rounded-lg bg-[#12365B] hover:bg-[#0D2744] text-white whitespace-nowrap shrink-0"
+            >
+              {lang === 'lo' ? 'ຢືນຢັນ MFA ດຽວນີ້' : 'Verify MFA Now'}
+            </button>
+          </div>
+        )}
 
         <div className="mt-5 inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
           {(
@@ -486,7 +510,7 @@ export function WorkflowsPage({
                   onChange={(e) => setApproverRole(e.target.value as RoleCode)}
                   className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
                 >
-                  {ROLE_DEFINITIONS.filter((r) => r.code !== 'INTERNAL_AUDITOR').map((r) => (
+                  {ROLE_DEFINITIONS.filter((r) => WORKFLOW_APPROVER_ROLES_LIST.includes(r.code)).map((r) => (
                     <option key={r.code} value={r.code}>
                       {r.code} — {lang === 'lo' ? r.nameLo : r.nameEn}
                     </option>

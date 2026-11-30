@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Bell,
   ChevronDown,
   ChevronRight,
+  KeyRound,
   LogOut,
   Menu,
   Moon,
@@ -31,6 +33,11 @@ import { ArchitectureDocsPage, Phase0SubTab } from './components/phase1/Architec
 import { SecurityVerificationPage } from './components/phase2/SecurityVerificationPage';
 import { ReportingPage } from './components/phase2/ReportingPage';
 import { ModuleWorkspacePage } from './components/phase2/ModuleWorkspacePage';
+import { CorrespondencePage } from './components/phase2/CorrespondencePage';
+import { DocumentVaultPage } from './components/phase2/DocumentVaultPage';
+import { MeetingsPage } from './components/phase2/MeetingsPage';
+import { NotificationsPage } from './components/phase2/NotificationsPage';
+import { MfaModal } from './components/phase2/MfaModal';
 import { GlobalSearchModal, SearchJumpTarget } from './components/phase0/GlobalSearchModal';
 
 const MOBILE_SHORTCUT_ITEMS: Array<{
@@ -52,8 +59,10 @@ function EnterpriseShell() {
     organization,
     loading: authLoading,
     authError,
+    popupBlocked,
     api,
     signInWithGoogle,
+    signInWithGoogleRedirect,
     enterDemoPreview,
     exitWorkspace,
     refreshProfile,
@@ -67,12 +76,15 @@ function EnterpriseShell() {
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({
     g01: true,
     g02: true,
+    g09: true,
     g10: true,
+    g11: true,
     g12: true,
     g13: true,
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [mfaModalOpen, setMfaModalOpen] = useState(false);
 
   const [archInitialSubTab, setArchInitialSubTab] = useState<Phase0SubTab>('overview');
   const [archDocId, setArchDocId] = useState('master-requirements');
@@ -171,9 +183,11 @@ function EnterpriseShell() {
         darkMode={darkMode}
         loading={authLoading}
         authError={authError}
+        popupBlocked={popupBlocked}
         onChangeLang={setLang}
         onToggleDark={() => setDarkMode((d) => !d)}
         onSignInWithGoogle={signInWithGoogle}
+        onSignInWithRedirect={signInWithGoogleRedirect}
         onEnterDemoPreview={enterDemoPreview}
       />
     );
@@ -184,6 +198,7 @@ function EnterpriseShell() {
   const departments = dashboardData?.departments ?? [];
   const employees = dashboardData?.employees ?? [];
   const workflows = dashboardData?.workflows ?? [];
+  const unreadNotificationsCount = dashboardData?.unreadNotificationsCount ?? 0;
   const pendingApprovalCount = workflows.filter(
     (w) => w.status === 'SUBMITTED' || w.status === 'UNDER_REVIEW',
   ).length;
@@ -307,6 +322,11 @@ function EnterpriseShell() {
                         {child.route === 'workflows' && pendingApprovalCount > 0 && (
                           <span className="font-mono text-[10px] font-semibold text-amber-300 tabular-nums shrink-0">
                             {pendingApprovalCount}
+                          </span>
+                        )}
+                        {child.route === 'notifications' && unreadNotificationsCount > 0 && (
+                          <span className="font-mono text-[10px] font-semibold text-sky-300 tabular-nums shrink-0">
+                            {unreadNotificationsCount}
                           </span>
                         )}
                       </button>
@@ -463,6 +483,36 @@ function EnterpriseShell() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              onClick={() => setMfaModalOpen(true)}
+              aria-label={lang === 'lo' ? 'ຢືນຢັນ MFA (TOTP)' : 'Two-Factor Authentication (MFA)'}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                currentUser?.mfaVerified
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                  : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800'
+              }`}
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">
+                {currentUser?.mfaVerified ? 'MFA OK' : 'Verify MFA'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateTo('notifications')}
+              aria-label={lang === 'lo' ? 'ສູນແຈ້ງເຕືອນ' : 'Notification Center'}
+              className="relative p-2 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 rounded-lg transition-colors"
+            >
+              <Bell className="w-4 h-4" />
+              {unreadNotificationsCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#DC2626] text-white font-mono text-[10px] font-bold flex items-center justify-center tabular-nums">
+                  {unreadNotificationsCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setSearchOpen(true)}
               aria-label={lang === 'lo' ? 'ຄົ້ນຫາທົ່ວລະບົບ (Ctrl+K)' : 'Global search (Ctrl+K)'}
               className="inline-flex items-center gap-2 px-3 py-1.5 text-xs text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
@@ -547,6 +597,45 @@ function EnterpriseShell() {
               workflows={workflows}
               offices={offices}
               departments={departments}
+              mfaVerified={currentUser?.mfaVerified}
+              onOpenMfa={() => setMfaModalOpen(true)}
+              api={api}
+              onRefresh={refreshWorkspaceData}
+            />
+          )}
+          {activeRoute === 'notifications' && (
+            <NotificationsPage
+              lang={lang}
+              offices={offices}
+              departments={departments}
+              api={api}
+              onNavigate={navigateTo}
+              onRefresh={refreshWorkspaceData}
+            />
+          )}
+          {activeRoute === 'correspondence' && (
+            <CorrespondencePage
+              lang={lang}
+              offices={offices}
+              departments={departments}
+              api={api}
+              onRefresh={refreshWorkspaceData}
+            />
+          )}
+          {activeRoute === 'document-vault' && (
+            <DocumentVaultPage
+              lang={lang}
+              offices={offices}
+              departments={departments}
+              api={api}
+              onRefresh={refreshWorkspaceData}
+            />
+          )}
+          {activeRoute === 'meetings' && (
+            <MeetingsPage
+              lang={lang}
+              offices={offices}
+              departments={departments}
               api={api}
               onRefresh={refreshWorkspaceData}
             />
@@ -554,6 +643,7 @@ function EnterpriseShell() {
           {activeRoute === 'iam' && (
             <IamPage
               lang={lang}
+              currentUserId={currentUser?.id}
               offices={offices}
               departments={departments}
               api={api}
@@ -636,6 +726,18 @@ function EnterpriseShell() {
         lang={lang}
         onClose={() => setSearchOpen(false)}
         onSelect={handleGlobalJump}
+      />
+
+      <MfaModal
+        open={mfaModalOpen}
+        lang={lang}
+        mode={mode}
+        api={api}
+        onClose={() => setMfaModalOpen(false)}
+        onVerified={async () => {
+          await refreshProfile();
+          await refreshWorkspaceData();
+        }}
       />
     </div>
   );

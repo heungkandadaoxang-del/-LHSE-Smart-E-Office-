@@ -125,9 +125,25 @@ export interface UserAccountRecord {
   displayName: string;
   roleCode: RoleCode;
   mfaVerified: boolean;
+  mfaEnabled?: boolean;
+  mfaVerifiedAt?: string | null;
   status: string;
   lastLoginAt: string | null;
   version: number;
+}
+
+export interface MfaStatusResponse {
+  mfaEnabled: boolean;
+  mfaVerified: boolean;
+  mfaVerifiedAt: string | null;
+  method: 'FIREBASE_2FA' | 'TOTP' | 'NONE';
+}
+
+export interface MfaSetupResponse {
+  secret: string;
+  otpauthUri: string;
+  issuer: string;
+  accountEmail: string;
 }
 
 export interface AuditLogRecord {
@@ -157,6 +173,7 @@ export interface DashboardPayload {
   workflows: WorkflowRequestRecord[];
   recentAudits: AuditLogRecord[];
   usersCount: number;
+  unreadNotificationsCount?: number;
 }
 
 export interface WorkflowTransitionPayload {
@@ -183,4 +200,118 @@ export interface AuditChainVerificationResult {
   checkedCount: number;
   chainedCount: number;
   brokenIds: string[];
+}
+
+export type CorrespondenceDirection = 'INCOMING' | 'OUTGOING';
+export type CorrespondencePriority = 'NORMAL' | 'URGENT' | 'CONFIDENTIAL';
+export type CorrespondenceStatus = 'REGISTERED' | 'IN_REVIEW' | 'DISPATCHED' | 'ARCHIVED';
+
+export interface CorrespondenceRecord {
+  id: string;
+  organizationId: string;
+  officeId: string;
+  departmentId: string;
+  documentNo: string;
+  direction: CorrespondenceDirection;
+  subjectLo: string;
+  subjectEn: string;
+  senderOrg: string;
+  recipientOrg: string;
+  referenceNo: string;
+  priority: CorrespondencePriority;
+  documentDate: string;
+  dueDate: string | null;
+  assignedToName: string;
+  summary: string;
+  status: CorrespondenceStatus;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type DocumentClassification = 'PUBLIC' | 'INTERNAL' | 'CONFIDENTIAL' | 'RESTRICTED';
+export type DocumentCategory = 'POLICY' | 'CONTRACT' | 'FINANCE' | 'HR' | 'OPERATIONS' | 'AUDIT';
+
+export interface VaultDocumentRecord {
+  id: string;
+  organizationId: string;
+  officeId: string;
+  departmentId: string;
+  docCode: string;
+  titleLo: string;
+  titleEn: string;
+  category: DocumentCategory;
+  classification: DocumentClassification;
+  fileName: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  sha256Checksum: string;
+  description: string;
+  retentionUntil: string | null;
+  ownerUserId: string | null;
+  ownerName: string;
+  status: string;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type MeetingType = 'EXECUTIVE' | 'DEPARTMENT' | 'PROJECT' | 'AUDIT' | 'OPERATIONS';
+export type MeetingStatus = 'SCHEDULED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
+
+export interface MeetingActionItem {
+  id: string;
+  task: string;
+  owner: string;
+  dueDate: string;
+  done: boolean;
+}
+
+export interface MeetingRecord {
+  id: string;
+  organizationId: string;
+  officeId: string;
+  departmentId: string;
+  meetingCode: string;
+  titleLo: string;
+  titleEn: string;
+  meetingType: MeetingType;
+  scheduledStart: string;
+  scheduledEnd: string;
+  location: string;
+  meetingUrl: string;
+  chairpersonName: string;
+  attendeesText: string;
+  agenda: string;
+  minutes: string;
+  actionItemsJson: MeetingActionItem[];
+  organizerUserId: string | null;
+  status: MeetingStatus;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type NotificationCategory = 'WORKFLOW' | 'CORRESPONDENCE' | 'DOCUMENT' | 'MEETING' | 'SECURITY' | 'SYSTEM';
+export type NotificationSeverity = 'INFO' | 'WARNING' | 'URGENT';
+
+export interface NotificationRecord {
+  id: string;
+  organizationId: string;
+  officeId: string | null;
+  departmentId: string | null;
+  recipientUserId: string;
+  category: NotificationCategory;
+  severity: NotificationSeverity;
+  titleLo: string;
+  titleEn: string;
+  messageLo: string;
+  messageEn: string;
+  targetRoute: string;
+  entityType: string | null;
+  entityId: string | null;
+  isRead: boolean;
+  readAt: string | null;
+  status: string;
+  createdAt: string;
 }

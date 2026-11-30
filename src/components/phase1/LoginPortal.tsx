@@ -6,9 +6,11 @@ interface LoginPortalProps {
   darkMode: boolean;
   loading: boolean;
   authError: string | null;
+  popupBlocked: boolean;
   onChangeLang: (lang: Language) => void;
   onToggleDark: () => void;
   onSignInWithGoogle: () => Promise<void>;
+  onSignInWithRedirect: () => Promise<void>;
   onEnterDemoPreview: () => void;
 }
 
@@ -17,9 +19,11 @@ export function LoginPortal({
   darkMode,
   loading,
   authError,
+  popupBlocked,
   onChangeLang,
   onToggleDark,
   onSignInWithGoogle,
+  onSignInWithRedirect,
   onEnterDemoPreview,
 }: LoginPortalProps) {
   return (
@@ -80,8 +84,8 @@ export function LoginPortal({
             <div>
               <p className="text-xs font-medium text-[#2879C5] dark:text-sky-400">
                 {lang === 'lo'
-                  ? 'LHSE Enterprise · ລະບົບບໍລິຫານອົງກອນ V2.0'
-                  : 'LHSE Enterprise · Smart E-Office Platform V2.0'}
+                  ? 'LHSE Enterprise · ລະບົບບໍລິຫານອົງກອນ V2.1'
+                  : 'LHSE Enterprise · Smart E-Office Platform V2.1'}
               </p>
               <h1 className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-[#12365B] dark:text-white text-balance">
                 {lang === 'lo'
@@ -187,6 +191,19 @@ export function LoginPortal({
                   </span>
                 </button>
 
+                {popupBlocked && (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={onSignInWithRedirect}
+                    className="w-full py-2.5 px-4 rounded-lg border border-[#12365B] dark:border-sky-500 text-[#12365B] dark:text-sky-300 hover:bg-[#12365B]/5 text-sm font-medium transition-colors whitespace-nowrap"
+                  >
+                    {lang === 'lo'
+                      ? 'ເຂົ້າສູ່ລະບົບດ້ວຍ Google (Redirect Mode)'
+                      : 'Sign in with Google (Redirect Mode)'}
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={onEnterDemoPreview}
@@ -205,8 +222,13 @@ export function LoginPortal({
             <div className="mt-8 pt-4 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 space-y-1.5">
               <p>
                 {lang === 'lo'
-                  ? '• ໂທເຄັນການຢືນຢັນຕົວຕົນຖືກເກັບໄວ້ໃນໜ່ວຍຄວາມຈຳເທົ່ານັ້ນ (ບໍ່ໃຊ້ localStorage).'
-                  : '• Authentication tokens are held strictly in memory (never stored in localStorage).'}
+                  ? '• ອະນຸຍາດສະເພາະບັນຊີ Google ທີ່ລົງທະບຽນລ່ວງໜ້າໃນ IAM ເທົ່ານັ້ນ (ປິດການສະໝັກອັດຕະໂນມັດ).'
+                  : '• Only pre-authorized IAM Google accounts may access live production data (self-registration disabled).'}
+              </p>
+              <p>
+                {lang === 'lo'
+                  ? '• ບັງຄັບໃຊ້ MFA (RFC 6238 TOTP) ຈິງສຳລັບການອະນຸມັດ ແລະ ບໍ່ເກັບໂທເຄັນໃນ localStorage.'
+                  : '• Enforces real RFC 6238 TOTP MFA on approvals; auth tokens are never stored in localStorage.'}
               </p>
               <p>
                 {lang === 'lo'
