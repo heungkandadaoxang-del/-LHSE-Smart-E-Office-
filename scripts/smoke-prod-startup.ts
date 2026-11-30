@@ -181,32 +181,45 @@ async function runValidSyntheticProductionSmoke(): Promise<void> {
 
     const healthJson = (await healthRes.json()) as {
       ok: boolean;
+      status: string;
       phase: string;
-      environment: string;
-      startupConfigValid: boolean;
-      security: {
-        revocation: { strictRequired: boolean; productionBypassAllowed: boolean };
-        encryption: { allProductionDomainsConfigured: boolean; domains: Array<{ domain: string }> };
-        databaseTransport: { mode: string; approvedForProduction: boolean };
-      };
+      timestamp: string;
+      security?: unknown;
+      databaseTransport?: unknown;
     };
 
     assert.equal(healthJson.ok, true);
-    assert.equal(healthJson.phase, '3.2');
-    assert.equal(healthJson.environment, 'production');
-    assert.equal(healthJson.startupConfigValid, true);
-    assert.equal(healthJson.security.revocation.strictRequired, true);
-    assert.equal(healthJson.security.revocation.productionBypassAllowed, false);
-    assert.equal(healthJson.security.encryption.domains.length, 7);
-    assert.equal(healthJson.security.encryption.allProductionDomainsConfigured, true);
-    assert.equal(healthJson.security.databaseTransport.mode, 'CLOUD_SQL_AUTH_PROXY');
-    assert.equal(healthJson.security.databaseTransport.approvedForProduction, true);
+    assert.equal(healthJson.status, 'LIVE');
+    assert.equal(healthJson.phase, '4.0');
+    assert.equal(healthJson.security, undefined, 'Public /api/health MUST NOT leak internal security metadata');
+    assert.equal(healthJson.databaseTransport, undefined, 'Public /api/health MUST NOT leak DB transport internals');
+
+    // Dedicated readiness endpoint MUST accurately separate configured transport from live DB connectivity (503 when synthetic DB is unreachable)
+    const readyRes = await fetch(`${baseUrl}/api/ready`);
+    assert.equal(readyRes.status, 503);
+    const readyJson = (await readyRes.json()) as {
+      ready: boolean;
+      status: string;
+      databaseConnectivity: { connected: boolean };
+      databaseTransport: { mode: string; approvedForProduction: boolean };
+    };
+    assert.equal(readyJson.ready, false);
+    assert.equal(readyJson.status, 'NOT_READY');
+    assert.equal(readyJson.databaseConnectivity.connected, false);
+    assert.equal(readyJson.databaseTransport.mode, 'CLOUD_SQL_AUTH_PROXY');
+    assert.equal(readyJson.databaseTransport.approvedForProduction, true);
 
     // Phase 3 HRM route MUST fail closed with 503 FEATURE_GATE_LOCKED in production when UAT flags are false
     const hrmRes = await fetch(`${baseUrl}/api/hrm/dashboard`);
     assert.equal(hrmRes.status, 503);
     const hrmJson = (await hrmRes.json()) as { code: string };
     assert.equal(hrmJson.code, 'FEATURE_GATE_LOCKED');
+
+    // Phase 4 ERP route MUST fail closed with 503 FEATURE_GATE_LOCKED in production when PHASE4_UAT_APPROVED is false
+    const erpRes = await fetch(`${baseUrl}/api/erp/finance/dashboard`);
+    assert.equal(erpRes.status, 503);
+    const erpJson = (await erpRes.json()) as { code: string };
+    assert.equal(erpJson.code, 'FEATURE_GATE_LOCKED');
 
     // Protected security status route MUST fail closed with 401 without Bearer token
     const secRes = await fetch(`${baseUrl}/api/security/status`);
@@ -219,7 +232,7 @@ async function runValidSyntheticProductionSmoke(): Promise<void> {
     assert.match(html, /<!doctype html>/i);
 
     console.log(
-      'PASS [smoke:prod] Valid synthetic production server boot (/api/health=200 phase=3.2, /api/hrm/dashboard=503 FEATURE_GATE_LOCKED, /api/security/status=401, static SPA=200)',
+      'PASS [smoke:prod] Valid synthetic production server boot (/api/health=200 minimal phase=4.0, /api/ready=503 honest DB probe, /api/hrm & /api/erp=503 FEATURE_GATE_LOCKED, /api/security/status=401, static SPA=200)',
     );
   } catch (err) {
     console.error('Production smoke server stdout:\n', stdout);

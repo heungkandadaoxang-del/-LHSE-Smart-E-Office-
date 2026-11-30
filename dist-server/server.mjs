@@ -6,13 +6,13 @@ var __export = (target, all) => {
 
 // server.ts
 import "dotenv/config";
-import crypto9 from "crypto";
+import crypto12 from "crypto";
 import fs4 from "fs";
-import express2 from "express";
+import express3 from "express";
 import multer from "multer";
 import path4 from "path";
 import { fileURLToPath as fileURLToPath2 } from "url";
-import { z as z2 } from "zod";
+import { z as z3 } from "zod";
 
 // src/middleware/auth.ts
 import crypto6 from "crypto";
@@ -486,6 +486,9 @@ import { Pool } from "pg";
 // src/db/schema.ts
 var schema_exports = {};
 __export(schema_exports, {
+  accountingPeriods: () => accountingPeriods,
+  accountingSourceLinks: () => accountingSourceLinks,
+  advanceSettlements: () => advanceSettlements,
   approvalActions: () => approvalActions,
   approvalActionsRelations: () => approvalActionsRelations,
   attendanceAdjustments: () => attendanceAdjustments,
@@ -496,17 +499,42 @@ __export(schema_exports, {
   attendanceRawEvents: () => attendanceRawEvents,
   auditIntegrityCheckpoints: () => auditIntegrityCheckpoints,
   auditLogs: () => auditLogs,
+  bankAccounts: () => bankAccounts,
+  bankReconciliations: () => bankReconciliations,
+  budgetLines: () => budgetLines,
+  budgetReservations: () => budgetReservations,
+  budgetRevisions: () => budgetRevisions,
+  budgets: () => budgets,
   businessTripRequests: () => businessTripRequests,
+  cashAdvances: () => cashAdvances,
+  cashTransactions: () => cashTransactions,
+  chartOfAccounts: () => chartOfAccounts,
   correspondenceRecords: () => correspondenceRecords,
+  costCenters: () => costCenters,
+  creditNotes: () => creditNotes,
+  customerContacts: () => customerContacts,
+  customers: () => customers,
   departments: () => departments,
   departmentsRelations: () => departmentsRelations,
+  domainEvents: () => domainEvents,
   employeeAssignments: () => employeeAssignments,
   employeeAssignmentsRelations: () => employeeAssignmentsRelations,
   employeePrivateProfiles: () => employeePrivateProfiles,
   employees: () => employees,
   employeesRelations: () => employeesRelations,
   employmentContracts: () => employmentContracts,
+  fiscalYears: () => fiscalYears,
+  goodsReceiptLines: () => goodsReceiptLines,
+  goodsReceipts: () => goodsReceipts,
   holidayCalendars: () => holidayCalendars,
+  idempotencyRecords: () => idempotencyRecords,
+  inventoryBatches: () => inventoryBatches,
+  inventoryValuations: () => inventoryValuations,
+  invoiceLines: () => invoiceLines,
+  invoiceMatchingRecords: () => invoiceMatchingRecords,
+  invoices: () => invoices,
+  journalEntries: () => journalEntries,
+  journalLines: () => journalLines,
   leaveBalances: () => leaveBalances,
   leavePolicies: () => leavePolicies,
   leaveRequests: () => leaveRequests,
@@ -521,6 +549,9 @@ __export(schema_exports, {
   organizationsRelations: () => organizationsRelations,
   overtimeRecords: () => overtimeRecords,
   overtimeRequests: () => overtimeRequests,
+  payableAllocations: () => payableAllocations,
+  paymentRequests: () => paymentRequests,
+  payments: () => payments,
   payrollAdjustments: () => payrollAdjustments,
   payrollItemDetails: () => payrollItemDetails,
   payrollItems: () => payrollItems,
@@ -529,14 +560,43 @@ __export(schema_exports, {
   performanceCycles: () => performanceCycles,
   performanceEvaluations: () => performanceEvaluations,
   positions: () => positions,
+  postingRules: () => postingRules,
+  productCategories: () => productCategories,
+  products: () => products,
+  prospects: () => prospects,
+  purchaseOrderLines: () => purchaseOrderLines,
+  purchaseOrders: () => purchaseOrders,
+  purchaseRequestLines: () => purchaseRequestLines,
+  purchaseRequests: () => purchaseRequests,
+  quotationLines: () => quotationLines,
+  quotations: () => quotations,
+  receiptAllocations: () => receiptAllocations,
+  releaseApprovals: () => releaseApprovals,
+  rfqs: () => rfqs,
   salaryComponents: () => salaryComponents,
   salaryStructures: () => salaryStructures,
+  salesActivities: () => salesActivities,
+  salesOpportunities: () => salesOpportunities,
+  salesOrderLines: () => salesOrderLines,
+  salesOrders: () => salesOrders,
   securityEvents: () => securityEvents,
   securityRateLimits: () => securityRateLimits,
   shiftAssignments: () => shiftAssignments,
   shiftDefinitions: () => shiftDefinitions,
+  stockBalances: () => stockBalances,
+  stockCounts: () => stockCounts,
+  stockMovements: () => stockMovements,
+  stockReservations: () => stockReservations,
+  stockTransfers: () => stockTransfers,
+  supplierContacts: () => supplierContacts,
+  supplierInvoices: () => supplierInvoices,
+  supplierQuotations: () => supplierQuotations,
+  suppliers: () => suppliers,
   trainingPrograms: () => trainingPrograms,
   trainingRecords: () => trainingRecords,
+  transactionalOutbox: () => transactionalOutbox,
+  unitConversions: () => unitConversions,
+  unitsOfMeasure: () => unitsOfMeasure,
   userSessions: () => userSessions,
   userSessionsRelations: () => userSessionsRelations,
   users: () => users,
@@ -545,6 +605,8 @@ __export(schema_exports, {
   vaultDocumentVersions: () => vaultDocumentVersions,
   vaultDocumentVersionsRelations: () => vaultDocumentVersionsRelations,
   vaultDocuments: () => vaultDocuments,
+  warehouseLocations: () => warehouseLocations,
+  warehouses: () => warehouses,
   welfareRequests: () => welfareRequests,
   workflowRequests: () => workflowRequests,
   zktecoAgentNonces: () => zktecoAgentNonces,
@@ -1885,6 +1947,1729 @@ var zktecoAgentNonces = pgTable(
     index("idx_zkteco_agent_nonces_expires_at").on(table.expiresAt)
   ]
 );
+var releaseApprovals = pgTable(
+  "release_approvals",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    phaseCode: varchar("phase_code", { length: 40 }).notNull(),
+    // PHASE2_UAT | PHASE3_UAT | PHASE3_PART_A | PHASE4_STAGING_UAT
+    appVersion: varchar("app_version", { length: 40 }).notNull(),
+    // e.g. 4.0.0-staging
+    environment: varchar("environment", { length: 30 }).notNull(),
+    // development | staging | production
+    approvalType: varchar("approval_type", { length: 40 }).notNull().default("OWNER_SIGN_OFF"),
+    approvedByUserId: uuid("approved_by_user_id").references(() => users.id).notNull(),
+    approvedByEmail: varchar("approved_by_email", { length: 200 }).notNull(),
+    approvedByRole: varchar("approved_by_role", { length: 50 }).notNull(),
+    evidenceHash: varchar("evidence_hash", { length: 128 }).notNull().default(""),
+    notes: text("notes").notNull().default(""),
+    approvedAt: timestamp("approved_at", { withTimezone: true }).defaultNow().notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokedByUserId: uuid("revoked_by_user_id").references(() => users.id),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("APPROVED"),
+    // APPROVED | REVOKED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [
+    index("idx_release_approvals_phase_ver").on(table.organizationId, table.phaseCode, table.appVersion, table.status)
+  ]
+);
+var chartOfAccounts = pgTable(
+  "chart_of_accounts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    accountCode: varchar("account_code", { length: 40 }).notNull(),
+    nameLo: varchar("name_lo", { length: 220 }).notNull(),
+    nameEn: varchar("name_en", { length: 220 }).notNull(),
+    accountType: varchar("account_type", { length: 20 }).notNull(),
+    // ASSET | LIABILITY | EQUITY | REVENUE | EXPENSE
+    normalBalance: varchar("normal_balance", { length: 10 }).notNull(),
+    // DEBIT | CREDIT
+    parentAccountId: uuid("parent_account_id"),
+    isPosting: boolean("is_posting").notNull().default(true),
+    isControlAccount: boolean("is_control_account").notNull().default(false),
+    allowManualPosting: boolean("allow_manual_posting").notNull().default(true),
+    currencyCode: varchar("currency_code", { length: 10 }).notNull().default("LAK"),
+    description: text("description").notNull().default(""),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    // ACTIVE | INACTIVE
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [
+    uniqueIndex("uq_coa_org_code").on(table.organizationId, table.accountCode),
+    index("idx_coa_type_status").on(table.organizationId, table.accountType, table.status)
+  ]
+);
+var fiscalYears = pgTable(
+  "fiscal_years",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    yearCode: varchar("year_code", { length: 20 }).notNull(),
+    // e.g. FY2026
+    nameLo: varchar("name_lo", { length: 140 }).notNull(),
+    nameEn: varchar("name_en", { length: 140 }).notNull(),
+    startDate: varchar("start_date", { length: 10 }).notNull(),
+    endDate: varchar("end_date", { length: 10 }).notNull(),
+    isCurrent: boolean("is_current").notNull().default(false),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    closedByUserId: uuid("closed_by_user_id").references(() => users.id),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("OPEN"),
+    // OPEN | CLOSED | LOCKED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_fiscal_years_org_code").on(table.organizationId, table.yearCode)]
+);
+var accountingPeriods = pgTable(
+  "accounting_periods",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    fiscalYearId: uuid("fiscal_year_id").references(() => fiscalYears.id, { onDelete: "cascade" }).notNull(),
+    periodCode: varchar("period_code", { length: 20 }).notNull(),
+    // e.g. 2026-01
+    periodNumber: integer("period_number").notNull(),
+    // 1..12
+    nameLo: varchar("name_lo", { length: 120 }).notNull(),
+    nameEn: varchar("name_en", { length: 120 }).notNull(),
+    startDate: varchar("start_date", { length: 10 }).notNull(),
+    endDate: varchar("end_date", { length: 10 }).notNull(),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    closedByUserId: uuid("closed_by_user_id").references(() => users.id),
+    reopenReason: text("reopen_reason").notNull().default(""),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("OPEN"),
+    // OPEN | CLOSED | LOCKED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [
+    uniqueIndex("uq_acc_periods_org_code").on(table.organizationId, table.periodCode),
+    index("idx_acc_periods_fy").on(table.fiscalYearId, table.periodNumber)
+  ]
+);
+var costCenters = pgTable(
+  "cost_centers",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    code: varchar("code", { length: 40 }).notNull(),
+    nameLo: varchar("name_lo", { length: 180 }).notNull(),
+    nameEn: varchar("name_en", { length: 180 }).notNull(),
+    projectCode: varchar("project_code", { length: 60 }).notNull().default(""),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_cost_centers_org_code").on(table.organizationId, table.code)]
+);
+var journalEntries = pgTable(
+  "journal_entries",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    journalNumber: varchar("journal_number", { length: 50 }).notNull(),
+    accountingPeriodId: uuid("accounting_period_id").references(() => accountingPeriods.id).notNull(),
+    entryDate: varchar("entry_date", { length: 10 }).notNull(),
+    journalType: varchar("journal_type", { length: 30 }).notNull().default("MANUAL"),
+    // MANUAL | OPENING | ADJUSTMENT | REVERSAL | PAYROLL | PROCUREMENT | SALES | RECEIPT | PAYMENT | INVENTORY
+    currencyCode: varchar("currency_code", { length: 10 }).notNull().default("LAK"),
+    exchangeRate: numeric("exchange_rate", { precision: 18, scale: 6 }).notNull().default("1.000000"),
+    totalDebitBase: numeric("total_debit_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    totalCreditBase: numeric("total_credit_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    referenceNo: varchar("reference_no", { length: 100 }).notNull().default(""),
+    sourceModule: varchar("source_module", { length: 40 }).notNull().default("ACCOUNTING"),
+    sourceEntityType: varchar("source_entity_type", { length: 60 }).notNull().default(""),
+    sourceEntityId: varchar("source_entity_id", { length: 80 }).notNull().default(""),
+    idempotencyKey: varchar("idempotency_key", { length: 128 }),
+    descriptionLo: text("description_lo").notNull(),
+    descriptionEn: text("description_en").notNull().default(""),
+    reversalOfJournalId: uuid("reversal_of_journal_id"),
+    reversedByJournalId: uuid("reversed_by_journal_id"),
+    reversalReason: text("reversal_reason").notNull().default(""),
+    preparedByUserId: uuid("prepared_by_user_id").references(() => users.id),
+    approvedByUserId: uuid("approved_by_user_id").references(() => users.id),
+    postedByUserId: uuid("posted_by_user_id").references(() => users.id),
+    postedAt: timestamp("posted_at", { withTimezone: true }),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("DRAFT"),
+    // DRAFT | PENDING_APPROVAL | POSTED | REVERSED | CANCELLED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [
+    uniqueIndex("uq_journal_entries_org_num").on(table.organizationId, table.journalNumber),
+    uniqueIndex("uq_journal_entries_idem").on(table.organizationId, table.idempotencyKey),
+    index("idx_journal_entries_period_status").on(table.accountingPeriodId, table.status),
+    index("idx_journal_entries_source").on(table.organizationId, table.sourceEntityType, table.sourceEntityId)
+  ]
+);
+var journalLines = pgTable(
+  "journal_lines",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    journalEntryId: uuid("journal_entry_id").references(() => journalEntries.id, { onDelete: "cascade" }).notNull(),
+    lineNumber: integer("line_number").notNull(),
+    accountId: uuid("account_id").references(() => chartOfAccounts.id).notNull(),
+    costCenterId: uuid("cost_center_id").references(() => costCenters.id),
+    currencyCode: varchar("currency_code", { length: 10 }).notNull().default("LAK"),
+    exchangeRate: numeric("exchange_rate", { precision: 18, scale: 6 }).notNull().default("1.000000"),
+    debitOriginal: numeric("debit_original", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    creditOriginal: numeric("credit_original", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    debitBase: numeric("debit_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    creditBase: numeric("credit_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    description: text("description").notNull().default(""),
+    partnerType: varchar("partner_type", { length: 30 }).notNull().default(""),
+    // CUSTOMER | SUPPLIER | EMPLOYEE
+    partnerId: varchar("partner_id", { length: 80 }).notNull().default(""),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [
+    index("idx_journal_lines_entry").on(table.journalEntryId, table.lineNumber),
+    index("idx_journal_lines_account").on(table.organizationId, table.accountId)
+  ]
+);
+var postingRules = pgTable(
+  "posting_rules",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    ruleCode: varchar("rule_code", { length: 60 }).notNull(),
+    sourceEventType: varchar("source_event_type", { length: 60 }).notNull(),
+    // PAYROLL_FINALIZED | SUPPLIER_INVOICE_APPROVED | CUSTOMER_INVOICE_POSTED | RECEIPT_POSTED | PAYMENT_CONFIRMED | STOCK_ADJUSTMENT_APPROVED
+    nameLo: varchar("name_lo", { length: 200 }).notNull(),
+    nameEn: varchar("name_en", { length: 200 }).notNull(),
+    debitAccountId: uuid("debit_account_id").references(() => chartOfAccounts.id),
+    creditAccountId: uuid("credit_account_id").references(() => chartOfAccounts.id),
+    mappingConfigJson: jsonb("mapping_config_json").$type().notNull().default({}),
+    requireApprovalBeforePost: boolean("require_approval_before_post").notNull().default(true),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_posting_rules_org_code").on(table.organizationId, table.ruleCode)]
+);
+var accountingSourceLinks = pgTable(
+  "accounting_source_links",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    sourceModule: varchar("source_module", { length: 40 }).notNull(),
+    sourceEntityType: varchar("source_entity_type", { length: 60 }).notNull(),
+    sourceEntityId: varchar("source_entity_id", { length: 80 }).notNull(),
+    postingPhase: varchar("posting_phase", { length: 40 }).notNull().default("PRIMARY"),
+    // PRIMARY | PAYMENT | REVERSAL
+    journalEntryId: uuid("journal_entry_id").references(() => journalEntries.id).notNull(),
+    idempotencyKey: varchar("idempotency_key", { length: 128 }).notNull(),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("POSTED"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [
+    uniqueIndex("uq_acc_source_link_unique").on(
+      table.organizationId,
+      table.sourceEntityType,
+      table.sourceEntityId,
+      table.postingPhase
+    )
+  ]
+);
+var bankAccounts = pgTable(
+  "bank_accounts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    accountCode: varchar("account_code", { length: 40 }).notNull(),
+    bankName: varchar("bank_name", { length: 160 }).notNull(),
+    branchName: varchar("branch_name", { length: 160 }).notNull().default(""),
+    accountNameLo: varchar("account_name_lo", { length: 200 }).notNull(),
+    accountNameEn: varchar("account_name_en", { length: 200 }).notNull().default(""),
+    accountNumberMasked: varchar("account_number_masked", { length: 60 }).notNull(),
+    accountNumberEncrypted: text("account_number_encrypted").notNull(),
+    accountCategory: varchar("account_category", { length: 20 }).notNull().default("BANK"),
+    // BANK | CASH_BOX
+    currencyCode: varchar("currency_code", { length: 10 }).notNull().default("LAK"),
+    glAccountId: uuid("gl_account_id").references(() => chartOfAccounts.id),
+    openingBalance: numeric("opening_balance", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    currentBalance: numeric("current_balance", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_bank_accounts_org_code").on(table.organizationId, table.accountCode)]
+);
+var cashTransactions = pgTable(
+  "cash_transactions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    voucherNumber: varchar("voucher_number", { length: 50 }).notNull(),
+    transactionType: varchar("transaction_type", { length: 30 }).notNull(),
+    // RECEIPT | PAYMENT | TRANSFER_OUT | TRANSFER_IN | PETTY_CASH
+    bankAccountId: uuid("bank_account_id").references(() => bankAccounts.id).notNull(),
+    counterpartyBankAccountId: uuid("counterparty_bank_account_id").references(() => bankAccounts.id),
+    transactionDate: varchar("transaction_date", { length: 10 }).notNull(),
+    currencyCode: varchar("currency_code", { length: 10 }).notNull().default("LAK"),
+    exchangeRate: numeric("exchange_rate", { precision: 18, scale: 6 }).notNull().default("1.000000"),
+    amountOriginal: numeric("amount_original", { precision: 20, scale: 2 }).notNull(),
+    amountBase: numeric("amount_base", { precision: 20, scale: 2 }).notNull(),
+    counterpartyName: varchar("counterparty_name", { length: 200 }).notNull().default(""),
+    counterAccountId: uuid("counter_account_id").references(() => chartOfAccounts.id),
+    journalEntryId: uuid("journal_entry_id").references(() => journalEntries.id),
+    description: text("description").notNull().default(""),
+    referenceNo: varchar("reference_no", { length: 100 }).notNull().default(""),
+    isReconciled: boolean("is_reconciled").notNull().default(false),
+    approvedByUserId: uuid("approved_by_user_id").references(() => users.id),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("DRAFT"),
+    // DRAFT | APPROVED | POSTED | CANCELLED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [
+    uniqueIndex("uq_cash_tx_org_voucher").on(table.organizationId, table.voucherNumber),
+    index("idx_cash_tx_bank_date").on(table.bankAccountId, table.transactionDate)
+  ]
+);
+var paymentRequests = pgTable(
+  "payment_requests",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    requestNumber: varchar("request_number", { length: 50 }).notNull(),
+    requestType: varchar("request_type", { length: 30 }).notNull().default("SUPPLIER_PAYMENT"),
+    // SUPPLIER_PAYMENT | EXPENSE_DISBURSEMENT | ADVANCE | PAYROLL_DISBURSEMENT
+    payeeType: varchar("payee_type", { length: 30 }).notNull().default("SUPPLIER"),
+    payeeId: varchar("payee_id", { length: 80 }).notNull().default(""),
+    payeeName: varchar("payee_name", { length: 200 }).notNull(),
+    currencyCode: varchar("currency_code", { length: 10 }).notNull().default("LAK"),
+    exchangeRate: numeric("exchange_rate", { precision: 18, scale: 6 }).notNull().default("1.000000"),
+    requestedAmount: numeric("requested_amount", { precision: 20, scale: 2 }).notNull(),
+    requestedAmountBase: numeric("requested_amount_base", { precision: 20, scale: 2 }).notNull(),
+    dueDate: varchar("due_date", { length: 10 }),
+    purpose: text("purpose").notNull(),
+    budgetLineId: uuid("budget_line_id"),
+    sourceEntityType: varchar("source_entity_type", { length: 60 }).notNull().default(""),
+    sourceEntityId: varchar("source_entity_id", { length: 80 }).notNull().default(""),
+    requestedByUserId: uuid("requested_by_user_id").references(() => users.id).notNull(),
+    approvedByUserId: uuid("approved_by_user_id").references(() => users.id),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    decisionReason: text("decision_reason").notNull().default(""),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("DRAFT"),
+    // DRAFT | SUBMITTED | APPROVED | REJECTED | PAID | CANCELLED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_payment_req_org_num").on(table.organizationId, table.requestNumber)]
+);
+var payments = pgTable(
+  "payments",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    paymentNumber: varchar("payment_number", { length: 50 }).notNull(),
+    paymentRequestId: uuid("payment_request_id").references(() => paymentRequests.id),
+    bankAccountId: uuid("bank_account_id").references(() => bankAccounts.id).notNull(),
+    paymentMethod: varchar("payment_method", { length: 30 }).notNull().default("BANK_TRANSFER"),
+    // BANK_TRANSFER | CASH | CHEQUE
+    paymentDate: varchar("payment_date", { length: 10 }).notNull(),
+    currencyCode: varchar("currency_code", { length: 10 }).notNull().default("LAK"),
+    exchangeRate: numeric("exchange_rate", { precision: 18, scale: 6 }).notNull().default("1.000000"),
+    paidAmount: numeric("paid_amount", { precision: 20, scale: 2 }).notNull(),
+    paidAmountBase: numeric("paid_amount_base", { precision: 20, scale: 2 }).notNull(),
+    bankReferenceNo: varchar("bank_reference_no", { length: 120 }).notNull().default(""),
+    journalEntryId: uuid("journal_entry_id").references(() => journalEntries.id),
+    confirmedByUserId: uuid("confirmed_by_user_id").references(() => users.id).notNull(),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }).defaultNow().notNull(),
+    notes: text("notes").notNull().default(""),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("CONFIRMED"),
+    // CONFIRMED | REVERSED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_payments_org_num").on(table.organizationId, table.paymentNumber)]
+);
+var bankReconciliations = pgTable(
+  "bank_reconciliations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    bankAccountId: uuid("bank_account_id").references(() => bankAccounts.id).notNull(),
+    statementDate: varchar("statement_date", { length: 10 }).notNull(),
+    statementClosingBalance: numeric("statement_closing_balance", { precision: 20, scale: 2 }).notNull(),
+    bookClosingBalance: numeric("book_closing_balance", { precision: 20, scale: 2 }).notNull(),
+    varianceAmount: numeric("variance_amount", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    matchedTransactionIdsJson: jsonb("matched_transaction_ids_json").$type().notNull().default([]),
+    reconciledByUserId: uuid("reconciled_by_user_id").references(() => users.id),
+    approvedByUserId: uuid("approved_by_user_id").references(() => users.id),
+    notes: text("notes").notNull().default(""),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("DRAFT"),
+    // DRAFT | RECONCILED | APPROVED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [index("idx_bank_recon_account_date").on(table.bankAccountId, table.statementDate)]
+);
+var cashAdvances = pgTable(
+  "cash_advances",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    advanceNumber: varchar("advance_number", { length: 50 }).notNull(),
+    employeeId: uuid("employee_id").references(() => employees.id),
+    requesterUserId: uuid("requester_user_id").references(() => users.id).notNull(),
+    advanceDate: varchar("advance_date", { length: 10 }).notNull(),
+    expectedSettlementDate: varchar("expected_settlement_date", { length: 10 }),
+    currencyCode: varchar("currency_code", { length: 10 }).notNull().default("LAK"),
+    amountBase: numeric("amount_base", { precision: 20, scale: 2 }).notNull(),
+    settledAmountBase: numeric("settled_amount_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    purpose: text("purpose").notNull(),
+    paymentId: uuid("payment_id").references(() => payments.id),
+    approvedByUserId: uuid("approved_by_user_id").references(() => users.id),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("DRAFT"),
+    // DRAFT | SUBMITTED | APPROVED | DISBURSED | PARTIALLY_SETTLED | SETTLED | REJECTED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_cash_advances_org_num").on(table.organizationId, table.advanceNumber)]
+);
+var advanceSettlements = pgTable(
+  "advance_settlements",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    cashAdvanceId: uuid("cash_advance_id").references(() => cashAdvances.id, { onDelete: "cascade" }).notNull(),
+    settlementNumber: varchar("settlement_number", { length: 50 }).notNull(),
+    settlementDate: varchar("settlement_date", { length: 10 }).notNull(),
+    actualSpentBase: numeric("actual_spent_base", { precision: 20, scale: 2 }).notNull(),
+    refundedBase: numeric("refunded_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    reimburseExtraBase: numeric("reimburse_extra_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    expenseAccountId: uuid("expense_account_id").references(() => chartOfAccounts.id),
+    journalEntryId: uuid("journal_entry_id").references(() => journalEntries.id),
+    notes: text("notes").notNull().default(""),
+    approvedByUserId: uuid("approved_by_user_id").references(() => users.id),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("SUBMITTED"),
+    // SUBMITTED | APPROVED | POSTED | REJECTED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_adv_settle_org_num").on(table.organizationId, table.settlementNumber)]
+);
+var budgets = pgTable(
+  "budgets",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    budgetCode: varchar("budget_code", { length: 50 }).notNull(),
+    fiscalYearId: uuid("fiscal_year_id").references(() => fiscalYears.id).notNull(),
+    nameLo: varchar("name_lo", { length: 220 }).notNull(),
+    nameEn: varchar("name_en", { length: 220 }).notNull(),
+    budgetScope: varchar("budget_scope", { length: 30 }).notNull().default("DEPARTMENT"),
+    // ANNUAL | DEPARTMENT | OFFICE | PROJECT
+    currencyCode: varchar("currency_code", { length: 10 }).notNull().default("LAK"),
+    totalBudgetBase: numeric("total_budget_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    approvedByUserId: uuid("approved_by_user_id").references(() => users.id),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("DRAFT"),
+    // DRAFT | SUBMITTED | APPROVED | LOCKED | CLOSED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_budgets_org_code").on(table.organizationId, table.budgetCode)]
+);
+var budgetLines = pgTable(
+  "budget_lines",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    budgetId: uuid("budget_id").references(() => budgets.id, { onDelete: "cascade" }).notNull(),
+    accountId: uuid("account_id").references(() => chartOfAccounts.id).notNull(),
+    costCenterId: uuid("cost_center_id").references(() => costCenters.id),
+    lineNameLo: varchar("line_name_lo", { length: 200 }).notNull(),
+    lineNameEn: varchar("line_name_en", { length: 200 }).notNull().default(""),
+    allocatedBase: numeric("allocated_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    revisedBase: numeric("revised_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    reservedBase: numeric("reserved_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    committedBase: numeric("committed_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    actualBase: numeric("actual_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [index("idx_budget_lines_budget").on(table.budgetId, table.accountId)]
+);
+var budgetRevisions = pgTable(
+  "budget_revisions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    budgetLineId: uuid("budget_line_id").references(() => budgetLines.id, { onDelete: "cascade" }).notNull(),
+    revisionType: varchar("revision_type", { length: 30 }).notNull().default("INCREASE"),
+    // INCREASE | DECREASE | TRANSFER | OVERRIDE
+    previousAmountBase: numeric("previous_amount_base", { precision: 20, scale: 2 }).notNull(),
+    deltaAmountBase: numeric("delta_amount_base", { precision: 20, scale: 2 }).notNull(),
+    newAmountBase: numeric("new_amount_base", { precision: 20, scale: 2 }).notNull(),
+    reason: text("reason").notNull(),
+    approvedByUserId: uuid("approved_by_user_id").references(() => users.id),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("APPROVED"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [index("idx_budget_rev_line").on(table.budgetLineId)]
+);
+var budgetReservations = pgTable(
+  "budget_reservations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    budgetLineId: uuid("budget_line_id").references(() => budgetLines.id).notNull(),
+    sourceEntityType: varchar("source_entity_type", { length: 50 }).notNull(),
+    // PURCHASE_REQUEST | PURCHASE_ORDER | PAYMENT_REQUEST
+    sourceEntityId: varchar("source_entity_id", { length: 80 }).notNull(),
+    stage: varchar("stage", { length: 30 }).notNull().default("RESERVED"),
+    // RESERVED | COMMITTED | CONSUMED | RELEASED
+    amountBase: numeric("amount_base", { precision: 20, scale: 2 }).notNull(),
+    isOverride: boolean("is_override").notNull().default(false),
+    overrideApprovedByUserId: uuid("override_approved_by_user_id").references(() => users.id),
+    overrideReason: text("override_reason").notNull().default(""),
+    releasedAt: timestamp("released_at", { withTimezone: true }),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    // ACTIVE | CONSUMED | RELEASED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [
+    uniqueIndex("uq_budget_res_source").on(table.organizationId, table.sourceEntityType, table.sourceEntityId),
+    index("idx_budget_res_line_status").on(table.budgetLineId, table.status)
+  ]
+);
+var customers = pgTable(
+  "customers",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    customerCode: varchar("customer_code", { length: 40 }).notNull(),
+    nameLo: varchar("name_lo", { length: 220 }).notNull(),
+    nameEn: varchar("name_en", { length: 220 }).notNull().default(""),
+    customerType: varchar("customer_type", { length: 30 }).notNull().default("CORPORATE"),
+    // CORPORATE | GOVERNMENT | CONSTRUCTION | FLY_ASH_BUYER | INDIVIDUAL
+    taxId: varchar("tax_id", { length: 60 }).notNull().default(""),
+    phone: varchar("phone", { length: 60 }).notNull().default(""),
+    email: varchar("email", { length: 160 }).notNull().default(""),
+    address: text("address").notNull().default(""),
+    creditLimitBase: numeric("credit_limit_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    paymentTermsDays: integer("payment_terms_days").notNull().default(30),
+    arAccountId: uuid("ar_account_id").references(() => chartOfAccounts.id),
+    accountManagerUserId: uuid("account_manager_user_id").references(() => users.id),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_customers_org_code").on(table.organizationId, table.customerCode)]
+);
+var customerContacts = pgTable(
+  "customer_contacts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    customerId: uuid("customer_id").references(() => customers.id, { onDelete: "cascade" }).notNull(),
+    fullName: varchar("full_name", { length: 180 }).notNull(),
+    jobTitle: varchar("job_title", { length: 120 }).notNull().default(""),
+    phone: varchar("phone", { length: 60 }).notNull().default(""),
+    email: varchar("email", { length: 160 }).notNull().default(""),
+    isPrimary: boolean("is_primary").notNull().default(false),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [index("idx_customer_contacts_cust").on(table.customerId)]
+);
+var prospects = pgTable(
+  "prospects",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    prospectCode: varchar("prospect_code", { length: 40 }).notNull(),
+    companyName: varchar("company_name", { length: 220 }).notNull(),
+    contactName: varchar("contact_name", { length: 160 }).notNull().default(""),
+    phone: varchar("phone", { length: 60 }).notNull().default(""),
+    email: varchar("email", { length: 160 }).notNull().default(""),
+    source: varchar("source", { length: 60 }).notNull().default("DIRECT"),
+    estimatedValueBase: numeric("estimated_value_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    ownerUserId: uuid("owner_user_id").references(() => users.id),
+    convertedCustomerId: uuid("converted_customer_id").references(() => customers.id),
+    notes: text("notes").notNull().default(""),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("NEW"),
+    // NEW | QUALIFIED | CONVERTED | DISQUALIFIED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_prospects_org_code").on(table.organizationId, table.prospectCode)]
+);
+var salesOpportunities = pgTable(
+  "sales_opportunities",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    opportunityCode: varchar("opportunity_code", { length: 40 }).notNull(),
+    customerId: uuid("customer_id").references(() => customers.id),
+    prospectId: uuid("prospect_id").references(() => prospects.id),
+    titleLo: varchar("title_lo", { length: 220 }).notNull(),
+    titleEn: varchar("title_en", { length: 220 }).notNull().default(""),
+    stage: varchar("stage", { length: 30 }).notNull().default("LEAD"),
+    // LEAD | QUALIFIED | PROPOSAL | NEGOTIATION | WON | LOST
+    probabilityPercent: integer("probability_percent").notNull().default(20),
+    expectedValueBase: numeric("expected_value_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    expectedCloseDate: varchar("expected_close_date", { length: 10 }),
+    ownerUserId: uuid("owner_user_id").references(() => users.id),
+    lossReason: text("loss_reason").notNull().default(""),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("OPEN"),
+    // OPEN | WON | LOST
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [
+    uniqueIndex("uq_sales_opp_org_code").on(table.organizationId, table.opportunityCode),
+    index("idx_sales_opp_stage").on(table.organizationId, table.stage)
+  ]
+);
+var salesActivities = pgTable(
+  "sales_activities",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    customerId: uuid("customer_id").references(() => customers.id),
+    opportunityId: uuid("opportunity_id").references(() => salesOpportunities.id),
+    activityType: varchar("activity_type", { length: 30 }).notNull().default("CALL"),
+    // CALL | MEETING | SITE_VISIT | EMAIL | FOLLOW_UP
+    subject: varchar("subject", { length: 220 }).notNull(),
+    activityDate: varchar("activity_date", { length: 10 }).notNull(),
+    ownerUserId: uuid("owner_user_id").references(() => users.id),
+    notes: text("notes").notNull().default(""),
+    nextFollowUpDate: varchar("next_follow_up_date", { length: 10 }),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("PLANNED"),
+    // PLANNED | COMPLETED | CANCELLED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [index("idx_sales_activities_cust").on(table.customerId, table.activityDate)]
+);
+var quotations = pgTable(
+  "quotations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    quotationNumber: varchar("quotation_number", { length: 50 }).notNull(),
+    customerId: uuid("customer_id").references(() => customers.id).notNull(),
+    opportunityId: uuid("opportunity_id").references(() => salesOpportunities.id),
+    quotationDate: varchar("quotation_date", { length: 10 }).notNull(),
+    validUntil: varchar("valid_until", { length: 10 }).notNull(),
+    currencyCode: varchar("currency_code", { length: 10 }).notNull().default("LAK"),
+    exchangeRate: numeric("exchange_rate", { precision: 18, scale: 6 }).notNull().default("1.000000"),
+    subtotalBase: numeric("subtotal_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    taxBase: numeric("tax_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    totalBase: numeric("total_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    termsNotes: text("terms_notes").notNull().default(""),
+    approvedByUserId: uuid("approved_by_user_id").references(() => users.id),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("DRAFT"),
+    // DRAFT | SUBMITTED | APPROVED | ACCEPTED | CONVERTED | REJECTED | EXPIRED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_quotations_org_num").on(table.organizationId, table.quotationNumber)]
+);
+var quotationLines = pgTable(
+  "quotation_lines",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    quotationId: uuid("quotation_id").references(() => quotations.id, { onDelete: "cascade" }).notNull(),
+    lineNumber: integer("line_number").notNull(),
+    productId: uuid("product_id"),
+    description: varchar("description", { length: 240 }).notNull(),
+    uomCode: varchar("uom_code", { length: 20 }).notNull().default("UNIT"),
+    quantity: numeric("quantity", { precision: 18, scale: 4 }).notNull(),
+    unitPrice: numeric("unit_price", { precision: 20, scale: 2 }).notNull(),
+    taxRatePercent: numeric("tax_rate_percent", { precision: 6, scale: 2 }).notNull().default("0.00"),
+    lineTotalBase: numeric("line_total_base", { precision: 20, scale: 2 }).notNull(),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [index("idx_quotation_lines_q").on(table.quotationId)]
+);
+var salesOrders = pgTable(
+  "sales_orders",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    orderNumber: varchar("order_number", { length: 50 }).notNull(),
+    customerId: uuid("customer_id").references(() => customers.id).notNull(),
+    quotationId: uuid("quotation_id").references(() => quotations.id),
+    orderDate: varchar("order_date", { length: 10 }).notNull(),
+    expectedDeliveryDate: varchar("expected_delivery_date", { length: 10 }),
+    currencyCode: varchar("currency_code", { length: 10 }).notNull().default("LAK"),
+    exchangeRate: numeric("exchange_rate", { precision: 18, scale: 6 }).notNull().default("1.000000"),
+    subtotalBase: numeric("subtotal_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    taxBase: numeric("tax_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    totalBase: numeric("total_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    deliveryStatus: varchar("delivery_status", { length: 30 }).notNull().default("PENDING"),
+    // PENDING | PARTIAL | DELIVERED
+    flyAshDispatchRef: varchar("fly_ash_dispatch_ref", { length: 80 }).notNull().default(""),
+    approvedByUserId: uuid("approved_by_user_id").references(() => users.id),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("DRAFT"),
+    // DRAFT | APPROVED | IN_PROGRESS | DELIVERED | INVOICED | CANCELLED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_sales_orders_org_num").on(table.organizationId, table.orderNumber)]
+);
+var salesOrderLines = pgTable(
+  "sales_order_lines",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    salesOrderId: uuid("sales_order_id").references(() => salesOrders.id, { onDelete: "cascade" }).notNull(),
+    lineNumber: integer("line_number").notNull(),
+    productId: uuid("product_id"),
+    warehouseId: uuid("warehouse_id"),
+    description: varchar("description", { length: 240 }).notNull(),
+    uomCode: varchar("uom_code", { length: 20 }).notNull().default("UNIT"),
+    quantity: numeric("quantity", { precision: 18, scale: 4 }).notNull(),
+    deliveredQuantity: numeric("delivered_quantity", { precision: 18, scale: 4 }).notNull().default("0.0000"),
+    unitPrice: numeric("unit_price", { precision: 20, scale: 2 }).notNull(),
+    taxRatePercent: numeric("tax_rate_percent", { precision: 6, scale: 2 }).notNull().default("0.00"),
+    lineTotalBase: numeric("line_total_base", { precision: 20, scale: 2 }).notNull(),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [index("idx_so_lines_order").on(table.salesOrderId)]
+);
+var invoices = pgTable(
+  "invoices",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    invoiceNumber: varchar("invoice_number", { length: 50 }).notNull(),
+    customerId: uuid("customer_id").references(() => customers.id).notNull(),
+    salesOrderId: uuid("sales_order_id").references(() => salesOrders.id),
+    invoiceDate: varchar("invoice_date", { length: 10 }).notNull(),
+    dueDate: varchar("due_date", { length: 10 }).notNull(),
+    currencyCode: varchar("currency_code", { length: 10 }).notNull().default("LAK"),
+    exchangeRate: numeric("exchange_rate", { precision: 18, scale: 6 }).notNull().default("1.000000"),
+    subtotalBase: numeric("subtotal_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    taxBase: numeric("tax_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    totalBase: numeric("total_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    paidBase: numeric("paid_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    outstandingBase: numeric("outstanding_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    revenueAccountId: uuid("revenue_account_id").references(() => chartOfAccounts.id),
+    arAccountId: uuid("ar_account_id").references(() => chartOfAccounts.id),
+    journalEntryId: uuid("journal_entry_id").references(() => journalEntries.id),
+    notes: text("notes").notNull().default(""),
+    approvedByUserId: uuid("approved_by_user_id").references(() => users.id),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("DRAFT"),
+    // DRAFT | POSTED | PARTIALLY_PAID | PAID | OVERDUE | CANCELLED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [
+    uniqueIndex("uq_invoices_org_num").on(table.organizationId, table.invoiceNumber),
+    index("idx_invoices_customer_status").on(table.customerId, table.status)
+  ]
+);
+var invoiceLines = pgTable(
+  "invoice_lines",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    invoiceId: uuid("invoice_id").references(() => invoices.id, { onDelete: "cascade" }).notNull(),
+    lineNumber: integer("line_number").notNull(),
+    productId: uuid("product_id"),
+    description: varchar("description", { length: 240 }).notNull(),
+    uomCode: varchar("uom_code", { length: 20 }).notNull().default("UNIT"),
+    quantity: numeric("quantity", { precision: 18, scale: 4 }).notNull(),
+    unitPrice: numeric("unit_price", { precision: 20, scale: 2 }).notNull(),
+    taxRatePercent: numeric("tax_rate_percent", { precision: 6, scale: 2 }).notNull().default("0.00"),
+    lineTotalBase: numeric("line_total_base", { precision: 20, scale: 2 }).notNull(),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [index("idx_invoice_lines_inv").on(table.invoiceId)]
+);
+var receiptAllocations = pgTable(
+  "receipt_allocations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    invoiceId: uuid("invoice_id").references(() => invoices.id).notNull(),
+    cashTransactionId: uuid("cash_transaction_id").references(() => cashTransactions.id),
+    allocationDate: varchar("allocation_date", { length: 10 }).notNull(),
+    allocatedAmountBase: numeric("allocated_amount_base", { precision: 20, scale: 2 }).notNull(),
+    referenceNo: varchar("reference_no", { length: 100 }).notNull().default(""),
+    journalEntryId: uuid("journal_entry_id").references(() => journalEntries.id),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("POSTED"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [index("idx_receipt_alloc_invoice").on(table.invoiceId)]
+);
+var creditNotes = pgTable(
+  "credit_notes",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    creditNoteNumber: varchar("credit_note_number", { length: 50 }).notNull(),
+    invoiceId: uuid("invoice_id").references(() => invoices.id).notNull(),
+    customerId: uuid("customer_id").references(() => customers.id).notNull(),
+    issueDate: varchar("issue_date", { length: 10 }).notNull(),
+    amountBase: numeric("amount_base", { precision: 20, scale: 2 }).notNull(),
+    reason: text("reason").notNull(),
+    journalEntryId: uuid("journal_entry_id").references(() => journalEntries.id),
+    approvedByUserId: uuid("approved_by_user_id").references(() => users.id),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("POSTED"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_credit_notes_org_num").on(table.organizationId, table.creditNoteNumber)]
+);
+var suppliers = pgTable(
+  "suppliers",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    supplierCode: varchar("supplier_code", { length: 40 }).notNull(),
+    nameLo: varchar("name_lo", { length: 220 }).notNull(),
+    nameEn: varchar("name_en", { length: 220 }).notNull().default(""),
+    category: varchar("category", { length: 60 }).notNull().default("GENERAL"),
+    taxId: varchar("tax_id", { length: 60 }).notNull().default(""),
+    phone: varchar("phone", { length: 60 }).notNull().default(""),
+    email: varchar("email", { length: 160 }).notNull().default(""),
+    address: text("address").notNull().default(""),
+    paymentTermsDays: integer("payment_terms_days").notNull().default(30),
+    bankName: varchar("bank_name", { length: 140 }).notNull().default(""),
+    bankAccountMasked: varchar("bank_account_masked", { length: 60 }).notNull().default(""),
+    bankAccountEncrypted: text("bank_account_encrypted").notNull().default(""),
+    bankApprovedByUserId: uuid("bank_approved_by_user_id").references(() => users.id),
+    qualificationStatus: varchar("qualification_status", { length: 30 }).notNull().default("APPROVED"),
+    // PENDING | APPROVED | SUSPENDED | BLACKLISTED
+    performanceScore: numeric("performance_score", { precision: 5, scale: 2 }).notNull().default("0.00"),
+    apAccountId: uuid("ap_account_id").references(() => chartOfAccounts.id),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_suppliers_org_code").on(table.organizationId, table.supplierCode)]
+);
+var supplierContacts = pgTable(
+  "supplier_contacts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    supplierId: uuid("supplier_id").references(() => suppliers.id, { onDelete: "cascade" }).notNull(),
+    fullName: varchar("full_name", { length: 180 }).notNull(),
+    jobTitle: varchar("job_title", { length: 120 }).notNull().default(""),
+    phone: varchar("phone", { length: 60 }).notNull().default(""),
+    email: varchar("email", { length: 160 }).notNull().default(""),
+    isPrimary: boolean("is_primary").notNull().default(false),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [index("idx_supplier_contacts_sup").on(table.supplierId)]
+);
+var purchaseRequests = pgTable(
+  "purchase_requests",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    prNumber: varchar("pr_number", { length: 50 }).notNull(),
+    requestDate: varchar("request_date", { length: 10 }).notNull(),
+    neededByDate: varchar("needed_by_date", { length: 10 }),
+    titleLo: varchar("title_lo", { length: 220 }).notNull(),
+    titleEn: varchar("title_en", { length: 220 }).notNull().default(""),
+    justification: text("justification").notNull(),
+    budgetLineId: uuid("budget_line_id").references(() => budgetLines.id),
+    estimatedTotalBase: numeric("estimated_total_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    budgetCheckStatus: varchar("budget_check_status", { length: 30 }).notNull().default("NOT_CHECKED"),
+    // NOT_CHECKED | RESERVED | OVERRIDE_APPROVED | INSUFFICIENT | RELEASED
+    requesterUserId: uuid("requester_user_id").references(() => users.id).notNull(),
+    approvedByUserId: uuid("approved_by_user_id").references(() => users.id),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    decisionReason: text("decision_reason").notNull().default(""),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("DRAFT"),
+    // DRAFT | SUBMITTED | APPROVED | REJECTED | CONVERTED_TO_PO | CANCELLED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_pr_org_num").on(table.organizationId, table.prNumber)]
+);
+var purchaseRequestLines = pgTable(
+  "purchase_request_lines",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    purchaseRequestId: uuid("purchase_request_id").references(() => purchaseRequests.id, { onDelete: "cascade" }).notNull(),
+    lineNumber: integer("line_number").notNull(),
+    productId: uuid("product_id"),
+    description: varchar("description", { length: 240 }).notNull(),
+    uomCode: varchar("uom_code", { length: 20 }).notNull().default("UNIT"),
+    quantity: numeric("quantity", { precision: 18, scale: 4 }).notNull(),
+    estimatedUnitPrice: numeric("estimated_unit_price", { precision: 20, scale: 2 }).notNull(),
+    lineTotalBase: numeric("line_total_base", { precision: 20, scale: 2 }).notNull(),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [index("idx_pr_lines_pr").on(table.purchaseRequestId)]
+);
+var rfqs = pgTable(
+  "rfqs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    rfqNumber: varchar("rfq_number", { length: 50 }).notNull(),
+    purchaseRequestId: uuid("purchase_request_id").references(() => purchaseRequests.id),
+    issueDate: varchar("issue_date", { length: 10 }).notNull(),
+    closingDate: varchar("closing_date", { length: 10 }).notNull(),
+    titleLo: varchar("title_lo", { length: 220 }).notNull(),
+    titleEn: varchar("title_en", { length: 220 }).notNull().default(""),
+    invitedSupplierIdsJson: jsonb("invited_supplier_ids_json").$type().notNull().default([]),
+    awardedSupplierId: uuid("awarded_supplier_id").references(() => suppliers.id),
+    comparisonNotes: text("comparison_notes").notNull().default(""),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("OPEN"),
+    // OPEN | EVALUATING | AWARDED | CANCELLED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_rfqs_org_num").on(table.organizationId, table.rfqNumber)]
+);
+var supplierQuotations = pgTable(
+  "supplier_quotations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    rfqId: uuid("rfq_id").references(() => rfqs.id, { onDelete: "cascade" }).notNull(),
+    supplierId: uuid("supplier_id").references(() => suppliers.id).notNull(),
+    quoteNumber: varchar("quote_number", { length: 60 }).notNull(),
+    quoteDate: varchar("quote_date", { length: 10 }).notNull(),
+    currencyCode: varchar("currency_code", { length: 10 }).notNull().default("LAK"),
+    quotedTotalBase: numeric("quoted_total_base", { precision: 20, scale: 2 }).notNull(),
+    deliveryDays: integer("delivery_days").notNull().default(7),
+    technicalScore: numeric("technical_score", { precision: 5, scale: 2 }).notNull().default("0.00"),
+    commercialScore: numeric("commercial_score", { precision: 5, scale: 2 }).notNull().default("0.00"),
+    isSelected: boolean("is_selected").notNull().default(false),
+    notes: text("notes").notNull().default(""),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("RECEIVED"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [index("idx_sup_quotations_rfq").on(table.rfqId, table.supplierId)]
+);
+var purchaseOrders = pgTable(
+  "purchase_orders",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    poNumber: varchar("po_number", { length: 50 }).notNull(),
+    supplierId: uuid("supplier_id").references(() => suppliers.id).notNull(),
+    purchaseRequestId: uuid("purchase_request_id").references(() => purchaseRequests.id),
+    rfqId: uuid("rfq_id").references(() => rfqs.id),
+    budgetLineId: uuid("budget_line_id").references(() => budgetLines.id),
+    orderDate: varchar("order_date", { length: 10 }).notNull(),
+    expectedDeliveryDate: varchar("expected_delivery_date", { length: 10 }),
+    currencyCode: varchar("currency_code", { length: 10 }).notNull().default("LAK"),
+    exchangeRate: numeric("exchange_rate", { precision: 18, scale: 6 }).notNull().default("1.000000"),
+    subtotalBase: numeric("subtotal_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    taxBase: numeric("tax_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    totalBase: numeric("total_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    receivingStatus: varchar("receiving_status", { length: 30 }).notNull().default("OPEN"),
+    // OPEN | PARTIAL | RECEIVED
+    notes: text("notes").notNull().default(""),
+    approvedByUserId: uuid("approved_by_user_id").references(() => users.id),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("DRAFT"),
+    // DRAFT | SUBMITTED | APPROVED | ISSUED | PARTIALLY_RECEIVED | RECEIVED | CLOSED | CANCELLED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_po_org_num").on(table.organizationId, table.poNumber)]
+);
+var purchaseOrderLines = pgTable(
+  "purchase_order_lines",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    purchaseOrderId: uuid("purchase_order_id").references(() => purchaseOrders.id, { onDelete: "cascade" }).notNull(),
+    lineNumber: integer("line_number").notNull(),
+    productId: uuid("product_id"),
+    warehouseId: uuid("warehouse_id"),
+    description: varchar("description", { length: 240 }).notNull(),
+    uomCode: varchar("uom_code", { length: 20 }).notNull().default("UNIT"),
+    orderedQuantity: numeric("ordered_quantity", { precision: 18, scale: 4 }).notNull(),
+    receivedQuantity: numeric("received_quantity", { precision: 18, scale: 4 }).notNull().default("0.0000"),
+    unitPrice: numeric("unit_price", { precision: 20, scale: 2 }).notNull(),
+    taxRatePercent: numeric("tax_rate_percent", { precision: 6, scale: 2 }).notNull().default("0.00"),
+    lineTotalBase: numeric("line_total_base", { precision: 20, scale: 2 }).notNull(),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [index("idx_po_lines_po").on(table.purchaseOrderId)]
+);
+var goodsReceipts = pgTable(
+  "goods_receipts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    grnNumber: varchar("grn_number", { length: 50 }).notNull(),
+    purchaseOrderId: uuid("purchase_order_id").references(() => purchaseOrders.id).notNull(),
+    supplierId: uuid("supplier_id").references(() => suppliers.id).notNull(),
+    warehouseId: uuid("warehouse_id"),
+    receiptDate: varchar("receipt_date", { length: 10 }).notNull(),
+    inspectionStatus: varchar("inspection_status", { length: 30 }).notNull().default("PASSED"),
+    // PENDING | PASSED | PARTIAL_REJECT | REJECTED
+    receivedByUserId: uuid("received_by_user_id").references(() => users.id).notNull(),
+    inspectedByUserId: uuid("inspected_by_user_id").references(() => users.id),
+    deliveryNoteRef: varchar("delivery_note_ref", { length: 100 }).notNull().default(""),
+    notes: text("notes").notNull().default(""),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("POSTED"),
+    // DRAFT | POSTED | CANCELLED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_grn_org_num").on(table.organizationId, table.grnNumber)]
+);
+var goodsReceiptLines = pgTable(
+  "goods_receipt_lines",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    goodsReceiptId: uuid("goods_receipt_id").references(() => goodsReceipts.id, { onDelete: "cascade" }).notNull(),
+    purchaseOrderLineId: uuid("purchase_order_line_id").references(() => purchaseOrderLines.id),
+    productId: uuid("product_id"),
+    acceptedQuantity: numeric("accepted_quantity", { precision: 18, scale: 4 }).notNull(),
+    rejectedQuantity: numeric("rejected_quantity", { precision: 18, scale: 4 }).notNull().default("0.0000"),
+    unitCostBase: numeric("unit_cost_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    batchNumber: varchar("batch_number", { length: 80 }).notNull().default(""),
+    rejectionReason: text("rejection_reason").notNull().default(""),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [index("idx_grn_lines_grn").on(table.goodsReceiptId)]
+);
+var supplierInvoices = pgTable(
+  "supplier_invoices",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    invoiceNumber: varchar("invoice_number", { length: 60 }).notNull(),
+    supplierId: uuid("supplier_id").references(() => suppliers.id).notNull(),
+    purchaseOrderId: uuid("purchase_order_id").references(() => purchaseOrders.id),
+    goodsReceiptId: uuid("goods_receipt_id").references(() => goodsReceipts.id),
+    budgetLineId: uuid("budget_line_id").references(() => budgetLines.id),
+    invoiceDate: varchar("invoice_date", { length: 10 }).notNull(),
+    dueDate: varchar("due_date", { length: 10 }).notNull(),
+    currencyCode: varchar("currency_code", { length: 10 }).notNull().default("LAK"),
+    exchangeRate: numeric("exchange_rate", { precision: 18, scale: 6 }).notNull().default("1.000000"),
+    subtotalBase: numeric("subtotal_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    taxBase: numeric("tax_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    totalBase: numeric("total_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    paidBase: numeric("paid_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    outstandingBase: numeric("outstanding_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    threeWayMatchStatus: varchar("three_way_match_status", { length: 30 }).notNull().default("PENDING"),
+    // PENDING | MATCHED | VARIANCE_BLOCKED | EXCEPTION_APPROVED
+    expenseAccountId: uuid("expense_account_id").references(() => chartOfAccounts.id),
+    apAccountId: uuid("ap_account_id").references(() => chartOfAccounts.id),
+    journalEntryId: uuid("journal_entry_id").references(() => journalEntries.id),
+    approvedByUserId: uuid("approved_by_user_id").references(() => users.id),
+    notes: text("notes").notNull().default(""),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("DRAFT"),
+    // DRAFT | MATCH_EXCEPTION | APPROVED | POSTED | PARTIALLY_PAID | PAID | CANCELLED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [
+    uniqueIndex("uq_sup_inv_org_sup_num").on(table.organizationId, table.supplierId, table.invoiceNumber),
+    index("idx_sup_inv_status").on(table.organizationId, table.status)
+  ]
+);
+var invoiceMatchingRecords = pgTable(
+  "invoice_matching_records",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    supplierInvoiceId: uuid("supplier_invoice_id").references(() => supplierInvoices.id, { onDelete: "cascade" }).notNull(),
+    purchaseOrderId: uuid("purchase_order_id").references(() => purchaseOrders.id),
+    goodsReceiptId: uuid("goods_receipt_id").references(() => goodsReceipts.id),
+    poTotalBase: numeric("po_total_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    grnTotalBase: numeric("grn_total_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    invoiceTotalBase: numeric("invoice_total_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    quantityVariance: numeric("quantity_variance", { precision: 18, scale: 4 }).notNull().default("0.0000"),
+    amountVarianceBase: numeric("amount_variance_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    matchResult: varchar("match_result", { length: 30 }).notNull(),
+    // MATCHED | QUANTITY_MISMATCH | PRICE_MISMATCH | MISSING_GRN | EXCEPTION_APPROVED
+    exceptionReason: text("exception_reason").notNull().default(""),
+    exceptionApprovedByUserId: uuid("exception_approved_by_user_id").references(() => users.id),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [index("idx_inv_match_sup_inv").on(table.supplierInvoiceId)]
+);
+var payableAllocations = pgTable(
+  "payable_allocations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    supplierInvoiceId: uuid("supplier_invoice_id").references(() => supplierInvoices.id).notNull(),
+    paymentId: uuid("payment_id").references(() => payments.id),
+    allocationDate: varchar("allocation_date", { length: 10 }).notNull(),
+    allocatedAmountBase: numeric("allocated_amount_base", { precision: 20, scale: 2 }).notNull(),
+    referenceNo: varchar("reference_no", { length: 100 }).notNull().default(""),
+    journalEntryId: uuid("journal_entry_id").references(() => journalEntries.id),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("POSTED"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [index("idx_payable_alloc_inv").on(table.supplierInvoiceId)]
+);
+var productCategories = pgTable(
+  "product_categories",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    code: varchar("code", { length: 40 }).notNull(),
+    nameLo: varchar("name_lo", { length: 180 }).notNull(),
+    nameEn: varchar("name_en", { length: 180 }).notNull(),
+    parentCategoryId: uuid("parent_category_id"),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_prod_cat_org_code").on(table.organizationId, table.code)]
+);
+var unitsOfMeasure = pgTable(
+  "units_of_measure",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    code: varchar("code", { length: 20 }).notNull(),
+    // TON, KG, UNIT, BOX, LITER, BAG
+    nameLo: varchar("name_lo", { length: 120 }).notNull(),
+    nameEn: varchar("name_en", { length: 120 }).notNull(),
+    category: varchar("category", { length: 30 }).notNull().default("COUNT"),
+    // WEIGHT | VOLUME | COUNT | LENGTH
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_uom_org_code").on(table.organizationId, table.code)]
+);
+var unitConversions = pgTable(
+  "unit_conversions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    fromUomId: uuid("from_uom_id").references(() => unitsOfMeasure.id).notNull(),
+    toUomId: uuid("to_uom_id").references(() => unitsOfMeasure.id).notNull(),
+    factor: numeric("factor", { precision: 18, scale: 6 }).notNull(),
+    // e.g., 1 TON = 1000 KG
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_uom_conv").on(table.organizationId, table.fromUomId, table.toUomId)]
+);
+var products = pgTable(
+  "products",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    sku: varchar("sku", { length: 60 }).notNull(),
+    nameLo: varchar("name_lo", { length: 220 }).notNull(),
+    nameEn: varchar("name_en", { length: 220 }).notNull(),
+    categoryId: uuid("category_id").references(() => productCategories.id),
+    baseUomId: uuid("base_uom_id").references(() => unitsOfMeasure.id),
+    baseUomCode: varchar("base_uom_code", { length: 20 }).notNull().default("UNIT"),
+    itemType: varchar("item_type", { length: 30 }).notNull().default("INVENTORY"),
+    // INVENTORY | SERVICE | BULK_MATERIAL | CONSUMABLE | SPARE_PART
+    valuationMethod: varchar("valuation_method", { length: 30 }).notNull().default("WEIGHTED_AVERAGE"),
+    // WEIGHTED_AVERAGE | FIFO
+    trackBatchLot: boolean("track_batch_lot").notNull().default(false),
+    allowNegativeStock: boolean("allow_negative_stock").notNull().default(false),
+    minStockLevel: numeric("min_stock_level", { precision: 18, scale: 4 }).notNull().default("0.0000"),
+    reorderPoint: numeric("reorder_point", { precision: 18, scale: 4 }).notNull().default("0.0000"),
+    inventoryAccountId: uuid("inventory_account_id").references(() => chartOfAccounts.id),
+    cogsAccountId: uuid("cogs_account_id").references(() => chartOfAccounts.id),
+    revenueAccountId: uuid("revenue_account_id").references(() => chartOfAccounts.id),
+    description: text("description").notNull().default(""),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_products_org_sku").on(table.organizationId, table.sku)]
+);
+var warehouses = pgTable(
+  "warehouses",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id).notNull(),
+    departmentId: uuid("department_id").references(() => departments.id),
+    code: varchar("code", { length: 40 }).notNull(),
+    nameLo: varchar("name_lo", { length: 200 }).notNull(),
+    nameEn: varchar("name_en", { length: 200 }).notNull(),
+    warehouseType: varchar("warehouse_type", { length: 30 }).notNull().default("GENERAL"),
+    // GENERAL | BULK_SILO | SPARE_PARTS | OFFICE_SUPPLY
+    address: text("address").notNull().default(""),
+    managerUserId: uuid("manager_user_id").references(() => users.id),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_warehouses_org_code").on(table.organizationId, table.code)]
+);
+var warehouseLocations = pgTable(
+  "warehouse_locations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    warehouseId: uuid("warehouse_id").references(() => warehouses.id, { onDelete: "cascade" }).notNull(),
+    locationCode: varchar("location_code", { length: 40 }).notNull(),
+    nameLo: varchar("name_lo", { length: 160 }).notNull(),
+    nameEn: varchar("name_en", { length: 160 }).notNull().default(""),
+    zoneType: varchar("zone_type", { length: 30 }).notNull().default("STORAGE"),
+    // STORAGE | RECEIVING | DISPATCH | QUARANTINE
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_wh_loc_code").on(table.warehouseId, table.locationCode)]
+);
+var inventoryBatches = pgTable(
+  "inventory_batches",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    productId: uuid("product_id").references(() => products.id).notNull(),
+    warehouseId: uuid("warehouse_id").references(() => warehouses.id).notNull(),
+    batchNumber: varchar("batch_number", { length: 80 }).notNull(),
+    manufactureDate: varchar("manufacture_date", { length: 10 }),
+    expiryDate: varchar("expiry_date", { length: 10 }),
+    unitCostBase: numeric("unit_cost_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    remainingQuantity: numeric("remaining_quantity", { precision: 18, scale: 4 }).notNull().default("0.0000"),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_inv_batch").on(table.organizationId, table.productId, table.warehouseId, table.batchNumber)]
+);
+var stockMovements = pgTable(
+  "stock_movements",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    movementNumber: varchar("movement_number", { length: 50 }).notNull(),
+    movementType: varchar("movement_type", { length: 30 }).notNull(),
+    // RECEIPT | ISSUE | TRANSFER_OUT | TRANSFER_IN | ADJUSTMENT_IN | ADJUSTMENT_OUT | RETURN_IN | RETURN_OUT
+    productId: uuid("product_id").references(() => products.id).notNull(),
+    warehouseId: uuid("warehouse_id").references(() => warehouses.id).notNull(),
+    locationId: uuid("location_id").references(() => warehouseLocations.id),
+    batchId: uuid("batch_id").references(() => inventoryBatches.id),
+    movementDate: varchar("movement_date", { length: 10 }).notNull(),
+    quantityDelta: numeric("quantity_delta", { precision: 18, scale: 4 }).notNull(),
+    // + for inbound, - for outbound
+    unitCostBase: numeric("unit_cost_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    totalCostBase: numeric("total_cost_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    balanceAfter: numeric("balance_after", { precision: 18, scale: 4 }).notNull(),
+    sourceEntityType: varchar("source_entity_type", { length: 60 }).notNull().default(""),
+    sourceEntityId: varchar("source_entity_id", { length: 80 }).notNull().default(""),
+    journalEntryId: uuid("journal_entry_id").references(() => journalEntries.id),
+    reason: text("reason").notNull().default(""),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("POSTED"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [
+    uniqueIndex("uq_stock_mov_org_num").on(table.organizationId, table.movementNumber),
+    index("idx_stock_mov_prod_wh").on(table.productId, table.warehouseId, table.movementDate)
+  ]
+);
+var stockBalances = pgTable(
+  "stock_balances",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    productId: uuid("product_id").references(() => products.id).notNull(),
+    warehouseId: uuid("warehouse_id").references(() => warehouses.id).notNull(),
+    onHandQuantity: numeric("on_hand_quantity", { precision: 18, scale: 4 }).notNull().default("0.0000"),
+    reservedQuantity: numeric("reserved_quantity", { precision: 18, scale: 4 }).notNull().default("0.0000"),
+    availableQuantity: numeric("available_quantity", { precision: 18, scale: 4 }).notNull().default("0.0000"),
+    weightedAvgCostBase: numeric("weighted_avg_cost_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    totalValueBase: numeric("total_value_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    lastMovementAt: timestamp("last_movement_at", { withTimezone: true }),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_stock_bal_prod_wh").on(table.organizationId, table.productId, table.warehouseId)]
+);
+var stockReservations = pgTable(
+  "stock_reservations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    productId: uuid("product_id").references(() => products.id).notNull(),
+    warehouseId: uuid("warehouse_id").references(() => warehouses.id).notNull(),
+    sourceEntityType: varchar("source_entity_type", { length: 50 }).notNull(),
+    // SALES_ORDER | STOCK_TRANSFER
+    sourceEntityId: varchar("source_entity_id", { length: 80 }).notNull(),
+    reservedQuantity: numeric("reserved_quantity", { precision: 18, scale: 4 }).notNull(),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("ACTIVE"),
+    // ACTIVE | FULFILLED | RELEASED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [index("idx_stock_res_prod_wh").on(table.productId, table.warehouseId, table.status)]
+);
+var stockTransfers = pgTable(
+  "stock_transfers",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    transferNumber: varchar("transfer_number", { length: 50 }).notNull(),
+    fromWarehouseId: uuid("from_warehouse_id").references(() => warehouses.id).notNull(),
+    toWarehouseId: uuid("to_warehouse_id").references(() => warehouses.id).notNull(),
+    productId: uuid("product_id").references(() => products.id).notNull(),
+    quantity: numeric("quantity", { precision: 18, scale: 4 }).notNull(),
+    unitCostBase: numeric("unit_cost_base", { precision: 20, scale: 2 }).notNull().default("0.00"),
+    transferDate: varchar("transfer_date", { length: 10 }).notNull(),
+    dispatchedByUserId: uuid("dispatched_by_user_id").references(() => users.id),
+    receivedByUserId: uuid("received_by_user_id").references(() => users.id),
+    outMovementId: uuid("out_movement_id").references(() => stockMovements.id),
+    inMovementId: uuid("in_movement_id").references(() => stockMovements.id),
+    notes: text("notes").notNull().default(""),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("DRAFT"),
+    // DRAFT | IN_TRANSIT | COMPLETED | CANCELLED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_stock_transfers_org_num").on(table.organizationId, table.transferNumber)]
+);
+var stockCounts = pgTable(
+  "stock_counts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    countNumber: varchar("count_number", { length: 50 }).notNull(),
+    warehouseId: uuid("warehouse_id").references(() => warehouses.id).notNull(),
+    productId: uuid("product_id").references(() => products.id).notNull(),
+    countDate: varchar("count_date", { length: 10 }).notNull(),
+    systemQuantity: numeric("system_quantity", { precision: 18, scale: 4 }).notNull(),
+    countedQuantity: numeric("counted_quantity", { precision: 18, scale: 4 }).notNull(),
+    varianceQuantity: numeric("variance_quantity", { precision: 18, scale: 4 }).notNull(),
+    adjustmentMovementId: uuid("adjustment_movement_id").references(() => stockMovements.id),
+    journalEntryId: uuid("journal_entry_id").references(() => journalEntries.id),
+    reason: text("reason").notNull().default(""),
+    countedByUserId: uuid("counted_by_user_id").references(() => users.id),
+    approvedByUserId: uuid("approved_by_user_id").references(() => users.id),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("DRAFT"),
+    // DRAFT | SUBMITTED | APPROVED | POSTED | REJECTED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_stock_counts_org_num").on(table.organizationId, table.countNumber)]
+);
+var inventoryValuations = pgTable(
+  "inventory_valuations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    valuationDate: varchar("valuation_date", { length: 10 }).notNull(),
+    productId: uuid("product_id").references(() => products.id).notNull(),
+    warehouseId: uuid("warehouse_id").references(() => warehouses.id).notNull(),
+    valuationMethod: varchar("valuation_method", { length: 30 }).notNull(),
+    quantityOnHand: numeric("quantity_on_hand", { precision: 18, scale: 4 }).notNull(),
+    unitCostBase: numeric("unit_cost_base", { precision: 20, scale: 2 }).notNull(),
+    totalValuationBase: numeric("total_valuation_base", { precision: 20, scale: 2 }).notNull(),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("SNAPSHOT"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [index("idx_inv_val_date").on(table.organizationId, table.valuationDate)]
+);
+var domainEvents = pgTable(
+  "domain_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    eventType: varchar("event_type", { length: 80 }).notNull(),
+    aggregateType: varchar("aggregate_type", { length: 60 }).notNull(),
+    aggregateId: varchar("aggregate_id", { length: 80 }).notNull(),
+    payloadJson: jsonb("payload_json").$type().notNull().default({}),
+    correlationId: varchar("correlation_id", { length: 128 }).notNull().default(""),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).defaultNow().notNull(),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("RECORDED"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [index("idx_domain_events_type").on(table.organizationId, table.eventType, table.occurredAt)]
+);
+var transactionalOutbox = pgTable(
+  "transactional_outbox",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    topic: varchar("topic", { length: 80 }).notNull(),
+    idempotencyKey: varchar("idempotency_key", { length: 128 }).notNull(),
+    payloadJson: jsonb("payload_json").$type().notNull().default({}),
+    attemptCount: integer("attempt_count").notNull().default(0),
+    processedAt: timestamp("processed_at", { withTimezone: true }),
+    lastError: text("last_error").notNull().default(""),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("PENDING"),
+    // PENDING | PROCESSED | FAILED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [
+    uniqueIndex("uq_outbox_idem").on(table.organizationId, table.idempotencyKey),
+    index("idx_outbox_status").on(table.status, table.createdAt)
+  ]
+);
+var idempotencyRecords = pgTable(
+  "idempotency_records",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").references(() => organizations.id).notNull(),
+    officeId: uuid("office_id").references(() => offices.id),
+    departmentId: uuid("department_id").references(() => departments.id),
+    scope: varchar("scope", { length: 60 }).notNull(),
+    idempotencyKey: varchar("idempotency_key", { length: 128 }).notNull(),
+    requestHash: varchar("request_hash", { length: 64 }).notNull(),
+    responseStatus: integer("response_status").notNull().default(200),
+    responseEntityId: varchar("response_entity_id", { length: 80 }).notNull().default(""),
+    responsePayloadJson: jsonb("response_payload_json").$type().notNull().default({}),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    createdBy: uuid("created_by"),
+    updatedBy: uuid("updated_by"),
+    status: varchar("status", { length: 30 }).notNull().default("COMPLETED"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    version: integer("version").notNull().default(1)
+  },
+  (table) => [uniqueIndex("uq_idempotency_scope_key").on(table.organizationId, table.scope, table.idempotencyKey)]
+);
 
 // src/db/index.ts
 function buildSecurePgPoolConfig(env = process.env) {
@@ -1931,6 +3716,37 @@ function buildSecurePgPoolConfig(env = process.env) {
 }
 function getDatabaseTransportStatus(env = process.env) {
   return evaluateDatabaseTransportSecurity(env);
+}
+async function probeDatabaseConnectivity(targetPool) {
+  const checkedAt = (/* @__PURE__ */ new Date()).toISOString();
+  const started = Date.now();
+  const activePool = targetPool ?? createPool();
+  try {
+    const res = await activePool.query(
+      `SELECT 1 AS ok, NOW()::text AS now_iso`
+    );
+    const latencyMs = Date.now() - started;
+    const row = res.rows[0];
+    return {
+      connected: row?.ok === 1,
+      latencyMs,
+      checkedAt,
+      serverTimeIso: row?.now_iso ?? null,
+      status: row?.ok === 1 ? "VERIFIED" : "FAILED",
+      detail: row?.ok === 1 ? `Live PostgreSQL SELECT 1 verified in ${latencyMs}ms.` : "Unexpected SELECT 1 response."
+    };
+  } catch (err) {
+    const latencyMs = Date.now() - started;
+    const message = err instanceof Error ? err.message : "Database connectivity probe failed";
+    return {
+      connected: false,
+      latencyMs,
+      checkedAt,
+      serverTimeIso: null,
+      status: "FAILED",
+      detail: `PostgreSQL connectivity probe failed (${latencyMs}ms): ${message}`
+    };
+  }
 }
 var createPool = () => {
   if (!global._postgresPool) {
@@ -4808,21 +6624,6 @@ async function checkVaultInfrastructureLive(env = process.env) {
     gcsStatus: storageCheck.status,
     malwareScannerStatus: scannerCheck.status,
     detail: `${storageCheck.detail} | ${scannerCheck.detail}`
-  };
-}
-function getVaultInfrastructureStatus(env = process.env) {
-  const gcsBucketConfigured = Boolean(env.GCS_VAULT_BUCKET?.trim());
-  const externalAvConfigured = Boolean(env.CLAMAV_HOST?.trim() || env.MALWARE_SCANNER_ENDPOINT?.trim());
-  const activeStorageProvider = gcsBucketConfigured ? "GCS_PRIVATE" : isProductionEnvironment(env) ? "UNAVAILABLE" : "LOCAL_PRIVATE_ENCRYPTED";
-  return {
-    gcsBucketConfigured,
-    gcsConnected: false,
-    // Synchronous snapshot never claims CONNECTED without live verification
-    externalAvConfigured,
-    externalAvConnected: false,
-    activeStorageProvider,
-    gcsStatus: gcsBucketConfigured ? "CONFIGURED" : "BLOCKED",
-    malwareScannerStatus: externalAvConfigured ? "CONFIGURED" : "BLOCKED"
   };
 }
 async function storeEncryptedPrivateBlob(params) {
@@ -8006,9 +9807,5146 @@ function requireRoles(allowedRoles, options) {
   };
 }
 
-// src/db/hrmRepository.ts
+// src/db/erpAccountingRepository.ts
+import crypto8 from "crypto";
+import { and as and2, desc as desc2, eq as eq2, inArray as inArray2, sql as sql2 } from "drizzle-orm";
+
+// src/phase4/accountingEngine.ts
+var SCALE = 100n;
+var QTY_SCALE = 10000n;
+var RATE_SCALE = 1000000n;
+function parseScaledBigInt(raw, decimals) {
+  if (typeof raw === "bigint") return raw;
+  const text2 = String(raw ?? "0").trim().replace(/,/g, "");
+  if (text2 === "" || text2 === "-" || text2 === "+") return 0n;
+  const match = /^([+-])?(\d+)(?:\.(\d+))?$/.exec(text2);
+  if (!match) {
+    throw new Error(`Invalid numeric value: "${raw}"`);
+  }
+  const sign = match[1] === "-" ? -1n : 1n;
+  const whole = BigInt(match[2]);
+  const fracRaw = match[3] ?? "";
+  const fracPadded = fracRaw.padEnd(decimals, "0").slice(0, decimals);
+  const nextDigit = fracRaw.length > decimals ? Number(fracRaw[decimals]) : 0;
+  let scaled = whole * 10n ** BigInt(decimals) + BigInt(fracPadded || "0");
+  if (nextDigit >= 5) {
+    scaled += 1n;
+  }
+  return sign * scaled;
+}
+function formatScaledBigInt(value, decimals) {
+  const negative = value < 0n;
+  const abs = negative ? -value : value;
+  const divisor = 10n ** BigInt(decimals);
+  const whole = abs / divisor;
+  const frac = (abs % divisor).toString().padStart(decimals, "0");
+  return `${negative ? "-" : ""}${whole.toString()}.${frac}`;
+}
+function parseMinorUnits(raw) {
+  return parseScaledBigInt(raw, 2);
+}
+function formatMinorUnits(minor) {
+  return formatScaledBigInt(minor, 2);
+}
+function parseQuantityUnits(raw) {
+  return parseScaledBigInt(raw, 4);
+}
+function formatQuantityUnits(qty) {
+  return formatScaledBigInt(qty, 4);
+}
+function convertToBaseMinorUnits(amountOriginal, exchangeRate) {
+  const origMinor = parseMinorUnits(amountOriginal);
+  const rateScaled = parseScaledBigInt(exchangeRate, 6);
+  if (rateScaled <= 0n) {
+    throw new Error("Exchange rate must be greater than zero.");
+  }
+  const numerator = origMinor * rateScaled;
+  const half = RATE_SCALE / 2n;
+  return numerator >= 0n ? (numerator + half) / RATE_SCALE : (numerator - half) / RATE_SCALE;
+}
+function computeLineTotalMinorUnits(quantity, unitPrice, taxRatePercent = "0") {
+  const qty = parseQuantityUnits(quantity);
+  const price = parseMinorUnits(unitPrice);
+  const taxPct = parseMinorUnits(taxRatePercent);
+  if (qty < 0n || price < 0n || taxPct < 0n) {
+    throw new Error("Quantity, unit price, and tax rate cannot be negative.");
+  }
+  const subNumerator = qty * price;
+  const subtotalMinor = (subNumerator + QTY_SCALE / 2n) / QTY_SCALE;
+  const taxDivisor = 100n * SCALE;
+  const taxMinor = (subtotalMinor * taxPct + taxDivisor / 2n) / taxDivisor;
+  return {
+    subtotalMinor,
+    taxMinor,
+    totalMinor: subtotalMinor + taxMinor
+  };
+}
+function validateDoubleEntryJournal(input) {
+  if (input.periodStatus !== "OPEN") {
+    return {
+      valid: false,
+      errorCode: "PERIOD_LOCKED",
+      errorMessage: `Accounting period is ${input.periodStatus}. Posting to closed or locked periods is prohibited.`,
+      totalDebitBaseMinor: 0n,
+      totalCreditBaseMinor: 0n,
+      normalizedLines: []
+    };
+  }
+  if (!Array.isArray(input.lines) || input.lines.length < 2) {
+    return {
+      valid: false,
+      errorCode: "INSUFFICIENT_LINES",
+      errorMessage: "Double-entry journal requires at least two lines.",
+      totalDebitBaseMinor: 0n,
+      totalCreditBaseMinor: 0n,
+      normalizedLines: []
+    };
+  }
+  let totalDebitBaseMinor = 0n;
+  let totalCreditBaseMinor = 0n;
+  const normalizedLines = [];
+  for (let i = 0; i < input.lines.length; i += 1) {
+    const line = input.lines[i];
+    if (line.isPostingAccount === false) {
+      return {
+        valid: false,
+        errorCode: "NON_POSTING_ACCOUNT",
+        errorMessage: `Line ${i + 1} references a non-posting header account.`,
+        totalDebitBaseMinor,
+        totalCreditBaseMinor,
+        normalizedLines: []
+      };
+    }
+    if (line.accountActive === false) {
+      return {
+        valid: false,
+        errorCode: "INACTIVE_ACCOUNT",
+        errorMessage: `Line ${i + 1} references an inactive account.`,
+        totalDebitBaseMinor,
+        totalCreditBaseMinor,
+        normalizedLines: []
+      };
+    }
+    const debitOrig = parseMinorUnits(line.debitOriginal);
+    const creditOrig = parseMinorUnits(line.creditOriginal);
+    if (debitOrig < 0n || creditOrig < 0n) {
+      return {
+        valid: false,
+        errorCode: "NEGATIVE_AMOUNT",
+        errorMessage: `Line ${i + 1} contains a negative debit or credit amount.`,
+        totalDebitBaseMinor,
+        totalCreditBaseMinor,
+        normalizedLines: []
+      };
+    }
+    if (debitOrig > 0n && creditOrig > 0n) {
+      return {
+        valid: false,
+        errorCode: "BOTH_DEBIT_AND_CREDIT",
+        errorMessage: `Line ${i + 1} cannot have both debit and credit values simultaneously.`,
+        totalDebitBaseMinor,
+        totalCreditBaseMinor,
+        normalizedLines: []
+      };
+    }
+    if (debitOrig === 0n && creditOrig === 0n) {
+      return {
+        valid: false,
+        errorCode: "ZERO_LINE",
+        errorMessage: `Line ${i + 1} must have a positive debit or credit amount.`,
+        totalDebitBaseMinor,
+        totalCreditBaseMinor,
+        normalizedLines: []
+      };
+    }
+    const rate = line.exchangeRate ?? input.exchangeRate;
+    const debitBase = convertToBaseMinorUnits(formatMinorUnits(debitOrig), rate);
+    const creditBase = convertToBaseMinorUnits(formatMinorUnits(creditOrig), rate);
+    totalDebitBaseMinor += debitBase;
+    totalCreditBaseMinor += creditBase;
+    normalizedLines.push({
+      lineNumber: i + 1,
+      accountId: line.accountId,
+      costCenterId: line.costCenterId ?? null,
+      departmentId: line.departmentId ?? null,
+      officeId: line.officeId ?? null,
+      currencyCode: (line.currencyCode ?? input.currencyCode).toUpperCase(),
+      exchangeRate: formatScaledBigInt(parseScaledBigInt(rate, 6), 6),
+      debitOriginal: formatMinorUnits(debitOrig),
+      creditOriginal: formatMinorUnits(creditOrig),
+      debitBase: formatMinorUnits(debitBase),
+      creditBase: formatMinorUnits(creditBase),
+      description: line.description?.trim() ?? "",
+      partnerType: line.partnerType ?? "",
+      partnerId: line.partnerId ?? ""
+    });
+  }
+  if (totalDebitBaseMinor === 0n) {
+    return {
+      valid: false,
+      errorCode: "ZERO_TOTAL",
+      errorMessage: "Journal total must be greater than zero.",
+      totalDebitBaseMinor,
+      totalCreditBaseMinor,
+      normalizedLines: []
+    };
+  }
+  if (totalDebitBaseMinor !== totalCreditBaseMinor) {
+    return {
+      valid: false,
+      errorCode: "UNBALANCED_JOURNAL",
+      errorMessage: `Unbalanced journal entry: Debit (${formatMinorUnits(totalDebitBaseMinor)}) !== Credit (${formatMinorUnits(totalCreditBaseMinor)}).`,
+      totalDebitBaseMinor,
+      totalCreditBaseMinor,
+      normalizedLines: []
+    };
+  }
+  return {
+    valid: true,
+    totalDebitBaseMinor,
+    totalCreditBaseMinor,
+    normalizedLines
+  };
+}
+function buildReversalJournalLines(originalLines) {
+  return originalLines.map((line) => ({
+    accountId: line.accountId,
+    costCenterId: line.costCenterId ?? null,
+    departmentId: line.departmentId ?? null,
+    officeId: line.officeId ?? null,
+    currencyCode: line.currencyCode,
+    exchangeRate: line.exchangeRate,
+    debitOriginal: line.creditOriginal,
+    creditOriginal: line.debitOriginal,
+    description: `Reversal: ${line.description}`.trim(),
+    partnerType: line.partnerType,
+    partnerId: line.partnerId
+  }));
+}
+function computeTrialBalance(accounts, postedLines) {
+  const agg = /* @__PURE__ */ new Map();
+  for (const line of postedLines) {
+    const cur = agg.get(line.accountId) ?? { debit: 0n, credit: 0n };
+    cur.debit += parseMinorUnits(line.debitBase);
+    cur.credit += parseMinorUnits(line.creditBase);
+    agg.set(line.accountId, cur);
+  }
+  let grandDebit = 0n;
+  let grandCredit = 0n;
+  const rows = [];
+  for (const acc of accounts) {
+    const sums = agg.get(acc.id);
+    if (!sums || sums.debit === 0n && sums.credit === 0n) continue;
+    grandDebit += sums.debit;
+    grandCredit += sums.credit;
+    const netDrMinusCr = sums.debit - sums.credit;
+    const closingDebit = netDrMinusCr > 0n ? netDrMinusCr : 0n;
+    const closingCredit = netDrMinusCr < 0n ? -netDrMinusCr : 0n;
+    const normalNet = acc.normalBalance === "DEBIT" ? netDrMinusCr : -netDrMinusCr;
+    rows.push({
+      accountId: acc.id,
+      accountCode: acc.accountCode,
+      nameLo: acc.nameLo,
+      nameEn: acc.nameEn,
+      accountType: acc.accountType,
+      totalDebitBase: formatMinorUnits(sums.debit),
+      totalCreditBase: formatMinorUnits(sums.credit),
+      closingDebitBase: formatMinorUnits(closingDebit),
+      closingCreditBase: formatMinorUnits(closingCredit),
+      netBalanceBase: formatMinorUnits(normalNet)
+    });
+  }
+  rows.sort((a, b) => a.accountCode.localeCompare(b.accountCode));
+  return {
+    rows,
+    grandTotalDebitBase: formatMinorUnits(grandDebit),
+    grandTotalCreditBase: formatMinorUnits(grandCredit),
+    isBalanced: grandDebit === grandCredit
+  };
+}
+function computeAgingBucket(dueDateIso, asOfDateIso) {
+  const due = Date.parse(`${dueDateIso}T00:00:00Z`);
+  const asOf = Date.parse(`${asOfDateIso}T00:00:00Z`);
+  if (Number.isNaN(due) || Number.isNaN(asOf)) return "CURRENT";
+  const diffDays = Math.floor((asOf - due) / (24 * 60 * 60 * 1e3));
+  if (diffDays <= 0) return "CURRENT";
+  if (diffDays <= 30) return "DAYS_1_30";
+  if (diffDays <= 60) return "DAYS_31_60";
+  if (diffDays <= 90) return "DAYS_61_90";
+  return "DAYS_90_PLUS";
+}
+function sanitizeCsvCell(value) {
+  const raw = String(value ?? "");
+  const trimmedStart = raw.replace(/^\s+/, "");
+  const safe = /^[=+\-@\t\r]/.test(trimmedStart) ? `'${raw}` : raw;
+  const escaped = safe.replace(/"/g, '""');
+  return `"${escaped}"`;
+}
+
+// src/phase4/budgetProcurementInventoryEngine.ts
+function computeBudgetAvailableMinor(state) {
+  const allocated = parseMinorUnits(state.allocatedBase);
+  const revised = parseMinorUnits(state.revisedBase);
+  const reserved = parseMinorUnits(state.reservedBase);
+  const committed = parseMinorUnits(state.committedBase);
+  const actual = parseMinorUnits(state.actualBase);
+  const effectiveBudgetMinor = revised > 0n ? revised : allocated;
+  const utilizedMinor = reserved + committed + actual;
+  const availableMinor = effectiveBudgetMinor - utilizedMinor;
+  return { effectiveBudgetMinor, utilizedMinor, availableMinor };
+}
+function evaluateBudgetReservation(state, requestedAmountBase, allowAuthorizedOverride = false) {
+  const reqMinor = parseMinorUnits(requestedAmountBase);
+  if (reqMinor <= 0n) {
+    throw new Error("Budget reservation amount must be greater than zero.");
+  }
+  const { availableMinor } = computeBudgetAvailableMinor(state);
+  const afterMinor = availableMinor - reqMinor;
+  const newReservedMinor = parseMinorUnits(state.reservedBase) + reqMinor;
+  if (afterMinor < 0n && !allowAuthorizedOverride) {
+    return {
+      allowed: false,
+      requiresOverride: true,
+      availableBeforeBase: formatMinorUnits(availableMinor),
+      availableAfterBase: formatMinorUnits(afterMinor),
+      newReservedBase: state.reservedBase,
+      reason: `Insufficient budget: available ${formatMinorUnits(availableMinor)} < requested ${formatMinorUnits(reqMinor)}.`
+    };
+  }
+  return {
+    allowed: true,
+    requiresOverride: afterMinor < 0n,
+    availableBeforeBase: formatMinorUnits(availableMinor),
+    availableAfterBase: formatMinorUnits(afterMinor),
+    newReservedBase: formatMinorUnits(newReservedMinor),
+    reason: afterMinor < 0n ? "Budget override authorized and logged." : "Budget reserved successfully."
+  };
+}
+function transitionBudgetStage(state, fromStage, action, amountBase) {
+  const amt = parseMinorUnits(amountBase);
+  if (amt <= 0n) throw new Error("Transition amount must be positive.");
+  let reserved = parseMinorUnits(state.reservedBase);
+  let committed = parseMinorUnits(state.committedBase);
+  let actual = parseMinorUnits(state.actualBase);
+  if (fromStage === "RESERVED") {
+    reserved = reserved >= amt ? reserved - amt : 0n;
+  } else {
+    committed = committed >= amt ? committed - amt : 0n;
+  }
+  if (action === "COMMIT") {
+    committed += amt;
+  } else if (action === "CONSUME") {
+    actual += amt;
+  }
+  return {
+    allocatedBase: state.allocatedBase,
+    revisedBase: state.revisedBase,
+    reservedBase: formatMinorUnits(reserved),
+    committedBase: formatMinorUnits(committed),
+    actualBase: formatMinorUnits(actual)
+  };
+}
+function evaluateThreeWayMatch(input) {
+  if (!input.hasGoodsReceipt) {
+    return {
+      matched: false,
+      matchResult: "MISSING_GRN",
+      quantityVariance: formatQuantityUnits(parseQuantityUnits(input.invoiceQuantity)),
+      amountVarianceBase: input.invoiceTotalBase,
+      detail: "3-Way Match blocked: Goods Receipt Note (GRN) is missing for this Purchase Order."
+    };
+  }
+  const grnQty = parseQuantityUnits(input.grnAcceptedQuantity);
+  const invQty = parseQuantityUnits(input.invoiceQuantity);
+  const qtyVar = invQty - grnQty;
+  const poTotal = parseMinorUnits(input.poTotalBase);
+  const grnTotal = parseMinorUnits(input.grnTotalBase);
+  const invTotal = parseMinorUnits(input.invoiceTotalBase);
+  const expectedTotal = grnTotal > 0n ? grnTotal : poTotal;
+  const amountVar = invTotal - expectedTotal;
+  if (qtyVar > 0n) {
+    return {
+      matched: false,
+      matchResult: "QUANTITY_MISMATCH",
+      quantityVariance: formatQuantityUnits(qtyVar),
+      amountVarianceBase: formatMinorUnits(amountVar),
+      detail: `Invoiced quantity (${formatQuantityUnits(invQty)}) exceeds GRN accepted quantity (${formatQuantityUnits(grnQty)}).`
+    };
+  }
+  const tolPct = BigInt(Math.max(0, Math.round((input.tolerancePercent ?? 0) * 100)));
+  const maxAllowedVariance = expectedTotal * tolPct / 10000n;
+  const absAmountVar = amountVar < 0n ? -amountVar : amountVar;
+  if (absAmountVar > maxAllowedVariance) {
+    return {
+      matched: false,
+      matchResult: "PRICE_MISMATCH",
+      quantityVariance: formatQuantityUnits(qtyVar),
+      amountVarianceBase: formatMinorUnits(amountVar),
+      detail: `Invoice amount (${formatMinorUnits(invTotal)}) diverges from PO/GRN (${formatMinorUnits(expectedTotal)}) by ${formatMinorUnits(amountVar)}.`
+    };
+  }
+  return {
+    matched: true,
+    matchResult: "MATCHED",
+    quantityVariance: formatQuantityUnits(qtyVar),
+    amountVarianceBase: formatMinorUnits(amountVar),
+    detail: "3-Way Match verified: PO, Goods Receipt, and Supplier Invoice align within tolerance."
+  };
+}
+function evaluatePaymentAllocation(input) {
+  const total = parseMinorUnits(input.invoiceTotalBase);
+  const paid = parseMinorUnits(input.alreadyPaidBase);
+  const alloc = parseMinorUnits(input.newAllocationBase);
+  if (alloc <= 0n) {
+    return {
+      valid: false,
+      newPaidBase: input.alreadyPaidBase,
+      newOutstandingBase: formatMinorUnits(total - paid),
+      nextInvoiceStatus: "PARTIALLY_PAID",
+      error: "Allocation amount must be greater than zero."
+    };
+  }
+  const remaining = total - paid;
+  if (alloc > remaining) {
+    return {
+      valid: false,
+      newPaidBase: input.alreadyPaidBase,
+      newOutstandingBase: formatMinorUnits(remaining),
+      nextInvoiceStatus: "PARTIALLY_PAID",
+      error: `Over-allocation blocked: attempted ${formatMinorUnits(alloc)} exceeds remaining balance ${formatMinorUnits(remaining)}.`
+    };
+  }
+  const nextPaid = paid + alloc;
+  const nextOutstanding = total - nextPaid;
+  return {
+    valid: true,
+    newPaidBase: formatMinorUnits(nextPaid),
+    newOutstandingBase: formatMinorUnits(nextOutstanding),
+    nextInvoiceStatus: nextOutstanding === 0n ? "PAID" : "PARTIALLY_PAID"
+  };
+}
+var QTY_SCALE2 = 10000n;
+function applyStockMovement(input) {
+  const curQty = parseQuantityUnits(input.current.onHandQuantity);
+  const curReserved = parseQuantityUnits(input.current.reservedQuantity);
+  const curAvgCost = parseMinorUnits(input.current.weightedAvgCostBase);
+  const curValue = parseMinorUnits(input.current.totalValueBase);
+  const delta = parseQuantityUnits(input.quantityDelta);
+  if (delta === 0n) {
+    return {
+      allowed: false,
+      errorCode: "INVALID_DELTA",
+      errorMessage: "Stock movement quantity delta cannot be zero.",
+      movementUnitCostBase: "0.00",
+      movementTotalCostBase: "0.00",
+      nextBalance: {
+        ...input.current,
+        availableQuantity: formatQuantityUnits(curQty - curReserved)
+      }
+    };
+  }
+  const nextQty = curQty + delta;
+  if (nextQty < 0n && !input.allowNegativeStock) {
+    return {
+      allowed: false,
+      errorCode: "NEGATIVE_STOCK_BLOCKED",
+      errorMessage: `Negative stock prevented: on-hand ${formatQuantityUnits(curQty)} cannot fulfill outbound ${formatQuantityUnits(-delta)}.`,
+      movementUnitCostBase: formatMinorUnits(curAvgCost),
+      movementTotalCostBase: "0.00",
+      nextBalance: {
+        ...input.current,
+        availableQuantity: formatQuantityUnits(curQty - curReserved)
+      }
+    };
+  }
+  let unitCostMinor = curAvgCost;
+  let movementTotalMinor = 0n;
+  let nextValueMinor = curValue;
+  let nextAvgCostMinor = curAvgCost;
+  if (delta > 0n) {
+    unitCostMinor = input.inboundUnitCostBase !== void 0 ? parseMinorUnits(input.inboundUnitCostBase) : curAvgCost;
+    movementTotalMinor = (delta * unitCostMinor + QTY_SCALE2 / 2n) / QTY_SCALE2;
+    nextValueMinor = curValue + movementTotalMinor;
+    nextAvgCostMinor = nextQty > 0n ? (nextValueMinor * QTY_SCALE2 + nextQty / 2n) / nextQty : unitCostMinor;
+  } else {
+    const absDelta = -delta;
+    unitCostMinor = curAvgCost;
+    movementTotalMinor = (absDelta * unitCostMinor + QTY_SCALE2 / 2n) / QTY_SCALE2;
+    nextValueMinor = nextQty === 0n ? 0n : curValue - movementTotalMinor;
+    if (nextValueMinor < 0n && nextQty >= 0n) nextValueMinor = 0n;
+  }
+  const nextAvailable = nextQty - curReserved;
+  return {
+    allowed: true,
+    movementUnitCostBase: formatMinorUnits(unitCostMinor),
+    movementTotalCostBase: formatMinorUnits(movementTotalMinor),
+    nextBalance: {
+      onHandQuantity: formatQuantityUnits(nextQty),
+      reservedQuantity: formatQuantityUnits(curReserved),
+      availableQuantity: formatQuantityUnits(nextAvailable),
+      weightedAvgCostBase: formatMinorUnits(nextAvgCostMinor),
+      totalValueBase: formatMinorUnits(nextValueMinor)
+    }
+  };
+}
+
+// src/phase4/accountingIntegrationEngine.ts
 import crypto7 from "crypto";
-import { and as and2, desc as desc2, eq as eq2, gte, inArray as inArray2, lte, sql as sql2 } from "drizzle-orm";
+function buildIntegrationIdempotencyKey(sourceEntityType, sourceEntityId, postingPhase = "PRIMARY") {
+  const canonical = `${sourceEntityType.toUpperCase()}:${sourceEntityId}:${postingPhase}`;
+  return `lhse-post:${canonical}`;
+}
+function buildPayloadHash(payload) {
+  return crypto7.createHash("sha256").update(JSON.stringify(payload)).digest("hex");
+}
+function buildPayrollToGlPostingPlan(input) {
+  const idempotencyKey = buildIntegrationIdempotencyKey("PAYROLL_RUN", input.payrollRunId, "PRIMARY");
+  if (!["APPROVED", "FINALIZED"].includes(input.payrollStatus)) {
+    return {
+      valid: false,
+      errorCode: "PAYROLL_NOT_APPROVED",
+      errorMessage: `Payroll run ${input.runCode} must be APPROVED or FINALIZED before posting to GL (current: ${input.payrollStatus}).`,
+      idempotencyKey,
+      lines: [],
+      totalDebitBase: "0.00",
+      totalCreditBase: "0.00",
+      outboxEvent: { topic: "accounting.payroll.rejected", idempotencyKey, payloadJson: {} }
+    };
+  }
+  const gross = parseMinorUnits(input.totalGrossLak);
+  const empSso = parseMinorUnits(input.totalEmployeeSsoLak);
+  const employerSso = parseMinorUnits(input.totalEmployerSsoLak);
+  const pit = parseMinorUnits(input.totalPitLak);
+  const otherDed = parseMinorUnits(input.totalOtherDeductionsLak);
+  const netPay = parseMinorUnits(input.totalNetPayLak);
+  const totalSsoPayable = empSso + employerSso;
+  const lines = [];
+  if (gross > 0n) {
+    lines.push({
+      accountId: input.accounts.salaryExpenseAccountId,
+      debitOriginal: formatMinorUnits(gross),
+      creditOriginal: "0.00",
+      description: `Aggregated payroll gross expense (${input.runCode})`
+    });
+  }
+  if (employerSso > 0n) {
+    lines.push({
+      accountId: input.accounts.employerSsoExpenseAccountId,
+      debitOriginal: formatMinorUnits(employerSso),
+      creditOriginal: "0.00",
+      description: `Employer social security contribution (${input.runCode})`
+    });
+  }
+  if (netPay > 0n) {
+    lines.push({
+      accountId: input.accounts.netPayLiabilityAccountId,
+      debitOriginal: "0.00",
+      creditOriginal: formatMinorUnits(netPay),
+      description: `Accrued net salaries payable (${input.runCode}) \u2014 payment confirmation separate`
+    });
+  }
+  if (pit > 0n) {
+    lines.push({
+      accountId: input.accounts.pitPayableAccountId,
+      debitOriginal: "0.00",
+      creditOriginal: formatMinorUnits(pit),
+      description: `Personal income tax withholding payable (${input.runCode})`
+    });
+  }
+  if (totalSsoPayable > 0n) {
+    lines.push({
+      accountId: input.accounts.ssoPayableAccountId,
+      debitOriginal: "0.00",
+      creditOriginal: formatMinorUnits(totalSsoPayable),
+      description: `Social security payable \u2014 employee + employer (${input.runCode})`
+    });
+  }
+  if (otherDed > 0n) {
+    lines.push({
+      accountId: input.accounts.otherDeductionsPayableAccountId ?? input.accounts.netPayLiabilityAccountId,
+      debitOriginal: "0.00",
+      creditOriginal: formatMinorUnits(otherDed),
+      description: `Other payroll deductions payable (${input.runCode})`
+    });
+  }
+  const check = validateDoubleEntryJournal({
+    periodStatus: input.periodStatus,
+    currencyCode: "LAK",
+    exchangeRate: "1",
+    lines
+  });
+  if (!check.valid) {
+    return {
+      valid: false,
+      errorCode: check.errorCode,
+      errorMessage: check.errorMessage,
+      idempotencyKey,
+      lines: [],
+      totalDebitBase: formatMinorUnits(check.totalDebitBaseMinor),
+      totalCreditBase: formatMinorUnits(check.totalCreditBaseMinor),
+      outboxEvent: { topic: "accounting.payroll.rejected", idempotencyKey, payloadJson: {} }
+    };
+  }
+  return {
+    valid: true,
+    idempotencyKey,
+    lines,
+    totalDebitBase: formatMinorUnits(check.totalDebitBaseMinor),
+    totalCreditBase: formatMinorUnits(check.totalCreditBaseMinor),
+    outboxEvent: {
+      topic: "accounting.payroll.posted",
+      idempotencyKey,
+      payloadJson: {
+        payrollRunId: input.payrollRunId,
+        runCode: input.runCode,
+        totalDebitBase: formatMinorUnits(check.totalDebitBaseMinor),
+        totalCreditBase: formatMinorUnits(check.totalCreditBaseMinor),
+        confidentialIndividualRowsOmitted: true
+      }
+    }
+  };
+}
+
+// src/db/erpAccountingRepository.ts
+function makeCode(prefix) {
+  const d = /* @__PURE__ */ new Date();
+  const ymd = `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}${String(d.getUTCDate()).padStart(2, "0")}`;
+  const rnd = crypto8.randomBytes(2).toString("hex").toUpperCase();
+  return `${prefix}-${ymd}-${rnd}`;
+}
+function maskAccountNumber(raw) {
+  const cleaned = raw.trim();
+  if (cleaned.length <= 4) return "****";
+  return `${"*".repeat(Math.max(4, cleaned.length - 4))}${cleaned.slice(-4)}`;
+}
+function domainError(code, message) {
+  return Object.assign(new Error(message), { code });
+}
+async function listReleaseApprovals(limit = 50) {
+  return db.select().from(releaseApprovals).orderBy(desc2(releaseApprovals.approvedAt)).limit(limit);
+}
+async function createReleaseApproval(actor, input) {
+  const org = await getPrimaryOrganization();
+  const [created] = await db.insert(releaseApprovals).values({
+    organizationId: org.id,
+    officeId: actor.officeId,
+    departmentId: actor.departmentId,
+    phaseCode: input.phaseCode,
+    appVersion: input.appVersion,
+    environment: input.environment,
+    approvalType: input.approvalType,
+    approvedByUserId: actor.id,
+    approvedByEmail: actor.email,
+    approvedByRole: actor.roleCode,
+    evidenceHash: input.evidenceHash ?? "",
+    notes: input.notes,
+    createdBy: actor.id,
+    updatedBy: actor.id,
+    status: "APPROVED"
+  }).returning();
+  await writeAuditLog({
+    organizationId: org.id,
+    officeId: actor.officeId,
+    departmentId: actor.departmentId,
+    actorUserId: actor.id,
+    actorEmail: actor.email,
+    actorRole: actor.roleCode,
+    module: "RELEASE_GOVERNANCE",
+    action: "RELEASE_APPROVAL_RECORDED",
+    entityType: "release_approvals",
+    entityId: created.id,
+    summaryLo: `\u0E9A\u0EB1\u0E99\u0E97\u0EB6\u0E81\u0E81\u0EB2\u0E99\u0EAD\u0EB0\u0E99\u0EB8\u0EA1\u0EB1\u0E94 Release ${input.phaseCode} (${input.appVersion} / ${input.environment})`,
+    summaryEn: `Recorded release approval for ${input.phaseCode} (${input.appVersion} / ${input.environment})`,
+    metadataJson: { phaseCode: input.phaseCode, appVersion: input.appVersion, environment: input.environment }
+  });
+  return created;
+}
+async function listChartOfAccounts() {
+  return db.select().from(chartOfAccounts).orderBy(chartOfAccounts.accountCode);
+}
+async function createChartOfAccount(actor, input) {
+  const org = await getPrimaryOrganization();
+  const normalBalance = input.normalBalance ?? (input.accountType === "ASSET" || input.accountType === "EXPENSE" ? "DEBIT" : "CREDIT");
+  const [created] = await db.insert(chartOfAccounts).values({
+    organizationId: org.id,
+    officeId: input.officeId ?? null,
+    departmentId: input.departmentId ?? null,
+    accountCode: input.accountCode.trim(),
+    nameLo: input.nameLo.trim(),
+    nameEn: input.nameEn.trim(),
+    accountType: input.accountType,
+    normalBalance,
+    parentAccountId: input.parentAccountId ?? null,
+    isPosting: input.isPosting ?? true,
+    isControlAccount: input.isControlAccount ?? false,
+    allowManualPosting: input.allowManualPosting ?? true,
+    currencyCode: (input.currencyCode ?? "LAK").toUpperCase(),
+    description: input.description ?? "",
+    createdBy: actor.id,
+    updatedBy: actor.id,
+    status: "ACTIVE"
+  }).returning();
+  await writeAuditLog({
+    organizationId: org.id,
+    officeId: actor.officeId,
+    departmentId: actor.departmentId,
+    actorUserId: actor.id,
+    actorEmail: actor.email,
+    actorRole: actor.roleCode,
+    module: "ACCOUNTING",
+    action: "COA_CREATED",
+    entityType: "chart_of_accounts",
+    entityId: created.id,
+    summaryLo: `\u0EAA\u0EC9\u0EB2\u0E87\u0E9A\u0EB1\u0E99\u0E8A\u0EB5 ${created.accountCode} \u2014 ${created.nameLo}`,
+    summaryEn: `Created Chart of Account ${created.accountCode} \u2014 ${created.nameEn}`
+  });
+  return created;
+}
+async function listFiscalYearsAndPeriods() {
+  const [years, periods] = await Promise.all([
+    db.select().from(fiscalYears).orderBy(desc2(fiscalYears.startDate)),
+    db.select().from(accountingPeriods).orderBy(accountingPeriods.periodCode)
+  ]);
+  return { fiscalYears: years, periods };
+}
+async function createFiscalYearWithPeriods(actor, input) {
+  const org = await getPrimaryOrganization();
+  return db.transaction(async (tx) => {
+    const [fy] = await tx.insert(fiscalYears).values({
+      organizationId: org.id,
+      yearCode: input.yearCode.trim().toUpperCase(),
+      nameLo: input.nameLo.trim(),
+      nameEn: input.nameEn.trim(),
+      startDate: input.startDate,
+      endDate: input.endDate,
+      isCurrent: Boolean(input.isCurrent),
+      createdBy: actor.id,
+      updatedBy: actor.id,
+      status: "OPEN"
+    }).returning();
+    const createdPeriods = [];
+    if (input.generateMonthlyPeriods !== false) {
+      const startYear = Number(input.startDate.slice(0, 4)) || (/* @__PURE__ */ new Date()).getUTCFullYear();
+      const monthNamesEn = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      for (let m = 1; m <= 12; m += 1) {
+        const mm = String(m).padStart(2, "0");
+        const lastDay = new Date(Date.UTC(startYear, m, 0)).getUTCDate();
+        const [p] = await tx.insert(accountingPeriods).values({
+          organizationId: org.id,
+          fiscalYearId: fy.id,
+          periodCode: `${startYear}-${mm}`,
+          periodNumber: m,
+          nameLo: `\u0E87\u0EA7\u0E94\u0E9A\u0EB1\u0E99\u0E8A\u0EB5 \u0EC0\u0E94\u0EB7\u0EAD\u0E99 ${m}/${startYear}`,
+          nameEn: `Period ${monthNamesEn[m - 1]} ${startYear}`,
+          startDate: `${startYear}-${mm}-01`,
+          endDate: `${startYear}-${mm}-${String(lastDay).padStart(2, "0")}`,
+          createdBy: actor.id,
+          updatedBy: actor.id,
+          status: "OPEN"
+        }).returning();
+        createdPeriods.push(p);
+      }
+    }
+    await writeAuditLog({
+      organizationId: org.id,
+      officeId: actor.officeId,
+      departmentId: actor.departmentId,
+      actorUserId: actor.id,
+      actorEmail: actor.email,
+      actorRole: actor.roleCode,
+      module: "ACCOUNTING",
+      action: "FISCAL_YEAR_CREATED",
+      entityType: "fiscal_years",
+      entityId: fy.id,
+      summaryLo: `\u0EAA\u0EC9\u0EB2\u0E87\u0E9B\u0EB5\u0E87\u0EBB\u0E9A\u0E9B\u0EB0\u0EA1\u0EB2\u0E99 ${fy.yearCode} (${createdPeriods.length} \u0E87\u0EA7\u0E94)`,
+      summaryEn: `Created fiscal year ${fy.yearCode} with ${createdPeriods.length} periods`
+    });
+    return { fiscalYear: fy, periods: createdPeriods };
+  });
+}
+async function updateAccountingPeriodStatus(actor, periodId, nextStatus, reason = "") {
+  const [existing] = await db.select().from(accountingPeriods).where(eq2(accountingPeriods.id, periodId));
+  if (!existing) throw domainError("NOT_FOUND", "Accounting period not found.");
+  if (nextStatus === "OPEN" && existing.status !== "OPEN" && reason.trim().length < 5) {
+    throw domainError("REASON_REQUIRED", "Reopening a closed or locked accounting period requires an audit reason.");
+  }
+  const [updated] = await db.update(accountingPeriods).set({
+    status: nextStatus,
+    closedAt: nextStatus === "OPEN" ? null : /* @__PURE__ */ new Date(),
+    closedByUserId: nextStatus === "OPEN" ? null : actor.id,
+    reopenReason: nextStatus === "OPEN" ? reason.trim() : existing.reopenReason,
+    updatedBy: actor.id,
+    updatedAt: /* @__PURE__ */ new Date(),
+    version: existing.version + 1
+  }).where(eq2(accountingPeriods.id, periodId)).returning();
+  await writeAuditLog({
+    organizationId: existing.organizationId,
+    officeId: actor.officeId,
+    departmentId: actor.departmentId,
+    actorUserId: actor.id,
+    actorEmail: actor.email,
+    actorRole: actor.roleCode,
+    module: "ACCOUNTING",
+    action: `PERIOD_${nextStatus}`,
+    entityType: "accounting_periods",
+    entityId: updated.id,
+    summaryLo: `\u0E9B\u0EC8\u0EBD\u0E99\u0EAA\u0EB0\u0E96\u0EB2\u0E99\u0EB0\u0E87\u0EA7\u0E94\u0E9A\u0EB1\u0E99\u0E8A\u0EB5 ${updated.periodCode} \u0EC0\u0E9B\u0EB1\u0E99 ${nextStatus}`,
+    summaryEn: `Changed accounting period ${updated.periodCode} status to ${nextStatus}`,
+    metadataJson: { previousStatus: existing.status, nextStatus, reason }
+  });
+  return updated;
+}
+async function listCostCenters() {
+  return db.select().from(costCenters).orderBy(costCenters.code);
+}
+async function createCostCenter(actor, input) {
+  const org = await getPrimaryOrganization();
+  const [created] = await db.insert(costCenters).values({
+    organizationId: org.id,
+    officeId: input.officeId ?? null,
+    departmentId: input.departmentId ?? null,
+    code: input.code.trim().toUpperCase(),
+    nameLo: input.nameLo.trim(),
+    nameEn: input.nameEn.trim(),
+    projectCode: input.projectCode ?? "",
+    createdBy: actor.id,
+    updatedBy: actor.id,
+    status: "ACTIVE"
+  }).returning();
+  return created;
+}
+async function listJournalEntries(limit = 100) {
+  const entries = await db.select().from(journalEntries).orderBy(desc2(journalEntries.entryDate), desc2(journalEntries.createdAt)).limit(limit);
+  if (entries.length === 0) return [];
+  const ids = entries.map((e) => e.id);
+  const lines = await db.select().from(journalLines).where(inArray2(journalLines.journalEntryId, ids)).orderBy(journalLines.lineNumber);
+  const coa = await db.select().from(chartOfAccounts);
+  const coaMap = new Map(coa.map((c) => [c.id, c]));
+  const lineMap = /* @__PURE__ */ new Map();
+  for (const l of lines) {
+    const arr = lineMap.get(l.journalEntryId) ?? [];
+    arr.push(l);
+    lineMap.set(l.journalEntryId, arr);
+  }
+  return entries.map((e) => ({
+    ...e,
+    lines: (lineMap.get(e.id) ?? []).map((l) => ({
+      ...l,
+      accountCode: coaMap.get(l.accountId)?.accountCode ?? "",
+      accountNameLo: coaMap.get(l.accountId)?.nameLo ?? "",
+      accountNameEn: coaMap.get(l.accountId)?.nameEn ?? ""
+    }))
+  }));
+}
+async function getJournalEntryById(id) {
+  const [entry] = await db.select().from(journalEntries).where(eq2(journalEntries.id, id));
+  if (!entry) return null;
+  const [lines, coa] = await Promise.all([
+    db.select().from(journalLines).where(eq2(journalLines.journalEntryId, id)).orderBy(journalLines.lineNumber),
+    db.select().from(chartOfAccounts)
+  ]);
+  const coaMap = new Map(coa.map((c) => [c.id, c]));
+  return {
+    ...entry,
+    lines: lines.map((l) => ({
+      ...l,
+      accountCode: coaMap.get(l.accountId)?.accountCode ?? "",
+      accountNameLo: coaMap.get(l.accountId)?.nameLo ?? "",
+      accountNameEn: coaMap.get(l.accountId)?.nameEn ?? ""
+    }))
+  };
+}
+async function createJournalEntryTransactional(actor, input) {
+  const org = await getPrimaryOrganization();
+  return db.transaction(async (tx) => {
+    if (input.idempotencyKey) {
+      const [existingByIdem] = await tx.select().from(journalEntries).where(and2(eq2(journalEntries.organizationId, org.id), eq2(journalEntries.idempotencyKey, input.idempotencyKey)));
+      if (existingByIdem) {
+        throw domainError("DUPLICATE_POSTING", `Idempotent posting already exists (${existingByIdem.journalNumber}).`);
+      }
+    }
+    const [period] = await tx.select().from(accountingPeriods).where(eq2(accountingPeriods.id, input.accountingPeriodId));
+    if (!period) throw domainError("NOT_FOUND", "Accounting period not found.");
+    const accountIds = Array.from(new Set(input.lines.map((l) => l.accountId)));
+    const accounts = await tx.select().from(chartOfAccounts).where(inArray2(chartOfAccounts.id, accountIds));
+    const accMap = new Map(accounts.map((a) => [a.id, a]));
+    const enrichedLines = input.lines.map((l) => {
+      const acc = accMap.get(l.accountId);
+      if (!acc) throw domainError("ACCOUNT_NOT_FOUND", `Account ${l.accountId} does not exist.`);
+      return {
+        ...l,
+        isPostingAccount: acc.isPosting,
+        accountActive: acc.status === "ACTIVE"
+      };
+    });
+    const validation = validateDoubleEntryJournal({
+      periodStatus: period.status,
+      currencyCode: input.currencyCode ?? "LAK",
+      exchangeRate: input.exchangeRate ?? "1.000000",
+      lines: enrichedLines
+    });
+    if (!validation.valid) {
+      throw domainError(validation.errorCode ?? "INVALID_JOURNAL", validation.errorMessage ?? "Invalid journal entry.");
+    }
+    const journalNumber = makeCode("JV");
+    const isPosted = Boolean(input.autoPost);
+    const [entry] = await tx.insert(journalEntries).values({
+      organizationId: org.id,
+      officeId: input.officeId ?? actor.officeId,
+      departmentId: input.departmentId ?? actor.departmentId,
+      journalNumber,
+      accountingPeriodId: period.id,
+      entryDate: input.entryDate,
+      journalType: input.journalType ?? "MANUAL",
+      currencyCode: (input.currencyCode ?? "LAK").toUpperCase(),
+      exchangeRate: input.exchangeRate ?? "1.000000",
+      totalDebitBase: formatMinorUnits(validation.totalDebitBaseMinor),
+      totalCreditBase: formatMinorUnits(validation.totalCreditBaseMinor),
+      referenceNo: input.referenceNo ?? "",
+      sourceModule: input.sourceModule ?? "ACCOUNTING",
+      sourceEntityType: input.sourceEntityType ?? "",
+      sourceEntityId: input.sourceEntityId ?? "",
+      idempotencyKey: input.idempotencyKey ?? null,
+      descriptionLo: input.descriptionLo.trim(),
+      descriptionEn: (input.descriptionEn ?? input.descriptionLo).trim(),
+      preparedByUserId: actor.id,
+      approvedByUserId: isPosted ? actor.id : null,
+      postedByUserId: isPosted ? actor.id : null,
+      postedAt: isPosted ? /* @__PURE__ */ new Date() : null,
+      createdBy: actor.id,
+      updatedBy: actor.id,
+      status: isPosted ? "POSTED" : "DRAFT"
+    }).returning();
+    for (const line of validation.normalizedLines) {
+      await tx.insert(journalLines).values({
+        organizationId: org.id,
+        officeId: line.officeId ?? input.officeId ?? actor.officeId,
+        departmentId: line.departmentId ?? input.departmentId ?? actor.departmentId,
+        journalEntryId: entry.id,
+        lineNumber: line.lineNumber,
+        accountId: line.accountId,
+        costCenterId: line.costCenterId ?? null,
+        currencyCode: line.currencyCode,
+        exchangeRate: line.exchangeRate,
+        debitOriginal: line.debitOriginal,
+        creditOriginal: line.creditOriginal,
+        debitBase: line.debitBase,
+        creditBase: line.creditBase,
+        description: line.description,
+        partnerType: line.partnerType ?? "",
+        partnerId: line.partnerId ?? "",
+        createdBy: actor.id,
+        updatedBy: actor.id,
+        status: "ACTIVE"
+      });
+    }
+    if (input.sourceEntityType && input.sourceEntityId && input.idempotencyKey) {
+      await tx.insert(accountingSourceLinks).values({
+        organizationId: org.id,
+        officeId: input.officeId ?? actor.officeId,
+        departmentId: input.departmentId ?? actor.departmentId,
+        sourceModule: input.sourceModule ?? "ACCOUNTING",
+        sourceEntityType: input.sourceEntityType,
+        sourceEntityId: input.sourceEntityId,
+        postingPhase: "PRIMARY",
+        journalEntryId: entry.id,
+        idempotencyKey: input.idempotencyKey,
+        createdBy: actor.id,
+        updatedBy: actor.id,
+        status: isPosted ? "POSTED" : "DRAFT"
+      });
+    }
+    await tx.insert(domainEvents).values({
+      organizationId: org.id,
+      officeId: actor.officeId,
+      departmentId: actor.departmentId,
+      eventType: isPosted ? "JOURNAL_POSTED" : "JOURNAL_CREATED",
+      aggregateType: "journal_entries",
+      aggregateId: entry.id,
+      payloadJson: {
+        journalNumber: entry.journalNumber,
+        totalDebitBase: entry.totalDebitBase,
+        totalCreditBase: entry.totalCreditBase,
+        sourceEntityType: entry.sourceEntityType,
+        sourceEntityId: entry.sourceEntityId
+      },
+      createdBy: actor.id,
+      updatedBy: actor.id
+    });
+    await writeAuditLog({
+      organizationId: org.id,
+      officeId: actor.officeId,
+      departmentId: actor.departmentId,
+      actorUserId: actor.id,
+      actorEmail: actor.email,
+      actorRole: actor.roleCode,
+      module: "ACCOUNTING",
+      action: isPosted ? "JOURNAL_POSTED" : "JOURNAL_DRAFT_CREATED",
+      entityType: "journal_entries",
+      entityId: entry.id,
+      summaryLo: `${isPosted ? "\u0EA5\u0EBB\u0E87\u0E9A\u0EB1\u0E99\u0E8A\u0EB5" : "\u0EAA\u0EC9\u0EB2\u0E87\u0EAE\u0EC8\u0EB2\u0E87\u0EC3\u0E9A\u0EAA\u0EB3\u0E84\u0EB1\u0E99"} ${entry.journalNumber} (${entry.totalDebitBase} LAK)`,
+      summaryEn: `${isPosted ? "Posted" : "Drafted"} journal ${entry.journalNumber} (${entry.totalDebitBase} LAK)`
+    });
+    return { ...entry, lines: validation.normalizedLines };
+  });
+}
+async function postDraftJournalEntry(actor, journalId) {
+  return db.transaction(async (tx) => {
+    const [entry] = await tx.select().from(journalEntries).where(eq2(journalEntries.id, journalId));
+    if (!entry) throw domainError("NOT_FOUND", "Journal entry not found.");
+    if (entry.status !== "DRAFT" && entry.status !== "PENDING_APPROVAL") {
+      throw domainError("INVALID_STATUS", `Journal ${entry.journalNumber} is already ${entry.status}.`);
+    }
+    if (entry.preparedByUserId && entry.preparedByUserId === actor.id) {
+      throw domainError("DENY_SOD_PREPARER_POSTER_SPLIT", "Separation of Duties: preparer cannot post their own journal entry.");
+    }
+    const [period] = await tx.select().from(accountingPeriods).where(eq2(accountingPeriods.id, entry.accountingPeriodId));
+    if (!period || period.status !== "OPEN") {
+      throw domainError("PERIOD_LOCKED", "Cannot post journal to a closed or locked accounting period.");
+    }
+    const lines = await tx.select().from(journalLines).where(eq2(journalLines.journalEntryId, entry.id));
+    const check = validateDoubleEntryJournal({
+      periodStatus: period.status,
+      currencyCode: entry.currencyCode,
+      exchangeRate: entry.exchangeRate,
+      lines: lines.map((l) => ({
+        accountId: l.accountId,
+        debitOriginal: l.debitOriginal,
+        creditOriginal: l.creditOriginal,
+        exchangeRate: l.exchangeRate,
+        currencyCode: l.currencyCode,
+        description: l.description
+      }))
+    });
+    if (!check.valid) {
+      throw domainError(check.errorCode ?? "UNBALANCED_JOURNAL", check.errorMessage ?? "Journal is unbalanced.");
+    }
+    const [updated] = await tx.update(journalEntries).set({
+      status: "POSTED",
+      approvedByUserId: actor.id,
+      postedByUserId: actor.id,
+      postedAt: /* @__PURE__ */ new Date(),
+      updatedBy: actor.id,
+      updatedAt: /* @__PURE__ */ new Date(),
+      version: entry.version + 1
+    }).where(eq2(journalEntries.id, entry.id)).returning();
+    await writeAuditLog({
+      organizationId: entry.organizationId,
+      officeId: actor.officeId,
+      departmentId: actor.departmentId,
+      actorUserId: actor.id,
+      actorEmail: actor.email,
+      actorRole: actor.roleCode,
+      module: "ACCOUNTING",
+      action: "JOURNAL_POSTED",
+      entityType: "journal_entries",
+      entityId: updated.id,
+      summaryLo: `\u0EAD\u0EB0\u0E99\u0EB8\u0EA1\u0EB1\u0E94 \u0EC1\u0EA5\u0EB0 \u0EA5\u0EBB\u0E87\u0E9A\u0EB1\u0E99\u0E8A\u0EB5 ${updated.journalNumber}`,
+      summaryEn: `Approved and posted journal ${updated.journalNumber}`
+    });
+    return updated;
+  });
+}
+async function reversePostedJournalEntry(actor, journalId, reason, reversalDate) {
+  if (!reason || reason.trim().length < 5) {
+    throw domainError("REASON_REQUIRED", "Journal reversal requires an audit reason (min 5 characters).");
+  }
+  return db.transaction(async (tx) => {
+    const [original] = await tx.select().from(journalEntries).where(eq2(journalEntries.id, journalId));
+    if (!original) throw domainError("NOT_FOUND", "Journal entry not found.");
+    if (original.status !== "POSTED") {
+      throw domainError("INVALID_STATUS", "Only POSTED journals can be reversed.");
+    }
+    if (original.reversedByJournalId) {
+      throw domainError("ALREADY_REVERSED", `Journal ${original.journalNumber} has already been reversed.`);
+    }
+    const [period] = await tx.select().from(accountingPeriods).where(eq2(accountingPeriods.id, original.accountingPeriodId));
+    if (!period || period.status !== "OPEN") {
+      throw domainError("PERIOD_LOCKED", "Cannot post reversal in a closed or locked period.");
+    }
+    const origLines = await tx.select().from(journalLines).where(eq2(journalLines.journalEntryId, original.id)).orderBy(journalLines.lineNumber);
+    const revLineInputs = buildReversalJournalLines(
+      origLines.map((l) => ({
+        lineNumber: l.lineNumber,
+        accountId: l.accountId,
+        costCenterId: l.costCenterId,
+        departmentId: l.departmentId,
+        officeId: l.officeId,
+        currencyCode: l.currencyCode,
+        exchangeRate: l.exchangeRate,
+        debitOriginal: l.debitOriginal,
+        creditOriginal: l.creditOriginal,
+        debitBase: l.debitBase,
+        creditBase: l.creditBase,
+        description: l.description,
+        partnerType: l.partnerType,
+        partnerId: l.partnerId
+      }))
+    );
+    const validation = validateDoubleEntryJournal({
+      periodStatus: period.status,
+      currencyCode: original.currencyCode,
+      exchangeRate: original.exchangeRate,
+      lines: revLineInputs
+    });
+    if (!validation.valid) {
+      throw domainError("REVERSAL_INVALID", validation.errorMessage ?? "Reversal journal validation failed.");
+    }
+    const revNumber = makeCode("JVR");
+    const [reversal] = await tx.insert(journalEntries).values({
+      organizationId: original.organizationId,
+      officeId: original.officeId,
+      departmentId: original.departmentId,
+      journalNumber: revNumber,
+      accountingPeriodId: original.accountingPeriodId,
+      entryDate: reversalDate ?? (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
+      journalType: "REVERSAL",
+      currencyCode: original.currencyCode,
+      exchangeRate: original.exchangeRate,
+      totalDebitBase: formatMinorUnits(validation.totalDebitBaseMinor),
+      totalCreditBase: formatMinorUnits(validation.totalCreditBaseMinor),
+      referenceNo: original.journalNumber,
+      sourceModule: "ACCOUNTING",
+      sourceEntityType: "JOURNAL_REVERSAL",
+      sourceEntityId: original.id,
+      idempotencyKey: buildIntegrationIdempotencyKey("JOURNAL_ENTRY", original.id, "REVERSAL"),
+      descriptionLo: `\u0E81\u0EB1\u0E9A\u0EA5\u0EB2\u0E8D\u0E81\u0EB2\u0E99 ${original.journalNumber}: ${reason.trim()}`,
+      descriptionEn: `Reversal of ${original.journalNumber}: ${reason.trim()}`,
+      reversalOfJournalId: original.id,
+      reversalReason: reason.trim(),
+      preparedByUserId: actor.id,
+      approvedByUserId: actor.id,
+      postedByUserId: actor.id,
+      postedAt: /* @__PURE__ */ new Date(),
+      createdBy: actor.id,
+      updatedBy: actor.id,
+      status: "POSTED"
+    }).returning();
+    for (const l of validation.normalizedLines) {
+      await tx.insert(journalLines).values({
+        organizationId: original.organizationId,
+        officeId: l.officeId ?? original.officeId,
+        departmentId: l.departmentId ?? original.departmentId,
+        journalEntryId: reversal.id,
+        lineNumber: l.lineNumber,
+        accountId: l.accountId,
+        costCenterId: l.costCenterId ?? null,
+        currencyCode: l.currencyCode,
+        exchangeRate: l.exchangeRate,
+        debitOriginal: l.debitOriginal,
+        creditOriginal: l.creditOriginal,
+        debitBase: l.debitBase,
+        creditBase: l.creditBase,
+        description: l.description,
+        partnerType: l.partnerType ?? "",
+        partnerId: l.partnerId ?? "",
+        createdBy: actor.id,
+        updatedBy: actor.id,
+        status: "ACTIVE"
+      });
+    }
+    await tx.update(journalEntries).set({
+      status: "REVERSED",
+      reversedByJournalId: reversal.id,
+      reversalReason: reason.trim(),
+      updatedBy: actor.id,
+      updatedAt: /* @__PURE__ */ new Date(),
+      version: original.version + 1
+    }).where(eq2(journalEntries.id, original.id));
+    await writeAuditLog({
+      organizationId: original.organizationId,
+      officeId: actor.officeId,
+      departmentId: actor.departmentId,
+      actorUserId: actor.id,
+      actorEmail: actor.email,
+      actorRole: actor.roleCode,
+      module: "ACCOUNTING",
+      action: "JOURNAL_REVERSED",
+      entityType: "journal_entries",
+      entityId: original.id,
+      summaryLo: `\u0E81\u0EB1\u0E9A\u0EA5\u0EB2\u0E8D\u0E81\u0EB2\u0E99\u0EC3\u0E9A\u0EAA\u0EB3\u0E84\u0EB1\u0E99 ${original.journalNumber} -> ${reversal.journalNumber}`,
+      summaryEn: `Reversed posted journal ${original.journalNumber} via ${reversal.journalNumber}`,
+      metadataJson: { reason: reason.trim(), reversalJournalId: reversal.id }
+    });
+    return reversal;
+  });
+}
+async function listPostingRules() {
+  return db.select().from(postingRules).orderBy(postingRules.ruleCode);
+}
+async function createPostingRule(actor, input) {
+  const org = await getPrimaryOrganization();
+  const [created] = await db.insert(postingRules).values({
+    organizationId: org.id,
+    ruleCode: input.ruleCode.trim().toUpperCase(),
+    sourceEventType: input.sourceEventType.trim().toUpperCase(),
+    nameLo: input.nameLo.trim(),
+    nameEn: input.nameEn.trim(),
+    debitAccountId: input.debitAccountId ?? null,
+    creditAccountId: input.creditAccountId ?? null,
+    mappingConfigJson: input.mappingConfigJson ?? {},
+    requireApprovalBeforePost: input.requireApprovalBeforePost ?? true,
+    createdBy: actor.id,
+    updatedBy: actor.id,
+    status: "ACTIVE"
+  }).returning();
+  return created;
+}
+async function postPayrollRunToGlTransactional(actor, input) {
+  const org = await getPrimaryOrganization();
+  const [run] = await db.select().from(payrollRuns).where(eq2(payrollRuns.id, input.payrollRunId));
+  if (!run) throw domainError("NOT_FOUND", "Payroll run not found.");
+  const [period] = await db.select().from(accountingPeriods).where(eq2(accountingPeriods.id, input.accountingPeriodId));
+  if (!period) throw domainError("NOT_FOUND", "Accounting period not found.");
+  const otherDeductionsMinor = parseMinorUnits(run.totalDeductionsLak) - parseMinorUnits(run.totalTaxLak) - parseMinorUnits(run.totalSsoEmployeeLak);
+  const plan = buildPayrollToGlPostingPlan({
+    payrollRunId: run.id,
+    runCode: run.runCode,
+    payrollStatus: run.status,
+    periodStatus: period.status,
+    totalGrossLak: run.totalGrossLak,
+    totalEmployerSsoLak: run.totalSsoEmployerLak,
+    totalNetPayLak: run.totalNetLak,
+    totalPitLak: run.totalTaxLak,
+    totalEmployeeSsoLak: run.totalSsoEmployeeLak,
+    totalOtherDeductionsLak: formatMinorUnits(otherDeductionsMinor > 0n ? otherDeductionsMinor : 0n),
+    accounts: input.accounts
+  });
+  if (!plan.valid) {
+    throw domainError(plan.errorCode ?? "PAYROLL_GL_INVALID", plan.errorMessage ?? "Payroll GL posting invalid.");
+  }
+  const entry = await createJournalEntryTransactional(actor, {
+    accountingPeriodId: period.id,
+    entryDate: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
+    journalType: "PAYROLL",
+    currencyCode: "LAK",
+    exchangeRate: "1.000000",
+    referenceNo: run.runCode,
+    sourceModule: "HRM_PAYROLL",
+    sourceEntityType: "PAYROLL_RUN",
+    sourceEntityId: run.id,
+    idempotencyKey: plan.idempotencyKey,
+    descriptionLo: `\u0EA5\u0EBB\u0E87\u0E9A\u0EB1\u0E99\u0E8A\u0EB5\u0EC0\u0E87\u0EB4\u0E99\u0EC0\u0E94\u0EB7\u0EAD\u0E99\u0EA5\u0EA7\u0EA1 ${run.runCode} (\u0EC1\u0E8D\u0E81\u0E88\u0EB2\u0E81\u0E81\u0EB2\u0E99\u0EA2\u0EB7\u0E99\u0EA2\u0EB1\u0E99\u0EC2\u0EAD\u0E99\u0EC0\u0E87\u0EB4\u0E99\u0E97\u0EB0\u0E99\u0EB2\u0E84\u0EB2\u0E99)`,
+    descriptionEn: `Aggregated Payroll GL Posting ${run.runCode} (payment confirmation separate)`,
+    autoPost: true,
+    lines: plan.lines
+  });
+  await db.insert(transactionalOutbox).values({
+    organizationId: org.id,
+    officeId: actor.officeId,
+    departmentId: actor.departmentId,
+    topic: plan.outboxEvent.topic,
+    idempotencyKey: plan.idempotencyKey,
+    payloadJson: { ...plan.outboxEvent.payloadJson, journalEntryId: entry.id },
+    createdBy: actor.id,
+    updatedBy: actor.id,
+    status: "PROCESSED",
+    processedAt: /* @__PURE__ */ new Date()
+  }).onConflictDoNothing();
+  await db.insert(idempotencyRecords).values({
+    organizationId: org.id,
+    scope: "PAYROLL_TO_GL",
+    idempotencyKey: plan.idempotencyKey,
+    requestHash: buildPayloadHash({ payrollRunId: run.id, periodId: period.id }),
+    responseStatus: 201,
+    responseEntityId: entry.id,
+    responsePayloadJson: { journalNumber: entry.journalNumber, totalDebitBase: entry.totalDebitBase },
+    createdBy: actor.id,
+    updatedBy: actor.id
+  }).onConflictDoNothing();
+  return entry;
+}
+async function listBankAccounts() {
+  const rows = await db.select().from(bankAccounts).orderBy(bankAccounts.accountCode);
+  return rows.map(({ accountNumberEncrypted: _omit, ...safe }) => safe);
+}
+async function createBankAccount(actor, input) {
+  const org = await getPrimaryOrganization();
+  const encrypted = await encryptSecretEnvelopeAsync(input.accountNumberRaw.trim(), `bank:${input.accountCode.trim()}`, {
+    domain: "hr_private"
+  });
+  const opening = formatMinorUnits(parseMinorUnits(input.openingBalance ?? "0"));
+  const [created] = await db.insert(bankAccounts).values({
+    organizationId: org.id,
+    officeId: input.officeId ?? actor.officeId,
+    accountCode: input.accountCode.trim().toUpperCase(),
+    bankName: input.bankName.trim(),
+    branchName: input.branchName?.trim() ?? "",
+    accountNameLo: input.accountNameLo.trim(),
+    accountNameEn: (input.accountNameEn ?? input.accountNameLo).trim(),
+    accountNumberMasked: maskAccountNumber(input.accountNumberRaw),
+    accountNumberEncrypted: encrypted,
+    accountCategory: input.accountCategory ?? "BANK",
+    currencyCode: (input.currencyCode ?? "LAK").toUpperCase(),
+    glAccountId: input.glAccountId ?? null,
+    openingBalance: opening,
+    currentBalance: opening,
+    createdBy: actor.id,
+    updatedBy: actor.id,
+    status: "ACTIVE"
+  }).returning();
+  const { accountNumberEncrypted: _omit, ...safe } = created;
+  return safe;
+}
+async function listCashTransactions(limit = 100) {
+  return db.select().from(cashTransactions).orderBy(desc2(cashTransactions.transactionDate), desc2(cashTransactions.createdAt)).limit(limit);
+}
+async function createCashTransaction(actor, input) {
+  const org = await getPrimaryOrganization();
+  return db.transaction(async (tx) => {
+    const [bank] = await tx.select().from(bankAccounts).where(eq2(bankAccounts.id, input.bankAccountId));
+    if (!bank) throw domainError("NOT_FOUND", "Bank or cash account not found.");
+    const rate = input.exchangeRate ?? "1.000000";
+    const amtOrigMinor = parseMinorUnits(input.amountOriginal);
+    if (amtOrigMinor <= 0n) throw domainError("INVALID_AMOUNT", "Transaction amount must be positive.");
+    const amtBaseMinor = convertToBaseMinorUnits(formatMinorUnits(amtOrigMinor), rate);
+    const isInflow = input.transactionType === "RECEIPT" || input.transactionType === "TRANSFER_IN";
+    const nextBalance = parseMinorUnits(bank.currentBalance) + (isInflow ? amtBaseMinor : -amtBaseMinor);
+    const [created] = await tx.insert(cashTransactions).values({
+      organizationId: org.id,
+      officeId: input.officeId ?? bank.officeId ?? actor.officeId,
+      departmentId: input.departmentId ?? actor.departmentId,
+      voucherNumber: makeCode(isInflow ? "RV" : "PV"),
+      transactionType: input.transactionType,
+      bankAccountId: bank.id,
+      counterpartyBankAccountId: input.counterpartyBankAccountId ?? null,
+      transactionDate: input.transactionDate,
+      currencyCode: (input.currencyCode ?? bank.currencyCode).toUpperCase(),
+      exchangeRate: rate,
+      amountOriginal: formatMinorUnits(amtOrigMinor),
+      amountBase: formatMinorUnits(amtBaseMinor),
+      counterpartyName: input.counterpartyName?.trim() ?? "",
+      counterAccountId: input.counterAccountId ?? null,
+      description: input.description?.trim() ?? "",
+      referenceNo: input.referenceNo?.trim() ?? "",
+      createdBy: actor.id,
+      updatedBy: actor.id,
+      status: "POSTED"
+    }).returning();
+    await tx.update(bankAccounts).set({ currentBalance: formatMinorUnits(nextBalance), updatedBy: actor.id, updatedAt: /* @__PURE__ */ new Date() }).where(eq2(bankAccounts.id, bank.id));
+    await writeAuditLog({
+      organizationId: org.id,
+      officeId: actor.officeId,
+      departmentId: actor.departmentId,
+      actorUserId: actor.id,
+      actorEmail: actor.email,
+      actorRole: actor.roleCode,
+      module: "FINANCE",
+      action: `CASH_TX_${input.transactionType}`,
+      entityType: "cash_transactions",
+      entityId: created.id,
+      summaryLo: `\u0E9A\u0EB1\u0E99\u0E97\u0EB6\u0E81 ${created.voucherNumber} (${created.amountBase} LAK)`,
+      summaryEn: `Recorded ${input.transactionType} ${created.voucherNumber} (${created.amountBase} LAK)`
+    });
+    return created;
+  });
+}
+async function listPaymentRequests(limit = 100) {
+  return db.select().from(paymentRequests).orderBy(desc2(paymentRequests.createdAt)).limit(limit);
+}
+async function createPaymentRequest(actor, input) {
+  const org = await getPrimaryOrganization();
+  const rate = input.exchangeRate ?? "1.000000";
+  const reqOrig = parseMinorUnits(input.requestedAmount);
+  if (reqOrig <= 0n) throw domainError("INVALID_AMOUNT", "Requested payment amount must be positive.");
+  const reqBase = convertToBaseMinorUnits(formatMinorUnits(reqOrig), rate);
+  const [created] = await db.insert(paymentRequests).values({
+    organizationId: org.id,
+    officeId: input.officeId ?? actor.officeId,
+    departmentId: input.departmentId ?? actor.departmentId,
+    requestNumber: makeCode("PAYREQ"),
+    requestType: input.requestType ?? "SUPPLIER_PAYMENT",
+    payeeType: input.payeeType ?? "SUPPLIER",
+    payeeId: input.payeeId ?? "",
+    payeeName: input.payeeName.trim(),
+    currencyCode: (input.currencyCode ?? "LAK").toUpperCase(),
+    exchangeRate: rate,
+    requestedAmount: formatMinorUnits(reqOrig),
+    requestedAmountBase: formatMinorUnits(reqBase),
+    dueDate: input.dueDate ?? null,
+    purpose: input.purpose.trim(),
+    budgetLineId: input.budgetLineId ?? null,
+    sourceEntityType: input.sourceEntityType ?? "",
+    sourceEntityId: input.sourceEntityId ?? "",
+    requestedByUserId: actor.id,
+    createdBy: actor.id,
+    updatedBy: actor.id,
+    status: "SUBMITTED"
+  }).returning();
+  await writeAuditLog({
+    organizationId: org.id,
+    officeId: actor.officeId,
+    departmentId: actor.departmentId,
+    actorUserId: actor.id,
+    actorEmail: actor.email,
+    actorRole: actor.roleCode,
+    module: "FINANCE",
+    action: "PAYMENT_REQUEST_SUBMITTED",
+    entityType: "payment_requests",
+    entityId: created.id,
+    summaryLo: `\u0EAA\u0EC9\u0EB2\u0E87\u0EC3\u0E9A\u0E82\u0ECD\u0EC0\u0E9A\u0EB5\u0E81\u0E88\u0EC8\u0EB2\u0E8D ${created.requestNumber} (${created.requestedAmountBase} LAK)`,
+    summaryEn: `Submitted payment request ${created.requestNumber} (${created.requestedAmountBase} LAK)`
+  });
+  return created;
+}
+async function decidePaymentRequest(actor, id, decision, reason = "") {
+  const [existing] = await db.select().from(paymentRequests).where(eq2(paymentRequests.id, id));
+  if (!existing) throw domainError("NOT_FOUND", "Payment request not found.");
+  if (existing.requestedByUserId === actor.id) {
+    throw domainError("DENY_SOD_SELF_APPROVAL", "Separation of Duties: requester cannot approve their own payment request.");
+  }
+  if (existing.status !== "SUBMITTED" && existing.status !== "DRAFT") {
+    throw domainError("INVALID_STATUS", `Payment request is already ${existing.status}.`);
+  }
+  if (decision === "REJECTED" && reason.trim().length < 3) {
+    throw domainError("REASON_REQUIRED", "Rejection reason is required.");
+  }
+  const [updated] = await db.update(paymentRequests).set({
+    status: decision,
+    approvedByUserId: actor.id,
+    approvedAt: /* @__PURE__ */ new Date(),
+    decisionReason: reason.trim(),
+    updatedBy: actor.id,
+    updatedAt: /* @__PURE__ */ new Date(),
+    version: existing.version + 1
+  }).where(eq2(paymentRequests.id, id)).returning();
+  await writeAuditLog({
+    organizationId: existing.organizationId,
+    officeId: actor.officeId,
+    departmentId: actor.departmentId,
+    actorUserId: actor.id,
+    actorEmail: actor.email,
+    actorRole: actor.roleCode,
+    module: "FINANCE",
+    action: `PAYMENT_REQUEST_${decision}`,
+    entityType: "payment_requests",
+    entityId: updated.id,
+    summaryLo: `${decision === "APPROVED" ? "\u0EAD\u0EB0\u0E99\u0EB8\u0EA1\u0EB1\u0E94" : "\u0E9B\u0EB0\u0E95\u0EB4\u0EC0\u0EAA\u0E94"} \u0EC3\u0E9A\u0E82\u0ECD\u0EC0\u0E9A\u0EB5\u0E81\u0E88\u0EC8\u0EB2\u0E8D ${updated.requestNumber}`,
+    summaryEn: `${decision} payment request ${updated.requestNumber}`
+  });
+  return updated;
+}
+async function listPayments(limit = 100) {
+  return db.select().from(payments).orderBy(desc2(payments.paymentDate), desc2(payments.createdAt)).limit(limit);
+}
+async function confirmPaymentDisbursement(actor, input) {
+  return db.transaction(async (tx) => {
+    const [reqRow] = await tx.select().from(paymentRequests).where(eq2(paymentRequests.id, input.paymentRequestId));
+    if (!reqRow) throw domainError("NOT_FOUND", "Payment request not found.");
+    if (reqRow.status !== "APPROVED") {
+      throw domainError("INVALID_STATUS", "Only APPROVED payment requests can be confirmed as paid.");
+    }
+    if (reqRow.requestedByUserId === actor.id) {
+      throw domainError("DENY_SOD_SELF_APPROVAL", "Separation of Duties: requester cannot confirm payment for their own request.");
+    }
+    const [bank] = await tx.select().from(bankAccounts).where(eq2(bankAccounts.id, input.bankAccountId));
+    if (!bank) throw domainError("NOT_FOUND", "Bank account not found.");
+    const paidBase = parseMinorUnits(reqRow.requestedAmountBase);
+    const nextBalance = parseMinorUnits(bank.currentBalance) - paidBase;
+    const [payment] = await tx.insert(payments).values({
+      organizationId: reqRow.organizationId,
+      officeId: reqRow.officeId ?? actor.officeId,
+      departmentId: reqRow.departmentId ?? actor.departmentId,
+      paymentNumber: makeCode("PAY"),
+      paymentRequestId: reqRow.id,
+      bankAccountId: bank.id,
+      paymentMethod: input.paymentMethod ?? "BANK_TRANSFER",
+      paymentDate: input.paymentDate,
+      currencyCode: reqRow.currencyCode,
+      exchangeRate: reqRow.exchangeRate,
+      paidAmount: reqRow.requestedAmount,
+      paidAmountBase: reqRow.requestedAmountBase,
+      bankReferenceNo: input.bankReferenceNo.trim(),
+      confirmedByUserId: actor.id,
+      notes: input.notes?.trim() ?? "",
+      createdBy: actor.id,
+      updatedBy: actor.id,
+      status: "CONFIRMED"
+    }).returning();
+    await tx.update(paymentRequests).set({ status: "PAID", updatedBy: actor.id, updatedAt: /* @__PURE__ */ new Date(), version: reqRow.version + 1 }).where(eq2(paymentRequests.id, reqRow.id));
+    await tx.update(bankAccounts).set({ currentBalance: formatMinorUnits(nextBalance), updatedBy: actor.id, updatedAt: /* @__PURE__ */ new Date() }).where(eq2(bankAccounts.id, bank.id));
+    await writeAuditLog({
+      organizationId: reqRow.organizationId,
+      officeId: actor.officeId,
+      departmentId: actor.departmentId,
+      actorUserId: actor.id,
+      actorEmail: actor.email,
+      actorRole: actor.roleCode,
+      module: "FINANCE",
+      action: "PAYMENT_CONFIRMED",
+      entityType: "payments",
+      entityId: payment.id,
+      summaryLo: `\u0EA2\u0EB7\u0E99\u0EA2\u0EB1\u0E99\u0E81\u0EB2\u0E99\u0E88\u0EC8\u0EB2\u0E8D\u0EC0\u0E87\u0EB4\u0E99 ${payment.paymentNumber} (${payment.paidAmountBase} LAK, Ref: ${payment.bankReferenceNo})`,
+      summaryEn: `Confirmed payment ${payment.paymentNumber} (${payment.paidAmountBase} LAK, Ref: ${payment.bankReferenceNo})`
+    });
+    return payment;
+  });
+}
+async function listCashAdvances() {
+  return db.select().from(cashAdvances).orderBy(desc2(cashAdvances.advanceDate));
+}
+async function createCashAdvance(actor, input) {
+  const org = await getPrimaryOrganization();
+  const amt = parseMinorUnits(input.amountBase);
+  if (amt <= 0n) throw domainError("INVALID_AMOUNT", "Cash advance amount must be positive.");
+  const [created] = await db.insert(cashAdvances).values({
+    organizationId: org.id,
+    officeId: input.officeId ?? actor.officeId,
+    departmentId: input.departmentId ?? actor.departmentId,
+    advanceNumber: makeCode("ADV"),
+    requesterUserId: actor.id,
+    advanceDate: input.advanceDate,
+    expectedSettlementDate: input.expectedSettlementDate ?? null,
+    currencyCode: "LAK",
+    amountBase: formatMinorUnits(amt),
+    purpose: input.purpose.trim(),
+    createdBy: actor.id,
+    updatedBy: actor.id,
+    status: "SUBMITTED"
+  }).returning();
+  return created;
+}
+async function createBankReconciliation(actor, input) {
+  const [bank] = await db.select().from(bankAccounts).where(eq2(bankAccounts.id, input.bankAccountId));
+  if (!bank) throw domainError("NOT_FOUND", "Bank account not found.");
+  const stmt = parseMinorUnits(input.statementClosingBalance);
+  const book = parseMinorUnits(bank.currentBalance);
+  const variance = stmt - book;
+  const [created] = await db.insert(bankReconciliations).values({
+    organizationId: bank.organizationId,
+    officeId: bank.officeId ?? actor.officeId,
+    bankAccountId: bank.id,
+    statementDate: input.statementDate,
+    statementClosingBalance: formatMinorUnits(stmt),
+    bookClosingBalance: formatMinorUnits(book),
+    varianceAmount: formatMinorUnits(variance),
+    matchedTransactionIdsJson: input.matchedTransactionIds ?? [],
+    reconciledByUserId: actor.id,
+    notes: input.notes?.trim() ?? "",
+    createdBy: actor.id,
+    updatedBy: actor.id,
+    status: variance === 0n ? "RECONCILED" : "DRAFT"
+  }).returning();
+  return created;
+}
+async function listBankReconciliations() {
+  return db.select().from(bankReconciliations).orderBy(desc2(bankReconciliations.statementDate));
+}
+async function listBudgetsWithLines() {
+  const [allBudgets, allLines] = await Promise.all([
+    db.select().from(budgets).orderBy(desc2(budgets.createdAt)),
+    db.select().from(budgetLines).orderBy(budgetLines.createdAt)
+  ]);
+  const lineMap = /* @__PURE__ */ new Map();
+  for (const l of allLines) {
+    const calc = computeBudgetAvailableMinor({
+      allocatedBase: l.allocatedBase,
+      revisedBase: l.revisedBase,
+      reservedBase: l.reservedBase,
+      committedBase: l.committedBase,
+      actualBase: l.actualBase
+    });
+    const arr = lineMap.get(l.budgetId) ?? [];
+    arr.push({ ...l, availableBase: formatMinorUnits(calc.availableMinor) });
+    lineMap.set(l.budgetId, arr);
+  }
+  return allBudgets.map((b) => ({ ...b, lines: lineMap.get(b.id) ?? [] }));
+}
+async function createBudgetWithLines(actor, input) {
+  const org = await getPrimaryOrganization();
+  return db.transaction(async (tx) => {
+    let totalMinor = 0n;
+    for (const l of input.lines) {
+      totalMinor += parseMinorUnits(l.allocatedBase);
+    }
+    const [budget] = await tx.insert(budgets).values({
+      organizationId: org.id,
+      officeId: input.officeId ?? actor.officeId,
+      departmentId: input.departmentId ?? actor.departmentId,
+      budgetCode: input.budgetCode.trim().toUpperCase(),
+      fiscalYearId: input.fiscalYearId,
+      nameLo: input.nameLo.trim(),
+      nameEn: input.nameEn.trim(),
+      budgetScope: input.budgetScope ?? "DEPARTMENT",
+      currencyCode: "LAK",
+      totalBudgetBase: formatMinorUnits(totalMinor),
+      createdBy: actor.id,
+      updatedBy: actor.id,
+      status: "APPROVED",
+      approvedByUserId: actor.id,
+      approvedAt: /* @__PURE__ */ new Date()
+    }).returning();
+    const createdLines = [];
+    for (const l of input.lines) {
+      const alloc = formatMinorUnits(parseMinorUnits(l.allocatedBase));
+      const [line] = await tx.insert(budgetLines).values({
+        organizationId: org.id,
+        officeId: input.officeId ?? actor.officeId,
+        departmentId: input.departmentId ?? actor.departmentId,
+        budgetId: budget.id,
+        accountId: l.accountId,
+        costCenterId: l.costCenterId ?? null,
+        lineNameLo: l.lineNameLo.trim(),
+        lineNameEn: (l.lineNameEn ?? l.lineNameLo).trim(),
+        allocatedBase: alloc,
+        revisedBase: alloc,
+        createdBy: actor.id,
+        updatedBy: actor.id,
+        status: "ACTIVE"
+      }).returning();
+      createdLines.push(line);
+    }
+    await writeAuditLog({
+      organizationId: org.id,
+      officeId: actor.officeId,
+      departmentId: actor.departmentId,
+      actorUserId: actor.id,
+      actorEmail: actor.email,
+      actorRole: actor.roleCode,
+      module: "BUDGET",
+      action: "BUDGET_CREATED",
+      entityType: "budgets",
+      entityId: budget.id,
+      summaryLo: `\u0EAA\u0EC9\u0EB2\u0E87\u0E87\u0EBB\u0E9A\u0E9B\u0EB0\u0EA1\u0EB2\u0E99 ${budget.budgetCode} (${budget.totalBudgetBase} LAK)`,
+      summaryEn: `Created budget ${budget.budgetCode} (${budget.totalBudgetBase} LAK)`
+    });
+    return { ...budget, lines: createdLines };
+  });
+}
+async function reserveBudgetTransactional(actor, input) {
+  return db.transaction(async (tx) => {
+    const locked = await tx.execute(sql2`SELECT id, organization_id, allocated_base, revised_base, reserved_base, committed_base, actual_base, version FROM budget_lines WHERE id = ${input.budgetLineId} FOR UPDATE`);
+    const row = locked.rows[0];
+    if (!row) throw domainError("NOT_FOUND", "Budget line not found.");
+    const evalRes = evaluateBudgetReservation(
+      {
+        allocatedBase: row.allocated_base,
+        revisedBase: row.revised_base,
+        reservedBase: row.reserved_base,
+        committedBase: row.committed_base,
+        actualBase: row.actual_base
+      },
+      input.amountBase,
+      Boolean(input.allowOverride)
+    );
+    if (!evalRes.allowed) {
+      throw domainError("BUDGET_EXCEEDED", evalRes.reason);
+    }
+    const [reservation] = await tx.insert(budgetReservations).values({
+      organizationId: row.organization_id,
+      officeId: actor.officeId,
+      departmentId: actor.departmentId,
+      budgetLineId: row.id,
+      sourceEntityType: input.sourceEntityType,
+      sourceEntityId: input.sourceEntityId,
+      stage: "RESERVED",
+      amountBase: formatMinorUnits(parseMinorUnits(input.amountBase)),
+      isOverride: evalRes.requiresOverride,
+      overrideApprovedByUserId: evalRes.requiresOverride ? actor.id : null,
+      overrideReason: input.overrideReason?.trim() ?? "",
+      createdBy: actor.id,
+      updatedBy: actor.id,
+      status: "ACTIVE"
+    }).returning();
+    await tx.update(budgetLines).set({
+      reservedBase: evalRes.newReservedBase,
+      updatedBy: actor.id,
+      updatedAt: /* @__PURE__ */ new Date(),
+      version: row.version + 1
+    }).where(eq2(budgetLines.id, row.id));
+    return { reservation, availableAfterBase: evalRes.availableAfterBase };
+  });
+}
+async function releaseOrTransitionBudgetReservation(actor, sourceEntityType, sourceEntityId, action) {
+  return db.transaction(async (tx) => {
+    const [resRow] = await tx.select().from(budgetReservations).where(
+      and2(
+        eq2(budgetReservations.sourceEntityType, sourceEntityType),
+        eq2(budgetReservations.sourceEntityId, sourceEntityId),
+        eq2(budgetReservations.status, "ACTIVE")
+      )
+    );
+    if (!resRow) return null;
+    const locked = await tx.execute(sql2`SELECT id, allocated_base, revised_base, reserved_base, committed_base, actual_base, version FROM budget_lines WHERE id = ${resRow.budgetLineId} FOR UPDATE`);
+    const line = locked.rows[0];
+    if (!line) return null;
+    const fromStage = resRow.stage === "COMMITTED" ? "COMMITTED" : "RESERVED";
+    const nextState = transitionBudgetStage(
+      {
+        allocatedBase: line.allocated_base,
+        revisedBase: line.revised_base,
+        reservedBase: line.reserved_base,
+        committedBase: line.committed_base,
+        actualBase: line.actual_base
+      },
+      fromStage,
+      action,
+      resRow.amountBase
+    );
+    await tx.update(budgetLines).set({
+      reservedBase: nextState.reservedBase,
+      committedBase: nextState.committedBase,
+      actualBase: nextState.actualBase,
+      updatedBy: actor.id,
+      updatedAt: /* @__PURE__ */ new Date(),
+      version: line.version + 1
+    }).where(eq2(budgetLines.id, line.id));
+    const nextStage = action === "RELEASE" ? "RELEASED" : action === "COMMIT" ? "COMMITTED" : "CONSUMED";
+    const nextStatus = action === "COMMIT" ? "ACTIVE" : nextStage;
+    const [updatedRes] = await tx.update(budgetReservations).set({
+      stage: nextStage,
+      status: nextStatus,
+      releasedAt: action === "RELEASE" ? /* @__PURE__ */ new Date() : null,
+      updatedBy: actor.id,
+      updatedAt: /* @__PURE__ */ new Date(),
+      version: resRow.version + 1
+    }).where(eq2(budgetReservations.id, resRow.id)).returning();
+    return updatedRes;
+  });
+}
+async function reviseBudgetLine(actor, budgetLineId, deltaAmountBase, reason) {
+  if (!reason || reason.trim().length < 5) throw domainError("REASON_REQUIRED", "Budget revision reason is required.");
+  return db.transaction(async (tx) => {
+    const [line] = await tx.select().from(budgetLines).where(eq2(budgetLines.id, budgetLineId));
+    if (!line) throw domainError("NOT_FOUND", "Budget line not found.");
+    const prev = parseMinorUnits(line.revisedBase) > 0n ? parseMinorUnits(line.revisedBase) : parseMinorUnits(line.allocatedBase);
+    const delta = parseMinorUnits(deltaAmountBase);
+    const nextAmt = prev + delta;
+    if (nextAmt < 0n) throw domainError("INVALID_AMOUNT", "Revised budget cannot be negative.");
+    const [rev] = await tx.insert(budgetRevisions).values({
+      organizationId: line.organizationId,
+      officeId: line.officeId,
+      departmentId: line.departmentId,
+      budgetLineId: line.id,
+      revisionType: delta >= 0n ? "INCREASE" : "DECREASE",
+      previousAmountBase: formatMinorUnits(prev),
+      deltaAmountBase: formatMinorUnits(delta),
+      newAmountBase: formatMinorUnits(nextAmt),
+      reason: reason.trim(),
+      approvedByUserId: actor.id,
+      createdBy: actor.id,
+      updatedBy: actor.id,
+      status: "APPROVED"
+    }).returning();
+    await tx.update(budgetLines).set({ revisedBase: formatMinorUnits(nextAmt), updatedBy: actor.id, updatedAt: /* @__PURE__ */ new Date(), version: line.version + 1 }).where(eq2(budgetLines.id, line.id));
+    return rev;
+  });
+}
+async function getFinanceDashboardData(viewerRole) {
+  const [
+    banks,
+    arInvoices,
+    apInvoices,
+    coa,
+    postedJournals,
+    allJournalLines,
+    allBudgetLines,
+    payReqs,
+    prs,
+    draftJournals,
+    allPayrollRuns,
+    payrollLinks,
+    allStockBalances,
+    allProducts,
+    allDepts,
+    allOffices,
+    allSuppliers,
+    allWarehouses
+  ] = await Promise.all([
+    db.select().from(bankAccounts),
+    db.select().from(invoices),
+    db.select().from(supplierInvoices),
+    db.select().from(chartOfAccounts),
+    db.select().from(journalEntries).where(eq2(journalEntries.status, "POSTED")),
+    db.select().from(journalLines),
+    db.select().from(budgetLines),
+    db.select().from(paymentRequests).where(eq2(paymentRequests.status, "SUBMITTED")),
+    db.select().from(purchaseRequests).where(eq2(purchaseRequests.status, "SUBMITTED")),
+    db.select().from(journalEntries).where(eq2(journalEntries.status, "DRAFT")),
+    db.select().from(payrollRuns),
+    db.select().from(accountingSourceLinks).where(eq2(accountingSourceLinks.sourceEntityType, "PAYROLL_RUN")),
+    db.select().from(stockBalances),
+    db.select().from(products),
+    db.select().from(departments),
+    db.select().from(offices),
+    db.select().from(suppliers),
+    db.select().from(warehouses)
+  ]);
+  let cashTotal = 0n;
+  for (const b of banks) cashTotal += parseMinorUnits(b.currentBalance);
+  let arOutstanding = 0n;
+  for (const inv of arInvoices) {
+    if (!["CANCELLED", "DRAFT"].includes(inv.status)) arOutstanding += parseMinorUnits(inv.outstandingBase);
+  }
+  let apOutstanding = 0n;
+  for (const sinv of apInvoices) {
+    if (!["CANCELLED", "DRAFT"].includes(sinv.status)) apOutstanding += parseMinorUnits(sinv.outstandingBase);
+  }
+  const postedIdSet = new Set(postedJournals.map((j) => j.id));
+  const postedEntryMap = new Map(postedJournals.map((j) => [j.id, j]));
+  const coaMap = new Map(coa.map((c) => [c.id, c]));
+  let revenueYtd = 0n;
+  let expenseYtd = 0n;
+  const monthlyMap = /* @__PURE__ */ new Map();
+  for (const l of allJournalLines) {
+    if (!postedIdSet.has(l.journalEntryId)) continue;
+    const acc = coaMap.get(l.accountId);
+    if (!acc) continue;
+    const entry = postedEntryMap.get(l.journalEntryId);
+    const monthKey = entry?.entryDate?.slice(0, 7) ?? "N/A";
+    const m = monthlyMap.get(monthKey) ?? { rev: 0n, exp: 0n };
+    const dr = parseMinorUnits(l.debitBase);
+    const cr = parseMinorUnits(l.creditBase);
+    if (acc.accountType === "REVENUE") {
+      const net2 = cr - dr;
+      revenueYtd += net2;
+      m.rev += net2;
+    } else if (acc.accountType === "EXPENSE") {
+      const net2 = dr - cr;
+      expenseYtd += net2;
+      m.exp += net2;
+    }
+    monthlyMap.set(monthKey, m);
+  }
+  let budAlloc = 0n;
+  let budRes = 0n;
+  let budCom = 0n;
+  let budAct = 0n;
+  for (const bl of allBudgetLines) {
+    const eff = parseMinorUnits(bl.revisedBase) > 0n ? parseMinorUnits(bl.revisedBase) : parseMinorUnits(bl.allocatedBase);
+    budAlloc += eff;
+    budRes += parseMinorUnits(bl.reservedBase);
+    budCom += parseMinorUnits(bl.committedBase);
+    budAct += parseMinorUnits(bl.actualBase);
+  }
+  const postedPayrollIds = new Set(payrollLinks.map((p) => p.sourceEntityId));
+  const unpostedPayrollRunsCount = allPayrollRuns.filter(
+    (r) => ["APPROVED", "FINALIZED"].includes(r.status) && !postedPayrollIds.has(r.id)
+  ).length;
+  const prodMap = new Map(allProducts.map((p) => [p.id, p]));
+  let lowStockItemsCount = 0;
+  for (const sb of allStockBalances) {
+    const p = prodMap.get(sb.productId);
+    if (p && Number(sb.onHandQuantity) <= Number(p.reorderPoint) && Number(p.reorderPoint) > 0) {
+      lowStockItemsCount += 1;
+    }
+  }
+  const deptSpendSummary = allDepts.map((d) => {
+    let bSum = 0n;
+    let aSum = 0n;
+    for (const bl of allBudgetLines) {
+      if (bl.departmentId === d.id) {
+        bSum += parseMinorUnits(bl.revisedBase) > 0n ? parseMinorUnits(bl.revisedBase) : parseMinorUnits(bl.allocatedBase);
+        aSum += parseMinorUnits(bl.actualBase);
+      }
+    }
+    return {
+      departmentId: d.id,
+      code: d.code,
+      nameLo: d.nameLo,
+      nameEn: d.nameEn,
+      budgetBase: formatMinorUnits(bSum),
+      actualBase: formatMinorUnits(aSum)
+    };
+  });
+  const whOfficeMap = new Map(allWarehouses.map((w) => [w.id, w.officeId]));
+  const officeSummary = allOffices.map((o) => {
+    let oCash = 0n;
+    for (const b of banks) if (b.officeId === o.id) oCash += parseMinorUnits(b.currentBalance);
+    let oInv = 0n;
+    for (const sb of allStockBalances) {
+      if (whOfficeMap.get(sb.warehouseId) === o.id) oInv += parseMinorUnits(sb.totalValueBase);
+    }
+    return {
+      officeId: o.id,
+      code: o.code,
+      nameLo: o.nameLo,
+      nameEn: o.nameEn,
+      cashBase: formatMinorUnits(oCash),
+      inventoryValueBase: formatMinorUnits(oInv)
+    };
+  });
+  const supMap = new Map(allSuppliers.map((s) => [s.id, s]));
+  const upcomingPayables = apInvoices.filter((i) => parseMinorUnits(i.outstandingBase) > 0n && !["CANCELLED", "DRAFT"].includes(i.status)).sort((a, b) => a.dueDate.localeCompare(b.dueDate)).slice(0, 8).map((i) => ({
+    id: i.id,
+    invoiceNumber: i.invoiceNumber,
+    supplierName: supMap.get(i.supplierId)?.nameLo ?? i.supplierId,
+    dueDate: i.dueDate,
+    outstandingBase: i.outstandingBase
+  }));
+  const monthlyRevenueVsExpense = Array.from(monthlyMap.entries()).sort(([a], [b]) => a.localeCompare(b)).map(([month, v]) => ({
+    month,
+    revenueBase: formatMinorUnits(v.rev),
+    expenseBase: formatMinorUnits(v.exp)
+  }));
+  return {
+    generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    currencyCode: "LAK",
+    cashAndBankTotalBase: formatMinorUnits(cashTotal),
+    arOutstandingBase: formatMinorUnits(arOutstanding),
+    apOutstandingBase: formatMinorUnits(apOutstanding),
+    revenueYtdBase: formatMinorUnits(revenueYtd),
+    expenseYtdBase: formatMinorUnits(expenseYtd),
+    netResultYtdBase: formatMinorUnits(revenueYtd - expenseYtd),
+    budgetAllocatedBase: formatMinorUnits(budAlloc),
+    budgetReservedBase: formatMinorUnits(budRes),
+    budgetCommittedBase: formatMinorUnits(budCom),
+    budgetActualBase: formatMinorUnits(budAct),
+    budgetRemainingBase: formatMinorUnits(budAlloc - budRes - budCom - budAct),
+    pendingPaymentRequestsCount: payReqs.length,
+    pendingPurchaseRequestsCount: prs.length,
+    pendingJournalsCount: draftJournals.length,
+    unpostedPayrollRunsCount,
+    lowStockItemsCount,
+    monthlyRevenueVsExpense,
+    departmentSpendSummary: deptSpendSummary,
+    officeSummary,
+    upcomingPayables,
+    viewerRole
+  };
+}
+async function generateErpReport(reportCode, filters = {}) {
+  const generatedAt = (/* @__PURE__ */ new Date()).toISOString();
+  const asOfDate = filters.endDate ?? generatedAt.slice(0, 10);
+  const [coa, postedJournals, allLines] = await Promise.all([
+    db.select().from(chartOfAccounts).orderBy(chartOfAccounts.accountCode),
+    db.select().from(journalEntries).where(eq2(journalEntries.status, "POSTED")).orderBy(journalEntries.entryDate),
+    db.select().from(journalLines)
+  ]);
+  const filteredJournals = postedJournals.filter((j) => {
+    if (filters.startDate && j.entryDate < filters.startDate) return false;
+    if (filters.endDate && j.entryDate > filters.endDate) return false;
+    if (filters.officeId && j.officeId !== filters.officeId) return false;
+    if (filters.departmentId && j.departmentId !== filters.departmentId) return false;
+    return true;
+  });
+  const filteredJournalMap = new Map(filteredJournals.map((j) => [j.id, j]));
+  const filteredLines = allLines.filter((l) => filteredJournalMap.has(l.journalEntryId));
+  const coaMap = new Map(coa.map((c) => [c.id, c]));
+  const tb = computeTrialBalance(
+    coa.map((c) => ({
+      id: c.id,
+      accountCode: c.accountCode,
+      nameLo: c.nameLo,
+      nameEn: c.nameEn,
+      accountType: c.accountType,
+      normalBalance: c.normalBalance
+    })),
+    filteredLines.map((l) => ({ accountId: l.accountId, debitBase: l.debitBase, creditBase: l.creditBase }))
+  );
+  switch (reportCode) {
+    case "TRIAL_BALANCE":
+      return {
+        reportCode,
+        titleLo: "\u0EC3\u0E9A\u0E94\u0EB8\u0EC8\u0E99\u0E94\u0EC8\u0EBD\u0E87 (Trial Balance)",
+        titleEn: "Trial Balance",
+        generatedAt,
+        filtersApplied: { startDate: filters.startDate ?? null, endDate: filters.endDate ?? null },
+        columns: [
+          { key: "accountCode", labelLo: "\u0EC0\u0EA5\u0E81\u0E9A\u0EB1\u0E99\u0E8A\u0EB5", labelEn: "Account Code" },
+          { key: "nameLo", labelLo: "\u0E8A\u0EB7\u0EC8\u0E9A\u0EB1\u0E99\u0E8A\u0EB5 (\u0EA5\u0EB2\u0EA7)", labelEn: "Account Name (Lao)" },
+          { key: "accountType", labelLo: "\u0EDD\u0EA7\u0E94\u0E9A\u0EB1\u0E99\u0E8A\u0EB5", labelEn: "Type" },
+          { key: "totalDebitBase", labelLo: "\u0EA5\u0EA7\u0EA1\u0EC0\u0E94\u0E9A\u0EB4\u0E94 (LAK)", labelEn: "Total Debit" },
+          { key: "totalCreditBase", labelLo: "\u0EA5\u0EA7\u0EA1\u0EC0\u0E84\u0EA3\u0E94\u0EB4\u0E94 (LAK)", labelEn: "Total Credit" },
+          { key: "closingDebitBase", labelLo: "\u0E8D\u0EAD\u0E94\u0E84\u0EBB\u0E87\u0EC0\u0EAB\u0EBC\u0EB7\u0EAD \u0EC0\u0E94\u0E9A\u0EB4\u0E94", labelEn: "Closing Debit" },
+          { key: "closingCreditBase", labelLo: "\u0E8D\u0EAD\u0E94\u0E84\u0EBB\u0E87\u0EC0\u0EAB\u0EBC\u0EB7\u0EAD \u0EC0\u0E84\u0EA3\u0E94\u0EB4\u0E94", labelEn: "Closing Credit" }
+        ],
+        rows: tb.rows.map((r) => ({ ...r })),
+        totals: {
+          grandTotalDebitBase: tb.grandTotalDebitBase,
+          grandTotalCreditBase: tb.grandTotalCreditBase,
+          balanced: tb.isBalanced ? "YES" : "NO"
+        }
+      };
+    case "GENERAL_LEDGER": {
+      const glRows = filteredLines.filter((l) => !filters.accountId || l.accountId === filters.accountId).map((l) => {
+        const j = filteredJournalMap.get(l.journalEntryId);
+        const acc = coaMap.get(l.accountId);
+        return {
+          entryDate: j?.entryDate ?? "",
+          journalNumber: j?.journalNumber ?? "",
+          accountCode: acc?.accountCode ?? "",
+          accountNameLo: acc?.nameLo ?? "",
+          description: l.description || j?.descriptionLo || "",
+          debitBase: l.debitBase,
+          creditBase: l.creditBase
+        };
+      });
+      return {
+        reportCode,
+        titleLo: "\u0E9B\u0EB6\u0EC9\u0EA1\u0E9A\u0EB1\u0E99\u0E8A\u0EB5\u0EC3\u0EAB\u0E8D\u0EC8\u0EC1\u0E8D\u0E81\u0E9B\u0EB0\u0EC0\u0E9E\u0E94 (General Ledger)",
+        titleEn: "General Ledger",
+        generatedAt,
+        filtersApplied: { accountId: filters.accountId ?? null },
+        columns: [
+          { key: "entryDate", labelLo: "\u0EA7\u0EB1\u0E99\u0E97\u0EB5", labelEn: "Date" },
+          { key: "journalNumber", labelLo: "\u0EC0\u0EA5\u0E81\u0EC3\u0E9A\u0EAA\u0EB3\u0E84\u0EB1\u0E99", labelEn: "Journal No" },
+          { key: "accountCode", labelLo: "\u0EC0\u0EA5\u0E81\u0E9A\u0EB1\u0E99\u0E8A\u0EB5", labelEn: "Account" },
+          { key: "accountNameLo", labelLo: "\u0E8A\u0EB7\u0EC8\u0E9A\u0EB1\u0E99\u0E8A\u0EB5", labelEn: "Account Name" },
+          { key: "description", labelLo: "\u0EA5\u0EB2\u0E8D\u0EA5\u0EB0\u0EAD\u0EBD\u0E94", labelEn: "Description" },
+          { key: "debitBase", labelLo: "\u0EC0\u0E94\u0E9A\u0EB4\u0E94 (LAK)", labelEn: "Debit" },
+          { key: "creditBase", labelLo: "\u0EC0\u0E84\u0EA3\u0E94\u0EB4\u0E94 (LAK)", labelEn: "Credit" }
+        ],
+        rows: glRows
+      };
+    }
+    case "JOURNAL_REGISTER":
+      return {
+        reportCode,
+        titleLo: "\u0E97\u0EB0\u0E9A\u0EBD\u0E99\u0EC3\u0E9A\u0EAA\u0EB3\u0E84\u0EB1\u0E99\u0EA5\u0EBB\u0E87\u0E9A\u0EB1\u0E99\u0E8A\u0EB5 (Journal Register)",
+        titleEn: "Journal Register",
+        generatedAt,
+        filtersApplied: { startDate: filters.startDate ?? null, endDate: filters.endDate ?? null },
+        columns: [
+          { key: "journalNumber", labelLo: "\u0EC0\u0EA5\u0E81\u0EC3\u0E9A\u0EAA\u0EB3\u0E84\u0EB1\u0E99", labelEn: "Journal No" },
+          { key: "entryDate", labelLo: "\u0EA7\u0EB1\u0E99\u0E97\u0EB5", labelEn: "Date" },
+          { key: "journalType", labelLo: "\u0E9B\u0EB0\u0EC0\u0E9E\u0E94", labelEn: "Type" },
+          { key: "referenceNo", labelLo: "\u0EC0\u0EAD\u0E81\u0EB0\u0EAA\u0EB2\u0E99\u0EAD\u0EC9\u0EB2\u0E87\u0EAD\u0EB5\u0E87", labelEn: "Ref" },
+          { key: "descriptionLo", labelLo: "\u0EC0\u0E99\u0EB7\u0EC9\u0EAD\u0EC3\u0E99", labelEn: "Description" },
+          { key: "totalDebitBase", labelLo: "\u0EA1\u0EB9\u0E99\u0E84\u0EC8\u0EB2 (LAK)", labelEn: "Amount (LAK)" },
+          { key: "status", labelLo: "\u0EAA\u0EB0\u0E96\u0EB2\u0E99\u0EB0", labelEn: "Status" }
+        ],
+        rows: filteredJournals.map((j) => ({
+          journalNumber: j.journalNumber,
+          entryDate: j.entryDate,
+          journalType: j.journalType,
+          referenceNo: j.referenceNo,
+          descriptionLo: j.descriptionLo,
+          totalDebitBase: j.totalDebitBase,
+          status: j.status
+        }))
+      };
+    case "BALANCE_SHEET": {
+      const bsRows = tb.rows.filter((r) => ["ASSET", "LIABILITY", "EQUITY"].includes(r.accountType));
+      let assets = 0n;
+      let liabilities = 0n;
+      let equity = 0n;
+      for (const r of bsRows) {
+        const val = parseMinorUnits(r.netBalanceBase);
+        if (r.accountType === "ASSET") assets += val;
+        else if (r.accountType === "LIABILITY") liabilities += val;
+        else equity += val;
+      }
+      return {
+        reportCode,
+        titleLo: "\u0EC3\u0E9A\u0EAA\u0EB0\u0EAB\u0EBC\u0EB8\u0E9A\u0E8A\u0EB1\u0E9A\u0EAA\u0EBB\u0EA1\u0E9A\u0EB1\u0E94 (Balance Sheet)",
+        titleEn: "Balance Sheet",
+        generatedAt,
+        filtersApplied: { endDate: asOfDate },
+        columns: [
+          { key: "accountType", labelLo: "\u0EDD\u0EA7\u0E94", labelEn: "Section" },
+          { key: "accountCode", labelLo: "\u0EC0\u0EA5\u0E81\u0E9A\u0EB1\u0E99\u0E8A\u0EB5", labelEn: "Account Code" },
+          { key: "nameLo", labelLo: "\u0E8A\u0EB7\u0EC8\u0E9A\u0EB1\u0E99\u0E8A\u0EB5", labelEn: "Account Name" },
+          { key: "netBalanceBase", labelLo: "\u0E8D\u0EAD\u0E94\u0E84\u0EBB\u0E87\u0EC0\u0EAB\u0EBC\u0EB7\u0EAD (LAK)", labelEn: "Balance (LAK)" }
+        ],
+        rows: bsRows.map((r) => ({ ...r })),
+        totals: {
+          totalAssetsBase: formatMinorUnits(assets),
+          totalLiabilitiesBase: formatMinorUnits(liabilities),
+          totalEquityBase: formatMinorUnits(equity)
+        }
+      };
+    }
+    case "INCOME_STATEMENT": {
+      const plRows = tb.rows.filter((r) => ["REVENUE", "EXPENSE"].includes(r.accountType));
+      let rev = 0n;
+      let exp = 0n;
+      for (const r of plRows) {
+        if (r.accountType === "REVENUE") rev += parseMinorUnits(r.netBalanceBase);
+        else exp += parseMinorUnits(r.netBalanceBase);
+      }
+      return {
+        reportCode,
+        titleLo: "\u0EC3\u0E9A\u0EA5\u0EB2\u0E8D\u0E87\u0EB2\u0E99\u0E9C\u0EBB\u0E99\u0EC4\u0E94\u0EC9\u0EAE\u0EB1\u0E9A (Income Statement)",
+        titleEn: "Income Statement",
+        generatedAt,
+        filtersApplied: { startDate: filters.startDate ?? null, endDate: asOfDate },
+        columns: [
+          { key: "accountType", labelLo: "\u0EDD\u0EA7\u0E94", labelEn: "Category" },
+          { key: "accountCode", labelLo: "\u0EC0\u0EA5\u0E81\u0E9A\u0EB1\u0E99\u0E8A\u0EB5", labelEn: "Code" },
+          { key: "nameLo", labelLo: "\u0EA5\u0EB2\u0E8D\u0E81\u0EB2\u0E99", labelEn: "Account" },
+          { key: "netBalanceBase", labelLo: "\u0EA1\u0EB9\u0E99\u0E84\u0EC8\u0EB2 (LAK)", labelEn: "Amount (LAK)" }
+        ],
+        rows: plRows.map((r) => ({ ...r })),
+        totals: {
+          totalRevenueBase: formatMinorUnits(rev),
+          totalExpenseBase: formatMinorUnits(exp),
+          netProfitLossBase: formatMinorUnits(rev - exp)
+        }
+      };
+    }
+    case "CASH_FLOW_STATEMENT":
+    case "CASHBOOK":
+    case "BANKBOOK": {
+      const [txs, banks] = await Promise.all([
+        db.select().from(cashTransactions).orderBy(desc2(cashTransactions.transactionDate)),
+        db.select().from(bankAccounts)
+      ]);
+      const bankMap = new Map(banks.map((b) => [b.id, b]));
+      const filtered = txs.filter((t) => {
+        const b = bankMap.get(t.bankAccountId);
+        if (reportCode === "CASHBOOK" && b?.accountCategory !== "CASH_BOX") return false;
+        if (reportCode === "BANKBOOK" && b?.accountCategory !== "BANK") return false;
+        return true;
+      });
+      let inflow = 0n;
+      let outflow = 0n;
+      for (const t of filtered) {
+        if (t.transactionType === "RECEIPT" || t.transactionType === "TRANSFER_IN") inflow += parseMinorUnits(t.amountBase);
+        else outflow += parseMinorUnits(t.amountBase);
+      }
+      return {
+        reportCode,
+        titleLo: reportCode === "CASHBOOK" ? "\u0E9B\u0EB6\u0EC9\u0EA1\u0EC0\u0E87\u0EB4\u0E99\u0EAA\u0EBB\u0E94 (Cashbook)" : reportCode === "BANKBOOK" ? "\u0E9B\u0EB6\u0EC9\u0EA1\u0EC0\u0E87\u0EB4\u0E99\u0E9D\u0EB2\u0E81\u0E97\u0EB0\u0E99\u0EB2\u0E84\u0EB2\u0E99 (Bankbook)" : "\u0EC3\u0E9A\u0EA5\u0EB2\u0E8D\u0E87\u0EB2\u0E99\u0E81\u0EB0\u0EC1\u0EAA\u0EC0\u0E87\u0EB4\u0E99\u0EAA\u0EBB\u0E94 (Cash Flow Statement)",
+        titleEn: reportCode.replace(/_/g, " "),
+        generatedAt,
+        filtersApplied: { startDate: filters.startDate ?? null, endDate: asOfDate },
+        columns: [
+          { key: "transactionDate", labelLo: "\u0EA7\u0EB1\u0E99\u0E97\u0EB5", labelEn: "Date" },
+          { key: "voucherNumber", labelLo: "\u0EC0\u0EA5\u0E81\u0EC3\u0E9A\u0EAA\u0EB3\u0E84\u0EB1\u0E99", labelEn: "Voucher" },
+          { key: "accountName", labelLo: "\u0E9A\u0EB1\u0E99\u0E8A\u0EB5\u0EC0\u0E87\u0EB4\u0E99\u0EAA\u0EBB\u0E94/\u0E97\u0EB0\u0E99\u0EB2\u0E84\u0EB2\u0E99", labelEn: "Account" },
+          { key: "transactionType", labelLo: "\u0E9B\u0EB0\u0EC0\u0E9E\u0E94", labelEn: "Type" },
+          { key: "counterpartyName", labelLo: "\u0E84\u0EB9\u0EC8\u0E84\u0EC9\u0EB2", labelEn: "Counterparty" },
+          { key: "amountBase", labelLo: "\u0EA1\u0EB9\u0E99\u0E84\u0EC8\u0EB2 (LAK)", labelEn: "Amount (LAK)" }
+        ],
+        rows: filtered.map((t) => ({
+          transactionDate: t.transactionDate,
+          voucherNumber: t.voucherNumber,
+          accountName: bankMap.get(t.bankAccountId)?.accountNameLo ?? "",
+          transactionType: t.transactionType,
+          counterpartyName: t.counterpartyName,
+          amountBase: t.amountBase
+        })),
+        totals: {
+          totalInflowBase: formatMinorUnits(inflow),
+          totalOutflowBase: formatMinorUnits(outflow),
+          netCashFlowBase: formatMinorUnits(inflow - outflow)
+        }
+      };
+    }
+    case "BUDGET_VS_ACTUAL":
+    case "BUDGET_COMMITMENT": {
+      const [lines, budList] = await Promise.all([db.select().from(budgetLines), db.select().from(budgets)]);
+      const bMap = new Map(budList.map((b) => [b.id, b]));
+      return {
+        reportCode,
+        titleLo: reportCode === "BUDGET_VS_ACTUAL" ? "\u0EA5\u0EB2\u0E8D\u0E87\u0EB2\u0E99\u0E87\u0EBB\u0E9A\u0E9B\u0EB0\u0EA1\u0EB2\u0E99 \u0E97\u0EBD\u0E9A\u0E81\u0EB1\u0E9A \u0E81\u0EB2\u0E99\u0EC3\u0E8A\u0EC9\u0E88\u0EC8\u0EB2\u0E8D\u0E95\u0EBB\u0EA7\u0E88\u0EB4\u0E87" : "\u0EA5\u0EB2\u0E8D\u0E87\u0EB2\u0E99\u0E81\u0EB2\u0E99\u0E88\u0EAD\u0E87 \u0EC1\u0EA5\u0EB0 \u0E9C\u0EB9\u0E81\u0EA1\u0EB1\u0E94\u0E87\u0EBB\u0E9A\u0E9B\u0EB0\u0EA1\u0EB2\u0E99 (Budget Commitments)",
+        titleEn: reportCode === "BUDGET_VS_ACTUAL" ? "Budget vs Actual Report" : "Budget Commitment Report",
+        generatedAt,
+        filtersApplied: { departmentId: filters.departmentId ?? null },
+        columns: [
+          { key: "budgetCode", labelLo: "\u0EA5\u0EB0\u0EAB\u0EB1\u0E94\u0E87\u0EBB\u0E9A\u0E9B\u0EB0\u0EA1\u0EB2\u0E99", labelEn: "Budget Code" },
+          { key: "lineNameLo", labelLo: "\u0EA5\u0EB2\u0E8D\u0E81\u0EB2\u0E99\u0E87\u0EBB\u0E9A\u0E9B\u0EB0\u0EA1\u0EB2\u0E99", labelEn: "Budget Line" },
+          { key: "revisedBase", labelLo: "\u0E87\u0EBB\u0E9A\u0EAD\u0EB0\u0E99\u0EB8\u0EA1\u0EB1\u0E94 (LAK)", labelEn: "Approved Budget" },
+          { key: "reservedBase", labelLo: "\u0E88\u0EAD\u0E87\u0EC1\u0EA5\u0EC9\u0EA7 PR", labelEn: "Reserved (PR)" },
+          { key: "committedBase", labelLo: "\u0E9C\u0EB9\u0E81\u0EA1\u0EB1\u0E94 PO", labelEn: "Committed (PO)" },
+          { key: "actualBase", labelLo: "\u0EC3\u0E8A\u0EC9\u0E88\u0EC8\u0EB2\u0E8D\u0E95\u0EBB\u0EA7\u0E88\u0EB4\u0E87", labelEn: "Actual" },
+          { key: "availableBase", labelLo: "\u0E8D\u0EAD\u0E94\u0E84\u0EBB\u0E87\u0EC0\u0EAB\u0EBC\u0EB7\u0EAD", labelEn: "Remaining" }
+        ],
+        rows: lines.map((l) => {
+          const calc = computeBudgetAvailableMinor({
+            allocatedBase: l.allocatedBase,
+            revisedBase: l.revisedBase,
+            reservedBase: l.reservedBase,
+            committedBase: l.committedBase,
+            actualBase: l.actualBase
+          });
+          return {
+            budgetCode: bMap.get(l.budgetId)?.budgetCode ?? "",
+            lineNameLo: l.lineNameLo,
+            revisedBase: formatMinorUnits(calc.effectiveBudgetMinor),
+            reservedBase: l.reservedBase,
+            committedBase: l.committedBase,
+            actualBase: l.actualBase,
+            availableBase: formatMinorUnits(calc.availableMinor)
+          };
+        })
+      };
+    }
+    case "AR_AGING":
+    case "CUSTOMER_STATEMENT": {
+      const [invs, custs] = await Promise.all([db.select().from(invoices), db.select().from(customers)]);
+      const cMap = new Map(custs.map((c) => [c.id, c]));
+      const filtered = invs.filter((i) => !filters.customerId || i.customerId === filters.customerId);
+      return {
+        reportCode,
+        titleLo: reportCode === "AR_AGING" ? "\u0EA5\u0EB2\u0E8D\u0E87\u0EB2\u0E99\u0EAD\u0EB2\u0E8D\u0EB8\u0EDC\u0EB5\u0EC9\u0EA5\u0EB9\u0E81\u0EDC\u0EB5\u0EC9 (AR Aging)" : "\u0EC3\u0E9A\u0EC1\u0E88\u0EC9\u0E87\u0E8D\u0EAD\u0E94\u0EA5\u0EB9\u0E81\u0E84\u0EC9\u0EB2 (Customer Statement)",
+        titleEn: reportCode === "AR_AGING" ? "Accounts Receivable Aging" : "Customer Statement",
+        generatedAt,
+        filtersApplied: { customerId: filters.customerId ?? null, asOfDate },
+        columns: [
+          { key: "invoiceNumber", labelLo: "\u0EC0\u0EA5\u0E81\u0EC3\u0E9A\u0EC1\u0E88\u0EC9\u0E87\u0EDC\u0EB5\u0EC9", labelEn: "Invoice No" },
+          { key: "customerName", labelLo: "\u0EA5\u0EB9\u0E81\u0E84\u0EC9\u0EB2", labelEn: "Customer" },
+          { key: "invoiceDate", labelLo: "\u0EA7\u0EB1\u0E99\u0E97\u0EB5\u0EAD\u0EAD\u0E81", labelEn: "Invoice Date" },
+          { key: "dueDate", labelLo: "\u0E81\u0EB3\u0E99\u0EBB\u0E94\u0E8A\u0EB3\u0EA5\u0EB0", labelEn: "Due Date" },
+          { key: "totalBase", labelLo: "\u0EA1\u0EB9\u0E99\u0E84\u0EC8\u0EB2\u0EA5\u0EA7\u0EA1", labelEn: "Total" },
+          { key: "paidBase", labelLo: "\u0EAE\u0EB1\u0E9A\u0EC1\u0EA5\u0EC9\u0EA7", labelEn: "Paid" },
+          { key: "outstandingBase", labelLo: "\u0E84\u0EC9\u0EB2\u0E87\u0EAE\u0EB1\u0E9A (LAK)", labelEn: "Outstanding" },
+          { key: "agingBucket", labelLo: "\u0E8A\u0EC8\u0EA7\u0E87\u0EAD\u0EB2\u0E8D\u0EB8\u0EDC\u0EB5\u0EC9", labelEn: "Aging Bucket" }
+        ],
+        rows: filtered.map((i) => ({
+          invoiceNumber: i.invoiceNumber,
+          customerName: cMap.get(i.customerId)?.nameLo ?? "",
+          invoiceDate: i.invoiceDate,
+          dueDate: i.dueDate,
+          totalBase: i.totalBase,
+          paidBase: i.paidBase,
+          outstandingBase: i.outstandingBase,
+          agingBucket: parseMinorUnits(i.outstandingBase) > 0n ? computeAgingBucket(i.dueDate, asOfDate) : "PAID"
+        }))
+      };
+    }
+    case "AP_AGING":
+    case "SUPPLIER_STATEMENT": {
+      const [invs, sups] = await Promise.all([db.select().from(supplierInvoices), db.select().from(suppliers)]);
+      const sMap = new Map(sups.map((s) => [s.id, s]));
+      const filtered = invs.filter((i) => !filters.supplierId || i.supplierId === filters.supplierId);
+      return {
+        reportCode,
+        titleLo: reportCode === "AP_AGING" ? "\u0EA5\u0EB2\u0E8D\u0E87\u0EB2\u0E99\u0EAD\u0EB2\u0E8D\u0EB8\u0EDC\u0EB5\u0EC9\u0EC0\u0E88\u0EBB\u0EC9\u0EB2\u0EDC\u0EB5\u0EC9 (AP Aging)" : "\u0EC3\u0E9A\u0EC1\u0E88\u0EC9\u0E87\u0E8D\u0EAD\u0E94\u0E9C\u0EB9\u0EC9\u0EAA\u0EB0\u0EDC\u0EAD\u0E87 (Supplier Statement)",
+        titleEn: reportCode === "AP_AGING" ? "Accounts Payable Aging" : "Supplier Statement",
+        generatedAt,
+        filtersApplied: { supplierId: filters.supplierId ?? null, asOfDate },
+        columns: [
+          { key: "invoiceNumber", labelLo: "\u0EC0\u0EA5\u0E81\u0EC3\u0E9A\u0EC0\u0E81\u0EB1\u0E9A\u0EC0\u0E87\u0EB4\u0E99", labelEn: "Supplier Invoice" },
+          { key: "supplierName", labelLo: "\u0E9C\u0EB9\u0EC9\u0EAA\u0EB0\u0EDC\u0EAD\u0E87", labelEn: "Supplier" },
+          { key: "invoiceDate", labelLo: "\u0EA7\u0EB1\u0E99\u0E97\u0EB5", labelEn: "Date" },
+          { key: "dueDate", labelLo: "\u0E81\u0EB3\u0E99\u0EBB\u0E94\u0E88\u0EC8\u0EB2\u0E8D", labelEn: "Due Date" },
+          { key: "threeWayMatchStatus", labelLo: "3-Way Match", labelEn: "3-Way Match" },
+          { key: "totalBase", labelLo: "\u0EA1\u0EB9\u0E99\u0E84\u0EC8\u0EB2\u0EA5\u0EA7\u0EA1", labelEn: "Total" },
+          { key: "outstandingBase", labelLo: "\u0E84\u0EC9\u0EB2\u0E87\u0E88\u0EC8\u0EB2\u0E8D (LAK)", labelEn: "Outstanding" },
+          { key: "agingBucket", labelLo: "\u0E8A\u0EC8\u0EA7\u0E87\u0EAD\u0EB2\u0E8D\u0EB8\u0EDC\u0EB5\u0EC9", labelEn: "Aging Bucket" }
+        ],
+        rows: filtered.map((i) => ({
+          invoiceNumber: i.invoiceNumber,
+          supplierName: sMap.get(i.supplierId)?.nameLo ?? "",
+          invoiceDate: i.invoiceDate,
+          dueDate: i.dueDate,
+          threeWayMatchStatus: i.threeWayMatchStatus,
+          totalBase: i.totalBase,
+          outstandingBase: i.outstandingBase,
+          agingBucket: parseMinorUnits(i.outstandingBase) > 0n ? computeAgingBucket(i.dueDate, asOfDate) : "PAID"
+        }))
+      };
+    }
+    case "SALES_REPORT": {
+      const [orders, custs] = await Promise.all([db.select().from(salesOrders), db.select().from(customers)]);
+      const cMap = new Map(custs.map((c) => [c.id, c]));
+      return {
+        reportCode,
+        titleLo: "\u0EA5\u0EB2\u0E8D\u0E87\u0EB2\u0E99\u0E81\u0EB2\u0E99\u0E82\u0EB2\u0E8D (Sales Report)",
+        titleEn: "Sales Report",
+        generatedAt,
+        filtersApplied: {},
+        columns: [
+          { key: "orderNumber", labelLo: "\u0EC0\u0EA5\u0E81\u0EC3\u0E9A\u0EAA\u0EB1\u0EC8\u0E87\u0E82\u0EB2\u0E8D", labelEn: "Sales Order" },
+          { key: "customerName", labelLo: "\u0EA5\u0EB9\u0E81\u0E84\u0EC9\u0EB2", labelEn: "Customer" },
+          { key: "orderDate", labelLo: "\u0EA7\u0EB1\u0E99\u0E97\u0EB5", labelEn: "Order Date" },
+          { key: "deliveryStatus", labelLo: "\u0E81\u0EB2\u0E99\u0E88\u0EB1\u0E94\u0EAA\u0EBB\u0EC8\u0E87", labelEn: "Delivery" },
+          { key: "totalBase", labelLo: "\u0EA1\u0EB9\u0E99\u0E84\u0EC8\u0EB2\u0EA5\u0EA7\u0EA1 (LAK)", labelEn: "Total (LAK)" },
+          { key: "status", labelLo: "\u0EAA\u0EB0\u0E96\u0EB2\u0E99\u0EB0", labelEn: "Status" }
+        ],
+        rows: orders.map((o) => ({
+          orderNumber: o.orderNumber,
+          customerName: cMap.get(o.customerId)?.nameLo ?? "",
+          orderDate: o.orderDate,
+          deliveryStatus: o.deliveryStatus,
+          totalBase: o.totalBase,
+          status: o.status
+        }))
+      };
+    }
+    case "PROCUREMENT_REPORT": {
+      const [pos, sups] = await Promise.all([db.select().from(purchaseOrders), db.select().from(suppliers)]);
+      const sMap = new Map(sups.map((s) => [s.id, s]));
+      return {
+        reportCode,
+        titleLo: "\u0EA5\u0EB2\u0E8D\u0E87\u0EB2\u0E99\u0E81\u0EB2\u0E99\u0E88\u0EB1\u0E94\u0E8A\u0EB7\u0EC9 (Procurement Report)",
+        titleEn: "Procurement Report",
+        generatedAt,
+        filtersApplied: {},
+        columns: [
+          { key: "poNumber", labelLo: "\u0EC0\u0EA5\u0E81 PO", labelEn: "PO Number" },
+          { key: "supplierName", labelLo: "\u0E9C\u0EB9\u0EC9\u0EAA\u0EB0\u0EDC\u0EAD\u0E87", labelEn: "Supplier" },
+          { key: "orderDate", labelLo: "\u0EA7\u0EB1\u0E99\u0E97\u0EB5", labelEn: "Order Date" },
+          { key: "receivingStatus", labelLo: "\u0EAA\u0EB0\u0E96\u0EB2\u0E99\u0EB0\u0EAE\u0EB1\u0E9A\u0EAA\u0EB4\u0E99\u0E84\u0EC9\u0EB2", labelEn: "Receiving" },
+          { key: "totalBase", labelLo: "\u0EA1\u0EB9\u0E99\u0E84\u0EC8\u0EB2\u0EA5\u0EA7\u0EA1 (LAK)", labelEn: "Total (LAK)" },
+          { key: "status", labelLo: "\u0EAA\u0EB0\u0E96\u0EB2\u0E99\u0EB0", labelEn: "Status" }
+        ],
+        rows: pos.map((p) => ({
+          poNumber: p.poNumber,
+          supplierName: sMap.get(p.supplierId)?.nameLo ?? "",
+          orderDate: p.orderDate,
+          receivingStatus: p.receivingStatus,
+          totalBase: p.totalBase,
+          status: p.status
+        }))
+      };
+    }
+    case "INVENTORY_MOVEMENT": {
+      const [movs, prods, whs] = await Promise.all([
+        db.select().from(stockMovements).orderBy(desc2(stockMovements.createdAt)).limit(200),
+        db.select().from(products),
+        db.select().from(warehouses)
+      ]);
+      const pMap = new Map(prods.map((p) => [p.id, p]));
+      const wMap = new Map(whs.map((w) => [w.id, w]));
+      return {
+        reportCode,
+        titleLo: "\u0EA5\u0EB2\u0E8D\u0E87\u0EB2\u0E99\u0E81\u0EB2\u0E99\u0EC0\u0E84\u0EB7\u0EC8\u0EAD\u0E99\u0EC4\u0EAB\u0EA7\u0EAA\u0EB2\u0E87 (Inventory Movement Report)",
+        titleEn: "Inventory Movement Report",
+        generatedAt,
+        filtersApplied: {},
+        columns: [
+          { key: "movementDate", labelLo: "\u0EA7\u0EB1\u0E99\u0E97\u0EB5", labelEn: "Date" },
+          { key: "movementNumber", labelLo: "\u0EC0\u0EA5\u0E81\u0EC0\u0E84\u0EB7\u0EC8\u0EAD\u0E99\u0EC4\u0EAB\u0EA7", labelEn: "Movement No" },
+          { key: "movementType", labelLo: "\u0E9B\u0EB0\u0EC0\u0E9E\u0E94", labelEn: "Type" },
+          { key: "sku", labelLo: "\u0EA5\u0EB0\u0EAB\u0EB1\u0E94\u0EAA\u0EB4\u0E99\u0E84\u0EC9\u0EB2", labelEn: "SKU" },
+          { key: "warehouseCode", labelLo: "\u0EAA\u0EB2\u0E87", labelEn: "Warehouse" },
+          { key: "quantityDelta", labelLo: "\u0E88\u0EB3\u0E99\u0EA7\u0E99 (+/-)", labelEn: "Qty Delta" },
+          { key: "balanceAfter", labelLo: "\u0E84\u0EBB\u0E87\u0EC0\u0EAB\u0EBC\u0EB7\u0EAD\u0EAB\u0EBC\u0EB1\u0E87\u0EA5\u0EB2\u0E8D\u0E81\u0EB2\u0E99", labelEn: "Balance After" },
+          { key: "totalCostBase", labelLo: "\u0EA1\u0EB9\u0E99\u0E84\u0EC8\u0EB2 (LAK)", labelEn: "Total Cost" }
+        ],
+        rows: movs.map((m) => ({
+          movementDate: m.movementDate,
+          movementNumber: m.movementNumber,
+          movementType: m.movementType,
+          sku: pMap.get(m.productId)?.sku ?? "",
+          warehouseCode: wMap.get(m.warehouseId)?.code ?? "",
+          quantityDelta: m.quantityDelta,
+          balanceAfter: m.balanceAfter,
+          totalCostBase: m.totalCostBase
+        }))
+      };
+    }
+    case "INVENTORY_VALUATION": {
+      const [bals, prods, whs] = await Promise.all([
+        db.select().from(stockBalances),
+        db.select().from(products),
+        db.select().from(warehouses)
+      ]);
+      const pMap = new Map(prods.map((p) => [p.id, p]));
+      const wMap = new Map(whs.map((w) => [w.id, w]));
+      let grandVal = 0n;
+      const rows = bals.map((b) => {
+        grandVal += parseMinorUnits(b.totalValueBase);
+        const p = pMap.get(b.productId);
+        return {
+          sku: p?.sku ?? "",
+          productNameLo: p?.nameLo ?? "",
+          warehouseCode: wMap.get(b.warehouseId)?.code ?? "",
+          valuationMethod: p?.valuationMethod ?? "WEIGHTED_AVERAGE",
+          onHandQuantity: b.onHandQuantity,
+          weightedAvgCostBase: b.weightedAvgCostBase,
+          totalValueBase: b.totalValueBase
+        };
+      });
+      return {
+        reportCode,
+        titleLo: "\u0EA5\u0EB2\u0E8D\u0E87\u0EB2\u0E99\u0EA1\u0EB9\u0E99\u0E84\u0EC8\u0EB2\u0EAA\u0EB4\u0E99\u0E84\u0EC9\u0EB2\u0E84\u0EBB\u0E87\u0E84\u0EB1\u0E87 (Inventory Valuation)",
+        titleEn: "Inventory Valuation Report",
+        generatedAt,
+        filtersApplied: {},
+        columns: [
+          { key: "sku", labelLo: "SKU", labelEn: "SKU" },
+          { key: "productNameLo", labelLo: "\u0EAA\u0EB4\u0E99\u0E84\u0EC9\u0EB2/\u0EA7\u0EB1\u0E94\u0EAA\u0EB0\u0E94\u0EB8", labelEn: "Product" },
+          { key: "warehouseCode", labelLo: "\u0EAA\u0EB2\u0E87", labelEn: "Warehouse" },
+          { key: "valuationMethod", labelLo: "\u0EA7\u0EB4\u0E97\u0EB5\u0E84\u0EB4\u0E94\u0EC4\u0EA5\u0EC8\u0E95\u0EBB\u0EC9\u0E99\u0E97\u0EB6\u0E99", labelEn: "Valuation Method" },
+          { key: "onHandQuantity", labelLo: "\u0E84\u0EBB\u0E87\u0EC0\u0EAB\u0EBC\u0EB7\u0EAD", labelEn: "On Hand" },
+          { key: "weightedAvgCostBase", labelLo: "\u0E95\u0EBB\u0EC9\u0E99\u0E97\u0EB6\u0E99\u0EAA\u0EB0\u0EC0\u0EA5\u0EC8\u0E8D", labelEn: "Avg Unit Cost" },
+          { key: "totalValueBase", labelLo: "\u0EA1\u0EB9\u0E99\u0E84\u0EC8\u0EB2\u0EA5\u0EA7\u0EA1 (LAK)", labelEn: "Total Value" }
+        ],
+        rows,
+        totals: { grandInventoryValueBase: formatMinorUnits(grandVal) }
+      };
+    }
+    case "PAYROLL_POSTING_RECONCILIATION": {
+      const [runs, links, jEntries] = await Promise.all([
+        db.select().from(payrollRuns).orderBy(desc2(payrollRuns.createdAt)),
+        db.select().from(accountingSourceLinks).where(eq2(accountingSourceLinks.sourceEntityType, "PAYROLL_RUN")),
+        db.select().from(journalEntries).where(eq2(journalEntries.journalType, "PAYROLL"))
+      ]);
+      const linkMap = new Map(links.map((l) => [l.sourceEntityId, l]));
+      const jMap = new Map(jEntries.map((j) => [j.id, j]));
+      return {
+        reportCode,
+        titleLo: "\u0EA5\u0EB2\u0E8D\u0E87\u0EB2\u0E99\u0E81\u0EB0\u0E97\u0EBB\u0E9A\u0E8D\u0EAD\u0E94\u0EC0\u0E87\u0EB4\u0E99\u0EC0\u0E94\u0EB7\u0EAD\u0E99-\u0E9A\u0EB1\u0E99\u0E8A\u0EB5 (Payroll Posting Reconciliation)",
+        titleEn: "Payroll Posting Reconciliation Report",
+        generatedAt,
+        filtersApplied: {},
+        columns: [
+          { key: "runCode", labelLo: "\u0EA5\u0EB0\u0EAB\u0EB1\u0E94\u0E87\u0EA7\u0E94\u0EC0\u0E87\u0EB4\u0E99\u0EC0\u0E94\u0EB7\u0EAD\u0E99", labelEn: "Payroll Run" },
+          { key: "payrollStatus", labelLo: "\u0EAA\u0EB0\u0E96\u0EB2\u0E99\u0EB0 HRM", labelEn: "HRM Status" },
+          { key: "totalGrossLak", labelLo: "\u0EC0\u0E87\u0EB4\u0E99\u0EC0\u0E94\u0EB7\u0EAD\u0E99\u0EA5\u0EA7\u0EA1 (Gross)", labelEn: "Total Gross" },
+          { key: "totalNetPayLak", labelLo: "\u0EAA\u0EB8\u0E94\u0E97\u0EB4 (Net Pay)", labelEn: "Total Net Pay" },
+          { key: "glJournalNumber", labelLo: "\u0EC0\u0EA5\u0E81\u0EC3\u0E9A\u0EAA\u0EB3\u0E84\u0EB1\u0E99 GL", labelEn: "GL Journal No" },
+          { key: "glPostedAmountBase", labelLo: "\u0E8D\u0EAD\u0E94\u0EA5\u0EBB\u0E87\u0E9A\u0EB1\u0E99\u0E8A\u0EB5 GL", labelEn: "GL Posted Amount" },
+          { key: "reconciliationStatus", labelLo: "\u0EAA\u0EB0\u0E96\u0EB2\u0E99\u0EB0\u0E81\u0EB0\u0E97\u0EBB\u0E9A\u0E8D\u0EAD\u0E94", labelEn: "Reconciliation" }
+        ],
+        rows: runs.map((r) => {
+          const link = linkMap.get(r.id);
+          const j = link ? jMap.get(link.journalEntryId) : void 0;
+          const expectedDebit = parseMinorUnits(r.totalGrossLak) + parseMinorUnits(r.totalSsoEmployerLak);
+          const postedDebit = j ? parseMinorUnits(j.totalDebitBase) : 0n;
+          const reconStatus = !j ? "UNPOSTED" : expectedDebit === postedDebit ? "RECONCILED" : "VARIANCE";
+          return {
+            runCode: r.runCode,
+            payrollStatus: r.status,
+            totalGrossLak: r.totalGrossLak,
+            totalNetPayLak: r.totalNetLak,
+            glJournalNumber: j?.journalNumber ?? "\u2014",
+            glPostedAmountBase: j?.totalDebitBase ?? "0.00",
+            reconciliationStatus: reconStatus
+          };
+        })
+      };
+    }
+  }
+}
+
+// src/routes/erpRoutes.ts
+import express from "express";
+import { z } from "zod";
+
+// src/lib/featureGates.ts
+var PHASE4_FEATURES = /* @__PURE__ */ new Set([
+  "accounting",
+  "finance",
+  "budget",
+  "crm",
+  "procurement",
+  "inventory"
+]);
+function parseBoolEnv(raw, defaultValue) {
+  if (raw === void 0 || raw.trim() === "") return defaultValue;
+  const normalized = raw.trim().toLowerCase();
+  if (["true", "1", "yes", "on"].includes(normalized)) return true;
+  if (["false", "0", "no", "off"].includes(normalized)) return false;
+  return defaultValue;
+}
+function resolveAppEnvironment(env = process.env) {
+  return resolveSecurityEnvironment(env).appEnv;
+}
+function evaluateFeatureGate(feature, env = process.env) {
+  const appEnv = resolveAppEnvironment(env);
+  const isProd = appEnv === "production";
+  const phase2UatApproved = parseBoolEnv(env.PHASE2_UAT_APPROVED, false);
+  const phase3UatApproved = parseBoolEnv(env.PHASE3_UAT_APPROVED, false);
+  const phase4UatApproved = parseBoolEnv(env.PHASE4_UAT_APPROVED, false);
+  const envVarMap = {
+    hrm: "HRM_ENABLED",
+    payroll: "PAYROLL_ENABLED",
+    zkteco_agent: "ZKTECO_AGENT_ENABLED",
+    accounting: "ACCOUNTING_ENABLED",
+    finance: "FINANCE_ENABLED",
+    budget: "BUDGET_ENABLED",
+    crm: "CRM_ENABLED",
+    procurement: "PROCUREMENT_ENABLED",
+    inventory: "INVENTORY_ENABLED"
+  };
+  const flagValue = parseBoolEnv(env[envVarMap[feature]], !isProd);
+  if (!flagValue) {
+    return {
+      feature,
+      appEnv,
+      allowed: false,
+      flagValue,
+      phase2UatApproved,
+      phase3UatApproved,
+      phase4UatApproved,
+      status: "DISABLED",
+      code: "FEATURE_GATE_LOCKED",
+      reason: `Feature "${feature}" is disabled on the server (${envVarMap[feature]}=false in ${appEnv}).`
+    };
+  }
+  if (isProd) {
+    if (!phase2UatApproved) {
+      return {
+        feature,
+        appEnv,
+        allowed: false,
+        flagValue,
+        phase2UatApproved,
+        phase3UatApproved,
+        phase4UatApproved,
+        status: "LOCKED",
+        code: "FEATURE_GATE_LOCKED",
+        reason: `Production access to "${feature}" is blocked until PHASE2_UAT_APPROVED=true.`
+      };
+    }
+    if (!phase3UatApproved) {
+      return {
+        feature,
+        appEnv,
+        allowed: false,
+        flagValue,
+        phase2UatApproved,
+        phase3UatApproved,
+        phase4UatApproved,
+        status: "LOCKED",
+        code: "FEATURE_GATE_LOCKED",
+        reason: `Production access to "${feature}" is blocked until PHASE3_UAT_APPROVED=true.`
+      };
+    }
+    if (PHASE4_FEATURES.has(feature) && !phase4UatApproved) {
+      return {
+        feature,
+        appEnv,
+        allowed: false,
+        flagValue,
+        phase2UatApproved,
+        phase3UatApproved,
+        phase4UatApproved,
+        status: "LOCKED",
+        code: "FEATURE_GATE_LOCKED",
+        reason: `Production access to Phase 4 ERP module "${feature}" is blocked until PHASE4_UAT_APPROVED=true.`
+      };
+    }
+  }
+  return {
+    feature,
+    appEnv,
+    allowed: true,
+    flagValue,
+    phase2UatApproved,
+    phase3UatApproved,
+    phase4UatApproved,
+    status: "ENABLED",
+    code: "FEATURE_GATE_ALLOWED",
+    reason: `Feature "${feature}" is active in ${appEnv} environment.`
+  };
+}
+function getFeatureGateSnapshot(env = process.env) {
+  const appEnv = resolveAppEnvironment(env);
+  const phase2UatApproved = parseBoolEnv(env.PHASE2_UAT_APPROVED, false);
+  const phase3UatApproved = parseBoolEnv(env.PHASE3_UAT_APPROVED, false);
+  const phase4UatApproved = parseBoolEnv(env.PHASE4_UAT_APPROVED, false);
+  return {
+    appEnv,
+    phase2UatApproved,
+    phase3UatApproved,
+    phase4UatApproved,
+    gates: {
+      hrm: evaluateFeatureGate("hrm", env),
+      payroll: evaluateFeatureGate("payroll", env),
+      zkteco_agent: evaluateFeatureGate("zkteco_agent", env),
+      accounting: evaluateFeatureGate("accounting", env),
+      finance: evaluateFeatureGate("finance", env),
+      budget: evaluateFeatureGate("budget", env),
+      crm: evaluateFeatureGate("crm", env),
+      procurement: evaluateFeatureGate("procurement", env),
+      inventory: evaluateFeatureGate("inventory", env)
+    }
+  };
+}
+function requireFeatureGate(feature, envProvider = () => process.env) {
+  return (_req, res, next) => {
+    const decision = evaluateFeatureGate(feature, envProvider());
+    if (!decision.allowed) {
+      return res.status(503).json({
+        code: decision.code,
+        feature: decision.feature,
+        environment: decision.appEnv,
+        error: decision.reason,
+        correlationId: res.getHeader("X-Correlation-Id")
+      });
+    }
+    return next();
+  };
+}
+
+// src/phase4/erpPolicy.ts
+var READ_PERMISSIONS = /* @__PURE__ */ new Set([
+  "erp.finance.read",
+  "erp.crm.read",
+  "erp.inventory.read",
+  "erp.reports.read"
+]);
+var SUPER_ADMIN_BLOCKED_ERP = /* @__PURE__ */ new Set([
+  "erp.finance.read",
+  "erp.accounting.configure",
+  "erp.journal.prepare",
+  "erp.journal.post",
+  "erp.journal.reverse",
+  "erp.period.manage",
+  "erp.treasury.manage",
+  "erp.payment.request",
+  "erp.payment.approve",
+  "erp.payment.confirm",
+  "erp.budget.manage",
+  "erp.budget.approve",
+  "erp.budget.override",
+  "erp.ar.manage",
+  "erp.ap.manage",
+  "erp.supplier.bank.edit",
+  "erp.payroll.post_gl",
+  "erp.reports.export_sensitive"
+]);
+var STEP_UP_MFA_ERP_PERMISSIONS = /* @__PURE__ */ new Set([
+  "erp.journal.post",
+  "erp.journal.reverse",
+  "erp.period.manage",
+  "erp.payment.approve",
+  "erp.payment.confirm",
+  "erp.budget.approve",
+  "erp.budget.override",
+  "erp.supplier.bank.edit",
+  "erp.inventory.adjust.approve",
+  "erp.payroll.post_gl",
+  "erp.reports.export_sensitive",
+  "erp.release.approve"
+]);
+var SELF_APPROVAL_GUARDED_PERMISSIONS = /* @__PURE__ */ new Set([
+  "erp.journal.post",
+  "erp.payment.approve",
+  "erp.payment.confirm",
+  "erp.budget.approve",
+  "erp.budget.override",
+  "erp.sales.approve",
+  "erp.procurement.approve",
+  "erp.inventory.adjust.approve"
+]);
+var ORG_WIDE_ROLES = /* @__PURE__ */ new Set([
+  "EXECUTIVE_MD",
+  "FINANCE_MANAGER",
+  "FINANCE_OFFICER",
+  "PROCUREMENT_OFFICER",
+  "INTERNAL_AUDITOR"
+]);
+var ROLE_ERP_PERMISSIONS = {
+  EXECUTIVE_MD: [
+    "erp.finance.read",
+    "erp.accounting.configure",
+    "erp.journal.prepare",
+    "erp.journal.post",
+    "erp.journal.reverse",
+    "erp.period.manage",
+    "erp.treasury.manage",
+    "erp.payment.request",
+    "erp.payment.approve",
+    "erp.payment.confirm",
+    "erp.budget.manage",
+    "erp.budget.approve",
+    "erp.budget.override",
+    "erp.crm.read",
+    "erp.crm.write",
+    "erp.sales.write",
+    "erp.sales.approve",
+    "erp.ar.manage",
+    "erp.ap.manage",
+    "erp.procurement.request",
+    "erp.procurement.manage",
+    "erp.procurement.approve",
+    "erp.supplier.manage",
+    "erp.supplier.bank.edit",
+    "erp.inventory.read",
+    "erp.inventory.transact",
+    "erp.inventory.adjust.approve",
+    "erp.payroll.post_gl",
+    "erp.reports.read",
+    "erp.reports.export_sensitive",
+    "erp.release.approve"
+  ],
+  FINANCE_MANAGER: [
+    "erp.finance.read",
+    "erp.accounting.configure",
+    "erp.journal.prepare",
+    "erp.journal.post",
+    "erp.journal.reverse",
+    "erp.period.manage",
+    "erp.treasury.manage",
+    "erp.payment.request",
+    "erp.payment.approve",
+    "erp.payment.confirm",
+    "erp.budget.manage",
+    "erp.budget.approve",
+    "erp.budget.override",
+    "erp.crm.read",
+    "erp.ar.manage",
+    "erp.ap.manage",
+    "erp.procurement.request",
+    "erp.procurement.approve",
+    "erp.supplier.manage",
+    "erp.supplier.bank.edit",
+    "erp.inventory.read",
+    "erp.inventory.adjust.approve",
+    "erp.payroll.post_gl",
+    "erp.reports.read",
+    "erp.reports.export_sensitive"
+  ],
+  FINANCE_OFFICER: [
+    "erp.finance.read",
+    "erp.journal.prepare",
+    "erp.treasury.manage",
+    "erp.payment.request",
+    "erp.budget.manage",
+    "erp.crm.read",
+    "erp.ar.manage",
+    "erp.ap.manage",
+    "erp.procurement.request",
+    "erp.supplier.manage",
+    "erp.inventory.read",
+    "erp.reports.read"
+  ],
+  PROCUREMENT_OFFICER: [
+    "erp.finance.read",
+    "erp.payment.request",
+    "erp.procurement.request",
+    "erp.procurement.manage",
+    "erp.supplier.manage",
+    "erp.inventory.read",
+    "erp.inventory.transact",
+    "erp.reports.read"
+  ],
+  DEPT_MANAGER: [
+    "erp.finance.read",
+    "erp.payment.request",
+    "erp.budget.manage",
+    "erp.crm.read",
+    "erp.crm.write",
+    "erp.sales.write",
+    "erp.sales.approve",
+    "erp.procurement.request",
+    "erp.procurement.approve",
+    "erp.inventory.read",
+    "erp.inventory.transact",
+    "erp.inventory.adjust.approve",
+    "erp.reports.read"
+  ],
+  PROJECT_MANAGER: [
+    "erp.finance.read",
+    "erp.payment.request",
+    "erp.crm.read",
+    "erp.crm.write",
+    "erp.sales.write",
+    "erp.procurement.request",
+    "erp.inventory.read",
+    "erp.inventory.transact",
+    "erp.reports.read"
+  ],
+  FLY_ASH_SUPERVISOR: [
+    "erp.crm.read",
+    "erp.crm.write",
+    "erp.sales.write",
+    "erp.procurement.request",
+    "erp.inventory.read",
+    "erp.inventory.transact",
+    "erp.reports.read"
+  ],
+  HR_MANAGER: [
+    "erp.procurement.request",
+    "erp.payment.request",
+    "erp.inventory.read"
+  ],
+  HR_OFFICER: ["erp.procurement.request"],
+  PAYROLL_OFFICER: ["erp.finance.read", "erp.payment.request", "erp.procurement.request"],
+  INTERNAL_AUDITOR: ["erp.finance.read", "erp.crm.read", "erp.inventory.read", "erp.reports.read"],
+  SUPER_ADMIN: ["erp.crm.read", "erp.inventory.read", "erp.release.approve"],
+  EMPLOYEE: ["erp.procurement.request", "erp.payment.request"]
+};
+function evaluateErpAccess(input) {
+  const { actor, permission } = input;
+  if (actor.roleCode === "SUPER_ADMIN" && (SUPER_ADMIN_BLOCKED_ERP.has(permission) || input.isConfidentialFinance)) {
+    return {
+      allowed: false,
+      code: "DENY_SUPER_ADMIN_FINANCE_ISOLATION",
+      reason: "Separation of Duties: SUPER_ADMIN is isolated from confidential accounting, treasury, supplier bank details, and financial postings."
+    };
+  }
+  if (actor.roleCode === "INTERNAL_AUDITOR" && !READ_PERMISSIONS.has(permission)) {
+    return {
+      allowed: false,
+      code: "DENY_AUDITOR_READ_ONLY",
+      reason: "Separation of Duties: INTERNAL_AUDITOR has read-only access and cannot mutate or approve ERP records."
+    };
+  }
+  const grants = ROLE_ERP_PERMISSIONS[actor.roleCode] ?? [];
+  if (!grants.includes(permission)) {
+    return {
+      allowed: false,
+      code: "DENY_ROLE_PERMISSION",
+      reason: `Role ${actor.roleCode} is not authorized for ${permission}.`
+    };
+  }
+  if (SELF_APPROVAL_GUARDED_PERMISSIONS.has(permission)) {
+    if (input.resourceOwnerUserId && input.resourceOwnerUserId === actor.id) {
+      return {
+        allowed: false,
+        code: "DENY_SOD_SELF_APPROVAL",
+        reason: "Separation of Duties: requester/creator cannot approve or confirm their own financial transaction."
+      };
+    }
+    if (permission === "erp.journal.post" && input.resourcePreparedByUserId && input.resourcePreparedByUserId === actor.id) {
+      return {
+        allowed: false,
+        code: "DENY_SOD_PREPARER_POSTER_SPLIT",
+        reason: "Separation of Duties: journal preparer cannot post their own journal entry."
+      };
+    }
+  }
+  if (!ORG_WIDE_ROLES.has(actor.roleCode)) {
+    if (input.resourceDepartmentId && actor.departmentId && input.resourceDepartmentId !== actor.departmentId) {
+      return {
+        allowed: false,
+        code: "DENY_ABAC_SCOPE_MISMATCH",
+        reason: "ABAC Policy: cross-department access is denied for this role."
+      };
+    }
+    if (input.resourceOfficeId && actor.officeId && input.resourceOfficeId !== actor.officeId) {
+      return {
+        allowed: false,
+        code: "DENY_ABAC_SCOPE_MISMATCH",
+        reason: "ABAC Policy: cross-office access is denied for this role."
+      };
+    }
+  }
+  if (STEP_UP_MFA_ERP_PERMISSIONS.has(permission) && !actor.stepUpVerified && !actor.mfaVerified) {
+    return {
+      allowed: false,
+      code: "DENY_STEP_UP_MFA_REQUIRED",
+      reason: `Step-Up MFA verification is required before executing ${permission}.`
+    };
+  }
+  return { allowed: true, code: "ALLOW", reason: "Authorized" };
+}
+
+// src/db/erpOperationsRepository.ts
+import crypto9 from "crypto";
+import { and as and3, desc as desc3, eq as eq3, inArray as inArray3, sql as sql3 } from "drizzle-orm";
+function makeCode2(prefix) {
+  const d = /* @__PURE__ */ new Date();
+  const ymd = `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}${String(d.getUTCDate()).padStart(2, "0")}`;
+  return `${prefix}-${ymd}-${crypto9.randomBytes(2).toString("hex").toUpperCase()}`;
+}
+function maskBank(raw) {
+  const s = raw.trim();
+  if (!s) return "";
+  if (s.length <= 4) return "****";
+  return `${"*".repeat(Math.max(4, s.length - 4))}${s.slice(-4)}`;
+}
+function domainError2(code, message) {
+  return Object.assign(new Error(message), { code });
+}
+async function listCustomers() {
+  return db.select().from(customers).orderBy(customers.customerCode);
+}
+async function getCustomer360(customerId) {
+  const [customer] = await db.select().from(customers).where(eq3(customers.id, customerId));
+  if (!customer) return null;
+  const [contacts, opportunities, activities, quotes, orders, custInvoices] = await Promise.all([
+    db.select().from(customerContacts).where(eq3(customerContacts.customerId, customerId)),
+    db.select().from(salesOpportunities).where(eq3(salesOpportunities.customerId, customerId)).orderBy(desc3(salesOpportunities.createdAt)),
+    db.select().from(salesActivities).where(eq3(salesActivities.customerId, customerId)).orderBy(desc3(salesActivities.activityDate)),
+    db.select().from(quotations).where(eq3(quotations.customerId, customerId)).orderBy(desc3(quotations.quotationDate)),
+    db.select().from(salesOrders).where(eq3(salesOrders.customerId, customerId)).orderBy(desc3(salesOrders.orderDate)),
+    db.select().from(invoices).where(eq3(invoices.customerId, customerId)).orderBy(desc3(invoices.invoiceDate))
+  ]);
+  let totalInvoiced = 0n;
+  let totalOutstanding = 0n;
+  for (const inv of custInvoices) {
+    totalInvoiced += parseMinorUnits(inv.totalBase);
+    totalOutstanding += parseMinorUnits(inv.outstandingBase);
+  }
+  return {
+    customer,
+    contacts,
+    opportunities,
+    activities,
+    quotations: quotes,
+    salesOrders: orders,
+    invoices: custInvoices,
+    summary: {
+      totalInvoicedBase: formatMinorUnits(totalInvoiced),
+      totalOutstandingBase: formatMinorUnits(totalOutstanding),
+      openOpportunitiesCount: opportunities.filter((o) => o.status === "OPEN").length
+    }
+  };
+}
+async function createCustomer(actor, input) {
+  const org = await getPrimaryOrganization();
+  const [created] = await db.insert(customers).values({
+    organizationId: org.id,
+    officeId: actor.officeId,
+    departmentId: actor.departmentId,
+    customerCode: input.customerCode.trim().toUpperCase(),
+    nameLo: input.nameLo.trim(),
+    nameEn: (input.nameEn ?? input.nameLo).trim(),
+    customerType: input.customerType ?? "CORPORATE",
+    taxId: input.taxId ?? "",
+    phone: input.phone ?? "",
+    email: input.email ?? "",
+    address: input.address ?? "",
+    creditLimitBase: formatMinorUnits(parseMinorUnits(input.creditLimitBase ?? "0")),
+    paymentTermsDays: input.paymentTermsDays ?? 30,
+    accountManagerUserId: actor.id,
+    createdBy: actor.id,
+    updatedBy: actor.id,
+    status: "ACTIVE"
+  }).returning();
+  return created;
+}
+async function listProspects() {
+  return db.select().from(prospects).orderBy(desc3(prospects.createdAt));
+}
+async function createProspect(actor, input) {
+  const org = await getPrimaryOrganization();
+  const [created] = await db.insert(prospects).values({
+    organizationId: org.id,
+    officeId: actor.officeId,
+    departmentId: actor.departmentId,
+    prospectCode: makeCode2("PROS"),
+    companyName: input.companyName.trim(),
+    contactName: input.contactName ?? "",
+    phone: input.phone ?? "",
+    email: input.email ?? "",
+    source: input.source ?? "DIRECT",
+    estimatedValueBase: formatMinorUnits(parseMinorUnits(input.estimatedValueBase ?? "0")),
+    ownerUserId: actor.id,
+    notes: input.notes ?? "",
+    createdBy: actor.id,
+    updatedBy: actor.id,
+    status: "NEW"
+  }).returning();
+  return created;
+}
+async function convertProspectToCustomer(actor, prospectId) {
+  return db.transaction(async (tx) => {
+    const [p] = await tx.select().from(prospects).where(eq3(prospects.id, prospectId));
+    if (!p) throw domainError2("NOT_FOUND", "Prospect not found.");
+    if (p.convertedCustomerId) throw domainError2("ALREADY_CONVERTED", "Prospect is already converted.");
+    const [cust] = await tx.insert(customers).values({
+      organizationId: p.organizationId,
+      officeId: p.officeId ?? actor.officeId,
+      departmentId: p.departmentId ?? actor.departmentId,
+      customerCode: makeCode2("CUST"),
+      nameLo: p.companyName,
+      nameEn: p.companyName,
+      phone: p.phone,
+      email: p.email,
+      accountManagerUserId: actor.id,
+      createdBy: actor.id,
+      updatedBy: actor.id,
+      status: "ACTIVE"
+    }).returning();
+    await tx.update(prospects).set({ convertedCustomerId: cust.id, status: "CONVERTED", updatedBy: actor.id, updatedAt: /* @__PURE__ */ new Date(), version: p.version + 1 }).where(eq3(prospects.id, p.id));
+    return cust;
+  });
+}
+async function listOpportunities() {
+  return db.select().from(salesOpportunities).orderBy(desc3(salesOpportunities.createdAt));
+}
+async function createOpportunity(actor, input) {
+  const org = await getPrimaryOrganization();
+  const [created] = await db.insert(salesOpportunities).values({
+    organizationId: org.id,
+    officeId: actor.officeId,
+    departmentId: actor.departmentId,
+    opportunityCode: makeCode2("OPP"),
+    customerId: input.customerId ?? null,
+    prospectId: input.prospectId ?? null,
+    titleLo: input.titleLo.trim(),
+    titleEn: (input.titleEn ?? input.titleLo).trim(),
+    stage: input.stage ?? "LEAD",
+    probabilityPercent: input.probabilityPercent ?? 20,
+    expectedValueBase: formatMinorUnits(parseMinorUnits(input.expectedValueBase ?? "0")),
+    expectedCloseDate: input.expectedCloseDate ?? null,
+    ownerUserId: actor.id,
+    createdBy: actor.id,
+    updatedBy: actor.id,
+    status: "OPEN"
+  }).returning();
+  return created;
+}
+async function updateOpportunityStage(actor, id, stage, lossReason = "") {
+  const [existing] = await db.select().from(salesOpportunities).where(eq3(salesOpportunities.id, id));
+  if (!existing) throw domainError2("NOT_FOUND", "Opportunity not found.");
+  const probMap = { LEAD: 15, QUALIFIED: 35, PROPOSAL: 60, NEGOTIATION: 80, WON: 100, LOST: 0 };
+  const status = stage === "WON" ? "WON" : stage === "LOST" ? "LOST" : "OPEN";
+  const [updated] = await db.update(salesOpportunities).set({
+    stage,
+    probabilityPercent: probMap[stage] ?? existing.probabilityPercent,
+    lossReason: stage === "LOST" ? lossReason : existing.lossReason,
+    status,
+    updatedBy: actor.id,
+    updatedAt: /* @__PURE__ */ new Date(),
+    version: existing.version + 1
+  }).where(eq3(salesOpportunities.id, id)).returning();
+  return updated;
+}
+async function listSalesActivities() {
+  return db.select().from(salesActivities).orderBy(desc3(salesActivities.activityDate));
+}
+async function createSalesActivity(actor, input) {
+  const org = await getPrimaryOrganization();
+  const [created] = await db.insert(salesActivities).values({
+    organizationId: org.id,
+    officeId: actor.officeId,
+    departmentId: actor.departmentId,
+    customerId: input.customerId ?? null,
+    opportunityId: input.opportunityId ?? null,
+    activityType: input.activityType ?? "CALL",
+    subject: input.subject.trim(),
+    activityDate: input.activityDate,
+    ownerUserId: actor.id,
+    notes: input.notes ?? "",
+    nextFollowUpDate: input.nextFollowUpDate ?? null,
+    createdBy: actor.id,
+    updatedBy: actor.id,
+    status: "PLANNED"
+  }).returning();
+  return created;
+}
+async function listQuotations() {
+  return db.select().from(quotations).orderBy(desc3(quotations.quotationDate));
+}
+async function createQuotation(actor, input) {
+  const org = await getPrimaryOrganization();
+  return db.transaction(async (tx) => {
+    let sub = 0n;
+    let tax = 0n;
+    const computed = input.lines.map((l, idx) => {
+      const c = computeLineTotalMinorUnits(l.quantity, l.unitPrice, l.taxRatePercent ?? "0");
+      sub += c.subtotalMinor;
+      tax += c.taxMinor;
+      return { ...l, lineNumber: idx + 1, lineTotalBase: formatMinorUnits(c.totalMinor) };
+    });
+    const [q] = await tx.insert(quotations).values({
+      organizationId: org.id,
+      officeId: actor.officeId,
+      departmentId: actor.departmentId,
+      quotationNumber: makeCode2("QT"),
+      customerId: input.customerId,
+      opportunityId: input.opportunityId ?? null,
+      quotationDate: input.quotationDate,
+      validUntil: input.validUntil,
+      currencyCode: (input.currencyCode ?? "LAK").toUpperCase(),
+      subtotalBase: formatMinorUnits(sub),
+      taxBase: formatMinorUnits(tax),
+      totalBase: formatMinorUnits(sub + tax),
+      termsNotes: input.termsNotes ?? "",
+      createdBy: actor.id,
+      updatedBy: actor.id,
+      status: "APPROVED",
+      approvedByUserId: actor.id
+    }).returning();
+    for (const l of computed) {
+      await tx.insert(quotationLines).values({
+        organizationId: org.id,
+        quotationId: q.id,
+        lineNumber: l.lineNumber,
+        productId: l.productId ?? null,
+        description: l.description.trim(),
+        uomCode: l.uomCode ?? "UNIT",
+        quantity: formatQuantityUnits(parseQuantityUnits(l.quantity)),
+        unitPrice: formatMinorUnits(parseMinorUnits(l.unitPrice)),
+        taxRatePercent: l.taxRatePercent ?? "0.00",
+        lineTotalBase: l.lineTotalBase,
+        createdBy: actor.id,
+        updatedBy: actor.id
+      });
+    }
+    return q;
+  });
+}
+async function listSalesOrders() {
+  return db.select().from(salesOrders).orderBy(desc3(salesOrders.orderDate));
+}
+async function createSalesOrder(actor, input) {
+  const org = await getPrimaryOrganization();
+  return db.transaction(async (tx) => {
+    let sub = 0n;
+    let tax = 0n;
+    const computed = input.lines.map((l, idx) => {
+      const c = computeLineTotalMinorUnits(l.quantity, l.unitPrice, l.taxRatePercent ?? "0");
+      sub += c.subtotalMinor;
+      tax += c.taxMinor;
+      return { ...l, lineNumber: idx + 1, lineTotalBase: formatMinorUnits(c.totalMinor) };
+    });
+    const [so] = await tx.insert(salesOrders).values({
+      organizationId: org.id,
+      officeId: actor.officeId,
+      departmentId: actor.departmentId,
+      orderNumber: makeCode2("SO"),
+      customerId: input.customerId,
+      quotationId: input.quotationId ?? null,
+      orderDate: input.orderDate,
+      expectedDeliveryDate: input.expectedDeliveryDate ?? null,
+      currencyCode: (input.currencyCode ?? "LAK").toUpperCase(),
+      subtotalBase: formatMinorUnits(sub),
+      taxBase: formatMinorUnits(tax),
+      totalBase: formatMinorUnits(sub + tax),
+      flyAshDispatchRef: input.flyAshDispatchRef ?? "",
+      deliveryStatus: "PENDING",
+      createdBy: actor.id,
+      updatedBy: actor.id,
+      status: "APPROVED",
+      approvedByUserId: actor.id
+    }).returning();
+    for (const l of computed) {
+      await tx.insert(salesOrderLines).values({
+        organizationId: org.id,
+        salesOrderId: so.id,
+        lineNumber: l.lineNumber,
+        productId: l.productId ?? null,
+        warehouseId: l.warehouseId ?? null,
+        description: l.description.trim(),
+        uomCode: l.uomCode ?? "UNIT",
+        quantity: formatQuantityUnits(parseQuantityUnits(l.quantity)),
+        unitPrice: formatMinorUnits(parseMinorUnits(l.unitPrice)),
+        taxRatePercent: l.taxRatePercent ?? "0.00",
+        lineTotalBase: l.lineTotalBase,
+        createdBy: actor.id,
+        updatedBy: actor.id
+      });
+    }
+    return so;
+  });
+}
+async function listCustomerInvoices() {
+  return db.select().from(invoices).orderBy(desc3(invoices.invoiceDate));
+}
+async function createCustomerInvoice(actor, input) {
+  const org = await getPrimaryOrganization();
+  return db.transaction(async (tx) => {
+    let sub = 0n;
+    let tax = 0n;
+    const computed = input.lines.map((l, idx) => {
+      const c = computeLineTotalMinorUnits(l.quantity, l.unitPrice, l.taxRatePercent ?? "0");
+      sub += c.subtotalMinor;
+      tax += c.taxMinor;
+      return { ...l, lineNumber: idx + 1, lineTotalBase: formatMinorUnits(c.totalMinor) };
+    });
+    const totalStr = formatMinorUnits(sub + tax);
+    const [inv] = await tx.insert(invoices).values({
+      organizationId: org.id,
+      officeId: actor.officeId,
+      departmentId: actor.departmentId,
+      invoiceNumber: makeCode2("INV"),
+      customerId: input.customerId,
+      salesOrderId: input.salesOrderId ?? null,
+      invoiceDate: input.invoiceDate,
+      dueDate: input.dueDate,
+      currencyCode: (input.currencyCode ?? "LAK").toUpperCase(),
+      subtotalBase: formatMinorUnits(sub),
+      taxBase: formatMinorUnits(tax),
+      totalBase: totalStr,
+      paidBase: "0.00",
+      outstandingBase: totalStr,
+      notes: input.notes ?? "",
+      createdBy: actor.id,
+      updatedBy: actor.id,
+      status: "POSTED",
+      approvedByUserId: actor.id
+    }).returning();
+    for (const l of computed) {
+      await tx.insert(invoiceLines).values({
+        organizationId: org.id,
+        invoiceId: inv.id,
+        lineNumber: l.lineNumber,
+        productId: l.productId ?? null,
+        description: l.description.trim(),
+        uomCode: l.uomCode ?? "UNIT",
+        quantity: formatQuantityUnits(parseQuantityUnits(l.quantity)),
+        unitPrice: formatMinorUnits(parseMinorUnits(l.unitPrice)),
+        taxRatePercent: l.taxRatePercent ?? "0.00",
+        lineTotalBase: l.lineTotalBase,
+        createdBy: actor.id,
+        updatedBy: actor.id
+      });
+    }
+    await writeAuditLog({
+      organizationId: org.id,
+      officeId: actor.officeId,
+      departmentId: actor.departmentId,
+      actorUserId: actor.id,
+      actorEmail: actor.email,
+      actorRole: actor.roleCode,
+      module: "AR",
+      action: "CUSTOMER_INVOICE_POSTED",
+      entityType: "invoices",
+      entityId: inv.id,
+      summaryLo: `\u0EAD\u0EAD\u0E81\u0EC3\u0E9A\u0EC1\u0E88\u0EC9\u0E87\u0EDC\u0EB5\u0EC9\u0EA5\u0EB9\u0E81\u0E84\u0EC9\u0EB2 ${inv.invoiceNumber} (${inv.totalBase} LAK)`,
+      summaryEn: `Posted customer invoice ${inv.invoiceNumber} (${inv.totalBase} LAK)`
+    });
+    return inv;
+  });
+}
+async function allocateCustomerReceipt(actor, input) {
+  return db.transaction(async (tx) => {
+    const [inv] = await tx.select().from(invoices).where(eq3(invoices.id, input.invoiceId));
+    if (!inv) throw domainError2("NOT_FOUND", "Customer invoice not found.");
+    const evalRes = evaluatePaymentAllocation({
+      invoiceTotalBase: inv.totalBase,
+      alreadyPaidBase: inv.paidBase,
+      newAllocationBase: input.allocatedAmountBase
+    });
+    if (!evalRes.valid) throw domainError2("INVALID_ALLOCATION", evalRes.error ?? "Invalid receipt allocation.");
+    const [alloc] = await tx.insert(receiptAllocations).values({
+      organizationId: inv.organizationId,
+      officeId: actor.officeId,
+      departmentId: actor.departmentId,
+      invoiceId: inv.id,
+      cashTransactionId: input.cashTransactionId ?? null,
+      allocationDate: input.allocationDate,
+      allocatedAmountBase: formatMinorUnits(parseMinorUnits(input.allocatedAmountBase)),
+      referenceNo: input.referenceNo ?? "",
+      createdBy: actor.id,
+      updatedBy: actor.id,
+      status: "POSTED"
+    }).returning();
+    const [updatedInv] = await tx.update(invoices).set({
+      paidBase: evalRes.newPaidBase,
+      outstandingBase: evalRes.newOutstandingBase,
+      status: evalRes.nextInvoiceStatus,
+      updatedBy: actor.id,
+      updatedAt: /* @__PURE__ */ new Date(),
+      version: inv.version + 1
+    }).where(eq3(invoices.id, inv.id)).returning();
+    return { allocation: alloc, invoice: updatedInv };
+  });
+}
+async function createCreditNote(actor, input) {
+  if (input.reason.trim().length < 5) throw domainError2("REASON_REQUIRED", "Credit note reason is required.");
+  return db.transaction(async (tx) => {
+    const [inv] = await tx.select().from(invoices).where(eq3(invoices.id, input.invoiceId));
+    if (!inv) throw domainError2("NOT_FOUND", "Invoice not found.");
+    const amt = parseMinorUnits(input.amountBase);
+    const out = parseMinorUnits(inv.outstandingBase);
+    if (amt <= 0n || amt > out) throw domainError2("INVALID_AMOUNT", "Credit note amount cannot exceed invoice outstanding balance.");
+    const [cn] = await tx.insert(creditNotes).values({
+      organizationId: inv.organizationId,
+      officeId: actor.officeId,
+      departmentId: actor.departmentId,
+      creditNoteNumber: makeCode2("CN"),
+      invoiceId: inv.id,
+      customerId: inv.customerId,
+      issueDate: input.issueDate,
+      amountBase: formatMinorUnits(amt),
+      reason: input.reason.trim(),
+      approvedByUserId: actor.id,
+      createdBy: actor.id,
+      updatedBy: actor.id,
+      status: "POSTED"
+    }).returning();
+    await tx.update(invoices).set({
+      outstandingBase: formatMinorUnits(out - amt),
+      status: out - amt === 0n ? "PAID" : "PARTIALLY_PAID",
+      updatedBy: actor.id,
+      updatedAt: /* @__PURE__ */ new Date(),
+      version: inv.version + 1
+    }).where(eq3(invoices.id, inv.id));
+    return cn;
+  });
+}
+async function listSuppliers() {
+  const rows = await db.select().from(suppliers).orderBy(suppliers.supplierCode);
+  return rows.map(({ bankAccountEncrypted: _omit, ...safe }) => safe);
+}
+async function createSupplier(actor, input) {
+  const org = await getPrimaryOrganization();
+  const bankEnc = input.bankAccountRaw?.trim() ? await encryptSecretEnvelopeAsync(input.bankAccountRaw.trim(), `supplier-bank:${input.supplierCode.trim()}`, {
+    domain: "hr_private"
+  }) : "";
+  const [created] = await db.insert(suppliers).values({
+    organizationId: org.id,
+    officeId: actor.officeId,
+    departmentId: actor.departmentId,
+    supplierCode: input.supplierCode.trim().toUpperCase(),
+    nameLo: input.nameLo.trim(),
+    nameEn: (input.nameEn ?? input.nameLo).trim(),
+    category: input.category ?? "GENERAL",
+    taxId: input.taxId ?? "",
+    phone: input.phone ?? "",
+    email: input.email ?? "",
+    address: input.address ?? "",
+    paymentTermsDays: input.paymentTermsDays ?? 30,
+    bankName: input.bankName ?? "",
+    bankAccountMasked: maskBank(input.bankAccountRaw ?? ""),
+    bankAccountEncrypted: bankEnc,
+    createdBy: actor.id,
+    updatedBy: actor.id,
+    status: "ACTIVE"
+  }).returning();
+  const { bankAccountEncrypted: _omit, ...safe } = created;
+  return safe;
+}
+async function updateSupplierBankDetails(actor, supplierId, bankName, bankAccountRaw) {
+  const [existing] = await db.select().from(suppliers).where(eq3(suppliers.id, supplierId));
+  if (!existing) throw domainError2("NOT_FOUND", "Supplier not found.");
+  const encrypted = await encryptSecretEnvelopeAsync(bankAccountRaw.trim(), `supplier-bank:${existing.supplierCode}`, {
+    domain: "hr_private"
+  });
+  const [updated] = await db.update(suppliers).set({
+    bankName: bankName.trim(),
+    bankAccountMasked: maskBank(bankAccountRaw),
+    bankAccountEncrypted: encrypted,
+    bankApprovedByUserId: actor.id,
+    updatedBy: actor.id,
+    updatedAt: /* @__PURE__ */ new Date(),
+    version: existing.version + 1
+  }).where(eq3(suppliers.id, supplierId)).returning();
+  await writeAuditLog({
+    organizationId: existing.organizationId,
+    officeId: actor.officeId,
+    departmentId: actor.departmentId,
+    actorUserId: actor.id,
+    actorEmail: actor.email,
+    actorRole: actor.roleCode,
+    module: "PROCUREMENT",
+    action: "SUPPLIER_BANK_UPDATED",
+    entityType: "suppliers",
+    entityId: updated.id,
+    summaryLo: `\u0EAD\u0EB1\u0E9A\u0EC0\u0E94\u0E94\u0E9A\u0EB1\u0E99\u0E8A\u0EB5\u0E97\u0EB0\u0E99\u0EB2\u0E84\u0EB2\u0E99\u0E9C\u0EB9\u0EC9\u0EAA\u0EB0\u0EDC\u0EAD\u0E87 ${updated.supplierCode} (${updated.bankAccountMasked})`,
+    summaryEn: `Updated encrypted bank details for supplier ${updated.supplierCode} (${updated.bankAccountMasked})`
+  });
+  const { bankAccountEncrypted: _omit, ...safe } = updated;
+  return safe;
+}
+async function listPurchaseRequests() {
+  return db.select().from(purchaseRequests).orderBy(desc3(purchaseRequests.requestDate));
+}
+async function createPurchaseRequest(actor, input) {
+  const org = await getPrimaryOrganization();
+  let totalMinor = 0n;
+  const computed = input.lines.map((l, idx) => {
+    const c = computeLineTotalMinorUnits(l.quantity, l.estimatedUnitPrice, "0");
+    totalMinor += c.totalMinor;
+    return { ...l, lineNumber: idx + 1, lineTotalBase: formatMinorUnits(c.totalMinor) };
+  });
+  const totalStr = formatMinorUnits(totalMinor);
+  const [pr] = await db.insert(purchaseRequests).values({
+    organizationId: org.id,
+    officeId: input.officeId ?? actor.officeId,
+    departmentId: input.departmentId ?? actor.departmentId,
+    prNumber: makeCode2("PR"),
+    requestDate: input.requestDate,
+    neededByDate: input.neededByDate ?? null,
+    titleLo: input.titleLo.trim(),
+    titleEn: (input.titleEn ?? input.titleLo).trim(),
+    justification: input.justification.trim(),
+    budgetLineId: input.budgetLineId ?? null,
+    estimatedTotalBase: totalStr,
+    budgetCheckStatus: input.budgetLineId ? "RESERVED" : "NOT_CHECKED",
+    requesterUserId: actor.id,
+    createdBy: actor.id,
+    updatedBy: actor.id,
+    status: "SUBMITTED"
+  }).returning();
+  for (const l of computed) {
+    await db.insert(purchaseRequestLines).values({
+      organizationId: org.id,
+      purchaseRequestId: pr.id,
+      lineNumber: l.lineNumber,
+      productId: l.productId ?? null,
+      description: l.description.trim(),
+      uomCode: l.uomCode ?? "UNIT",
+      quantity: formatQuantityUnits(parseQuantityUnits(l.quantity)),
+      estimatedUnitPrice: formatMinorUnits(parseMinorUnits(l.estimatedUnitPrice)),
+      lineTotalBase: l.lineTotalBase,
+      createdBy: actor.id,
+      updatedBy: actor.id
+    });
+  }
+  if (input.budgetLineId) {
+    try {
+      await reserveBudgetTransactional(actor, {
+        budgetLineId: input.budgetLineId,
+        sourceEntityType: "PURCHASE_REQUEST",
+        sourceEntityId: pr.id,
+        amountBase: totalStr
+      });
+    } catch (err) {
+      await db.delete(purchaseRequests).where(eq3(purchaseRequests.id, pr.id));
+      throw err;
+    }
+  }
+  return pr;
+}
+async function decidePurchaseRequest(actor, id, decision, reason = "") {
+  const [pr] = await db.select().from(purchaseRequests).where(eq3(purchaseRequests.id, id));
+  if (!pr) throw domainError2("NOT_FOUND", "Purchase Request not found.");
+  if (pr.requesterUserId === actor.id) {
+    throw domainError2("DENY_SOD_SELF_APPROVAL", "Separation of Duties: requester cannot approve their own Purchase Request.");
+  }
+  if (decision === "REJECTED" && reason.trim().length < 3) {
+    throw domainError2("REASON_REQUIRED", "Rejection reason is required.");
+  }
+  const [updated] = await db.update(purchaseRequests).set({
+    status: decision,
+    budgetCheckStatus: decision === "REJECTED" && pr.budgetLineId ? "RELEASED" : pr.budgetCheckStatus,
+    approvedByUserId: actor.id,
+    approvedAt: /* @__PURE__ */ new Date(),
+    decisionReason: reason.trim(),
+    updatedBy: actor.id,
+    updatedAt: /* @__PURE__ */ new Date(),
+    version: pr.version + 1
+  }).where(eq3(purchaseRequests.id, id)).returning();
+  if (decision === "REJECTED" && pr.budgetLineId) {
+    await releaseOrTransitionBudgetReservation(actor, "PURCHASE_REQUEST", pr.id, "RELEASE");
+  }
+  return updated;
+}
+async function listRfqs() {
+  const [allRfqs, quotes] = await Promise.all([
+    db.select().from(rfqs).orderBy(desc3(rfqs.issueDate)),
+    db.select().from(supplierQuotations)
+  ]);
+  const qMap = /* @__PURE__ */ new Map();
+  for (const q of quotes) {
+    const arr = qMap.get(q.rfqId) ?? [];
+    arr.push(q);
+    qMap.set(q.rfqId, arr);
+  }
+  return allRfqs.map((r) => ({ ...r, quotations: qMap.get(r.id) ?? [] }));
+}
+async function createRfq(actor, input) {
+  const org = await getPrimaryOrganization();
+  const [created] = await db.insert(rfqs).values({
+    organizationId: org.id,
+    officeId: actor.officeId,
+    departmentId: actor.departmentId,
+    rfqNumber: makeCode2("RFQ"),
+    purchaseRequestId: input.purchaseRequestId ?? null,
+    issueDate: input.issueDate,
+    closingDate: input.closingDate,
+    titleLo: input.titleLo.trim(),
+    titleEn: (input.titleEn ?? input.titleLo).trim(),
+    invitedSupplierIdsJson: input.invitedSupplierIds ?? [],
+    createdBy: actor.id,
+    updatedBy: actor.id,
+    status: "OPEN"
+  }).returning();
+  return created;
+}
+async function listPurchaseOrders() {
+  return db.select().from(purchaseOrders).orderBy(desc3(purchaseOrders.orderDate));
+}
+async function createPurchaseOrder(actor, input) {
+  const org = await getPrimaryOrganization();
+  let sub = 0n;
+  let tax = 0n;
+  const computed = input.lines.map((l, idx) => {
+    const c = computeLineTotalMinorUnits(l.orderedQuantity, l.unitPrice, l.taxRatePercent ?? "0");
+    sub += c.subtotalMinor;
+    tax += c.taxMinor;
+    return { ...l, lineNumber: idx + 1, lineTotalBase: formatMinorUnits(c.totalMinor) };
+  });
+  const [po] = await db.insert(purchaseOrders).values({
+    organizationId: org.id,
+    officeId: actor.officeId,
+    departmentId: actor.departmentId,
+    poNumber: makeCode2("PO"),
+    supplierId: input.supplierId,
+    purchaseRequestId: input.purchaseRequestId ?? null,
+    rfqId: input.rfqId ?? null,
+    budgetLineId: input.budgetLineId ?? null,
+    orderDate: input.orderDate,
+    expectedDeliveryDate: input.expectedDeliveryDate ?? null,
+    currencyCode: (input.currencyCode ?? "LAK").toUpperCase(),
+    subtotalBase: formatMinorUnits(sub),
+    taxBase: formatMinorUnits(tax),
+    totalBase: formatMinorUnits(sub + tax),
+    receivingStatus: "OPEN",
+    notes: input.notes ?? "",
+    approvedByUserId: actor.id,
+    approvedAt: /* @__PURE__ */ new Date(),
+    createdBy: actor.id,
+    updatedBy: actor.id,
+    status: "ISSUED"
+  }).returning();
+  for (const l of computed) {
+    await db.insert(purchaseOrderLines).values({
+      organizationId: org.id,
+      purchaseOrderId: po.id,
+      lineNumber: l.lineNumber,
+      productId: l.productId ?? null,
+      warehouseId: l.warehouseId ?? null,
+      description: l.description.trim(),
+      uomCode: l.uomCode ?? "UNIT",
+      orderedQuantity: formatQuantityUnits(parseQuantityUnits(l.orderedQuantity)),
+      unitPrice: formatMinorUnits(parseMinorUnits(l.unitPrice)),
+      taxRatePercent: l.taxRatePercent ?? "0.00",
+      lineTotalBase: l.lineTotalBase,
+      createdBy: actor.id,
+      updatedBy: actor.id
+    });
+  }
+  if (input.purchaseRequestId) {
+    await releaseOrTransitionBudgetReservation(actor, "PURCHASE_REQUEST", input.purchaseRequestId, "COMMIT");
+    await db.update(purchaseRequests).set({ status: "CONVERTED_TO_PO", updatedBy: actor.id, updatedAt: /* @__PURE__ */ new Date() }).where(eq3(purchaseRequests.id, input.purchaseRequestId));
+  }
+  return po;
+}
+async function listGoodsReceipts() {
+  return db.select().from(goodsReceipts).orderBy(desc3(goodsReceipts.receiptDate));
+}
+async function createGoodsReceipt(actor, input) {
+  const [po] = await db.select().from(purchaseOrders).where(eq3(purchaseOrders.id, input.purchaseOrderId));
+  if (!po) throw domainError2("NOT_FOUND", "Purchase Order not found.");
+  const [grn] = await db.insert(goodsReceipts).values({
+    organizationId: po.organizationId,
+    officeId: actor.officeId,
+    departmentId: actor.departmentId,
+    grnNumber: makeCode2("GRN"),
+    purchaseOrderId: po.id,
+    supplierId: po.supplierId,
+    warehouseId: input.warehouseId ?? null,
+    receiptDate: input.receiptDate,
+    inspectionStatus: input.inspectionStatus ?? "PASSED",
+    receivedByUserId: actor.id,
+    inspectedByUserId: actor.id,
+    deliveryNoteRef: input.deliveryNoteRef ?? "",
+    notes: input.notes ?? "",
+    createdBy: actor.id,
+    updatedBy: actor.id,
+    status: "POSTED"
+  }).returning();
+  for (const l of input.lines) {
+    await db.insert(goodsReceiptLines).values({
+      organizationId: po.organizationId,
+      goodsReceiptId: grn.id,
+      purchaseOrderLineId: l.purchaseOrderLineId ?? null,
+      productId: l.productId ?? null,
+      acceptedQuantity: formatQuantityUnits(parseQuantityUnits(l.acceptedQuantity)),
+      rejectedQuantity: formatQuantityUnits(parseQuantityUnits(l.rejectedQuantity ?? "0")),
+      unitCostBase: formatMinorUnits(parseMinorUnits(l.unitCostBase)),
+      batchNumber: l.batchNumber ?? "",
+      rejectionReason: l.rejectionReason ?? "",
+      createdBy: actor.id,
+      updatedBy: actor.id
+    });
+    if (l.productId && input.warehouseId && parseQuantityUnits(l.acceptedQuantity) > 0n) {
+      await postStockMovementTransactional(actor, {
+        movementType: "RECEIPT",
+        productId: l.productId,
+        warehouseId: input.warehouseId,
+        movementDate: input.receiptDate,
+        quantityDelta: l.acceptedQuantity,
+        inboundUnitCostBase: l.unitCostBase,
+        sourceEntityType: "GOODS_RECEIPT",
+        sourceEntityId: grn.id,
+        reason: `Goods Receipt ${grn.grnNumber} against ${po.poNumber}`
+      });
+    }
+  }
+  await db.update(purchaseOrders).set({ receivingStatus: "RECEIVED", status: "RECEIVED", updatedBy: actor.id, updatedAt: /* @__PURE__ */ new Date() }).where(eq3(purchaseOrders.id, po.id));
+  return grn;
+}
+async function listSupplierInvoices() {
+  return db.select().from(supplierInvoices).orderBy(desc3(supplierInvoices.invoiceDate));
+}
+async function createSupplierInvoiceWithThreeWayMatch(actor, input) {
+  const org = await getPrimaryOrganization();
+  const sub = parseMinorUnits(input.subtotalBase);
+  const tax = parseMinorUnits(input.taxBase ?? "0");
+  const totalStr = formatMinorUnits(sub + tax);
+  let matchStatus = "MATCHED";
+  let invoiceStatus = "POSTED";
+  let matchRecordPayload = null;
+  if (input.purchaseOrderId) {
+    const [po] = await db.select().from(purchaseOrders).where(eq3(purchaseOrders.id, input.purchaseOrderId));
+    const poLines = await db.select().from(purchaseOrderLines).where(eq3(purchaseOrderLines.purchaseOrderId, input.purchaseOrderId));
+    let poQty = 0n;
+    for (const pl of poLines) poQty += parseQuantityUnits(pl.orderedQuantity);
+    const grns = input.goodsReceiptId ? await db.select().from(goodsReceipts).where(eq3(goodsReceipts.id, input.goodsReceiptId)) : await db.select().from(goodsReceipts).where(eq3(goodsReceipts.purchaseOrderId, input.purchaseOrderId));
+    let grnQty = 0n;
+    let grnVal = 0n;
+    if (grns.length > 0) {
+      const gLines = await db.select().from(goodsReceiptLines).where(inArray3(goodsReceiptLines.goodsReceiptId, grns.map((g) => g.id)));
+      for (const gl of gLines) {
+        const q = parseQuantityUnits(gl.acceptedQuantity);
+        grnQty += q;
+        grnVal += computeLineTotalMinorUnits(gl.acceptedQuantity, gl.unitCostBase, "0").totalMinor;
+      }
+    }
+    const matchEval = evaluateThreeWayMatch({
+      poQuantity: formatQuantityUnits(poQty),
+      poTotalBase: po?.totalBase ?? totalStr,
+      grnAcceptedQuantity: formatQuantityUnits(grnQty),
+      grnTotalBase: formatMinorUnits(grnVal),
+      invoiceQuantity: input.invoicedQuantity ?? formatQuantityUnits(poQty),
+      invoiceTotalBase: totalStr,
+      hasGoodsReceipt: grns.length > 0,
+      tolerancePercent: 0
+    });
+    matchStatus = matchEval.matched ? "MATCHED" : "VARIANCE_BLOCKED";
+    invoiceStatus = matchEval.matched ? "POSTED" : "MATCH_EXCEPTION";
+    matchRecordPayload = {
+      poTotalBase: po?.totalBase ?? totalStr,
+      grnTotalBase: formatMinorUnits(grnVal),
+      qtyVar: matchEval.quantityVariance,
+      amtVar: matchEval.amountVarianceBase,
+      result: matchEval.matchResult
+    };
+  }
+  const [inv] = await db.insert(supplierInvoices).values({
+    organizationId: org.id,
+    officeId: actor.officeId,
+    departmentId: actor.departmentId,
+    invoiceNumber: input.invoiceNumber.trim(),
+    supplierId: input.supplierId,
+    purchaseOrderId: input.purchaseOrderId ?? null,
+    goodsReceiptId: input.goodsReceiptId ?? null,
+    budgetLineId: input.budgetLineId ?? null,
+    invoiceDate: input.invoiceDate,
+    dueDate: input.dueDate,
+    subtotalBase: formatMinorUnits(sub),
+    taxBase: formatMinorUnits(tax),
+    totalBase: totalStr,
+    paidBase: "0.00",
+    outstandingBase: totalStr,
+    threeWayMatchStatus: matchStatus,
+    notes: input.notes ?? "",
+    createdBy: actor.id,
+    updatedBy: actor.id,
+    status: invoiceStatus
+  }).returning();
+  if (matchRecordPayload) {
+    await db.insert(invoiceMatchingRecords).values({
+      organizationId: org.id,
+      supplierInvoiceId: inv.id,
+      purchaseOrderId: input.purchaseOrderId ?? null,
+      goodsReceiptId: input.goodsReceiptId ?? null,
+      poTotalBase: matchRecordPayload.poTotalBase,
+      grnTotalBase: matchRecordPayload.grnTotalBase,
+      invoiceTotalBase: totalStr,
+      quantityVariance: matchRecordPayload.qtyVar,
+      amountVarianceBase: matchRecordPayload.amtVar,
+      matchResult: matchRecordPayload.result,
+      createdBy: actor.id,
+      updatedBy: actor.id
+    });
+  }
+  return inv;
+}
+async function allocateSupplierPayment(actor, input) {
+  return db.transaction(async (tx) => {
+    const [inv] = await tx.select().from(supplierInvoices).where(eq3(supplierInvoices.id, input.supplierInvoiceId));
+    if (!inv) throw domainError2("NOT_FOUND", "Supplier invoice not found.");
+    if (inv.threeWayMatchStatus === "VARIANCE_BLOCKED") {
+      throw domainError2("THREE_WAY_MATCH_BLOCKED", "Cannot pay supplier invoice while 3-Way Match variance is unresolved.");
+    }
+    const evalRes = evaluatePaymentAllocation({
+      invoiceTotalBase: inv.totalBase,
+      alreadyPaidBase: inv.paidBase,
+      newAllocationBase: input.allocatedAmountBase
+    });
+    if (!evalRes.valid) throw domainError2("INVALID_ALLOCATION", evalRes.error ?? "Invalid payable allocation.");
+    const [alloc] = await tx.insert(payableAllocations).values({
+      organizationId: inv.organizationId,
+      officeId: actor.officeId,
+      departmentId: actor.departmentId,
+      supplierInvoiceId: inv.id,
+      paymentId: input.paymentId ?? null,
+      allocationDate: input.allocationDate,
+      allocatedAmountBase: formatMinorUnits(parseMinorUnits(input.allocatedAmountBase)),
+      referenceNo: input.referenceNo ?? "",
+      createdBy: actor.id,
+      updatedBy: actor.id,
+      status: "POSTED"
+    }).returning();
+    const [updatedInv] = await tx.update(supplierInvoices).set({
+      paidBase: evalRes.newPaidBase,
+      outstandingBase: evalRes.newOutstandingBase,
+      status: evalRes.nextInvoiceStatus,
+      updatedBy: actor.id,
+      updatedAt: /* @__PURE__ */ new Date(),
+      version: inv.version + 1
+    }).where(eq3(supplierInvoices.id, inv.id)).returning();
+    return { allocation: alloc, invoice: updatedInv };
+  });
+}
+async function listProductsAndMaster() {
+  const [prods, cats, uoms, convs] = await Promise.all([
+    db.select().from(products).orderBy(products.sku),
+    db.select().from(productCategories).orderBy(productCategories.code),
+    db.select().from(unitsOfMeasure).orderBy(unitsOfMeasure.code),
+    db.select().from(unitConversions)
+  ]);
+  return { products: prods, categories: cats, unitsOfMeasure: uoms, unitConversions: convs };
+}
+async function createProduct(actor, input) {
+  const org = await getPrimaryOrganization();
+  const [created] = await db.insert(products).values({
+    organizationId: org.id,
+    officeId: actor.officeId,
+    departmentId: actor.departmentId,
+    sku: input.sku.trim().toUpperCase(),
+    nameLo: input.nameLo.trim(),
+    nameEn: input.nameEn.trim(),
+    baseUomCode: (input.baseUomCode ?? "UNIT").toUpperCase(),
+    itemType: input.itemType ?? "INVENTORY",
+    valuationMethod: input.valuationMethod ?? "WEIGHTED_AVERAGE",
+    trackBatchLot: Boolean(input.trackBatchLot),
+    allowNegativeStock: Boolean(input.allowNegativeStock),
+    minStockLevel: formatQuantityUnits(parseQuantityUnits(input.minStockLevel ?? "0")),
+    reorderPoint: formatQuantityUnits(parseQuantityUnits(input.reorderPoint ?? "0")),
+    description: input.description ?? "",
+    createdBy: actor.id,
+    updatedBy: actor.id,
+    status: "ACTIVE"
+  }).returning();
+  return created;
+}
+async function listWarehousesAndBalances() {
+  const [whs, locs, bals, prods] = await Promise.all([
+    db.select().from(warehouses).orderBy(warehouses.code),
+    db.select().from(warehouseLocations).orderBy(warehouseLocations.locationCode),
+    db.select().from(stockBalances),
+    db.select().from(products)
+  ]);
+  const pMap = new Map(prods.map((p) => [p.id, p]));
+  const wMap = new Map(whs.map((w) => [w.id, w]));
+  const balances = bals.map((b) => {
+    const p = pMap.get(b.productId);
+    const w = wMap.get(b.warehouseId);
+    const reorder = p?.reorderPoint ?? "0.0000";
+    return {
+      ...b,
+      sku: p?.sku ?? "",
+      productNameLo: p?.nameLo ?? "",
+      productNameEn: p?.nameEn ?? "",
+      warehouseCode: w?.code ?? "",
+      warehouseNameLo: w?.nameLo ?? "",
+      reorderPoint: reorder,
+      belowReorderPoint: Number(reorder) > 0 && Number(b.onHandQuantity) <= Number(reorder)
+    };
+  });
+  return { warehouses: whs, locations: locs, balances };
+}
+async function createWarehouse(actor, input) {
+  const org = await getPrimaryOrganization();
+  const [created] = await db.insert(warehouses).values({
+    organizationId: org.id,
+    officeId: input.officeId,
+    code: input.code.trim().toUpperCase(),
+    nameLo: input.nameLo.trim(),
+    nameEn: input.nameEn.trim(),
+    warehouseType: input.warehouseType ?? "GENERAL",
+    address: input.address ?? "",
+    managerUserId: actor.id,
+    createdBy: actor.id,
+    updatedBy: actor.id,
+    status: "ACTIVE"
+  }).returning();
+  return created;
+}
+async function listStockMovements(limit = 150) {
+  return db.select().from(stockMovements).orderBy(desc3(stockMovements.createdAt)).limit(limit);
+}
+async function postStockMovementTransactional(actor, input) {
+  return db.transaction(async (tx) => {
+    const [prod] = await tx.select().from(products).where(eq3(products.id, input.productId));
+    if (!prod) throw domainError2("NOT_FOUND", "Product not found.");
+    const [wh] = await tx.select().from(warehouses).where(eq3(warehouses.id, input.warehouseId));
+    if (!wh) throw domainError2("NOT_FOUND", "Warehouse not found.");
+    await tx.insert(stockBalances).values({
+      organizationId: prod.organizationId,
+      officeId: wh.officeId,
+      productId: prod.id,
+      warehouseId: wh.id,
+      createdBy: actor.id,
+      updatedBy: actor.id
+    }).onConflictDoNothing();
+    const locked = await tx.execute(
+      sql3`SELECT id, on_hand_quantity, reserved_quantity, weighted_avg_cost_base, total_value_base, version FROM stock_balances WHERE organization_id = ${prod.organizationId} AND product_id = ${prod.id} AND warehouse_id = ${wh.id} FOR UPDATE`
+    );
+    const balRow = locked.rows[0];
+    const rawDeltaUnits = parseQuantityUnits(input.quantityDelta);
+    const absDeltaUnits = rawDeltaUnits < 0n ? -rawDeltaUnits : rawDeltaUnits;
+    const isOutboundMovement = input.movementType === "ISSUE" || input.movementType === "TRANSFER_OUT" || input.movementType === "ADJUSTMENT_OUT" || input.movementType === "RETURN_OUT";
+    const signedDeltaUnits = isOutboundMovement ? -absDeltaUnits : absDeltaUnits;
+    const normalizedQuantityDelta = formatQuantityUnits(signedDeltaUnits);
+    const calc = applyStockMovement({
+      current: {
+        onHandQuantity: balRow.on_hand_quantity,
+        reservedQuantity: balRow.reserved_quantity,
+        weightedAvgCostBase: balRow.weighted_avg_cost_base,
+        totalValueBase: balRow.total_value_base
+      },
+      quantityDelta: normalizedQuantityDelta,
+      inboundUnitCostBase: input.inboundUnitCostBase,
+      allowNegativeStock: prod.allowNegativeStock
+    });
+    if (!calc.allowed) {
+      throw domainError2(calc.errorCode ?? "NEGATIVE_STOCK_BLOCKED", calc.errorMessage ?? "Stock movement blocked.");
+    }
+    const [movement] = await tx.insert(stockMovements).values({
+      organizationId: prod.organizationId,
+      officeId: wh.officeId,
+      departmentId: actor.departmentId,
+      movementNumber: makeCode2("STM"),
+      movementType: input.movementType,
+      productId: prod.id,
+      warehouseId: wh.id,
+      movementDate: input.movementDate,
+      quantityDelta: normalizedQuantityDelta,
+      unitCostBase: calc.movementUnitCostBase,
+      totalCostBase: calc.movementTotalCostBase,
+      balanceAfter: calc.nextBalance.onHandQuantity,
+      sourceEntityType: input.sourceEntityType ?? "",
+      sourceEntityId: input.sourceEntityId ?? "",
+      reason: input.reason ?? "",
+      createdBy: actor.id,
+      updatedBy: actor.id,
+      status: "POSTED"
+    }).returning();
+    await tx.update(stockBalances).set({
+      onHandQuantity: calc.nextBalance.onHandQuantity,
+      availableQuantity: calc.nextBalance.availableQuantity,
+      weightedAvgCostBase: calc.nextBalance.weightedAvgCostBase,
+      totalValueBase: calc.nextBalance.totalValueBase,
+      lastMovementAt: /* @__PURE__ */ new Date(),
+      updatedBy: actor.id,
+      updatedAt: /* @__PURE__ */ new Date(),
+      version: balRow.version + 1
+    }).where(eq3(stockBalances.id, balRow.id));
+    return { movement, balance: calc.nextBalance };
+  });
+}
+async function listStockTransfers() {
+  return db.select().from(stockTransfers).orderBy(desc3(stockTransfers.transferDate));
+}
+async function executeInterOfficeStockTransfer(actor, input) {
+  if (input.fromWarehouseId === input.toWarehouseId) {
+    throw domainError2("INVALID_TRANSFER", "Source and destination warehouses must be different.");
+  }
+  const qty = parseQuantityUnits(input.quantity);
+  if (qty <= 0n) throw domainError2("INVALID_QUANTITY", "Transfer quantity must be positive.");
+  const outRes = await postStockMovementTransactional(actor, {
+    movementType: "TRANSFER_OUT",
+    productId: input.productId,
+    warehouseId: input.fromWarehouseId,
+    movementDate: input.transferDate,
+    quantityDelta: `-${formatQuantityUnits(qty)}`,
+    sourceEntityType: "STOCK_TRANSFER",
+    reason: `Inter-warehouse transfer out (${input.notes ?? ""})`
+  });
+  const inRes = await postStockMovementTransactional(actor, {
+    movementType: "TRANSFER_IN",
+    productId: input.productId,
+    warehouseId: input.toWarehouseId,
+    movementDate: input.transferDate,
+    quantityDelta: formatQuantityUnits(qty),
+    inboundUnitCostBase: outRes.movement.unitCostBase,
+    sourceEntityType: "STOCK_TRANSFER",
+    reason: `Inter-warehouse transfer in (${input.notes ?? ""})`
+  });
+  const org = await getPrimaryOrganization();
+  const [transfer] = await db.insert(stockTransfers).values({
+    organizationId: org.id,
+    officeId: actor.officeId,
+    departmentId: actor.departmentId,
+    transferNumber: makeCode2("TRF"),
+    fromWarehouseId: input.fromWarehouseId,
+    toWarehouseId: input.toWarehouseId,
+    productId: input.productId,
+    quantity: formatQuantityUnits(qty),
+    unitCostBase: outRes.movement.unitCostBase,
+    transferDate: input.transferDate,
+    dispatchedByUserId: actor.id,
+    receivedByUserId: actor.id,
+    outMovementId: outRes.movement.id,
+    inMovementId: inRes.movement.id,
+    notes: input.notes ?? "",
+    createdBy: actor.id,
+    updatedBy: actor.id,
+    status: "COMPLETED"
+  }).returning();
+  return transfer;
+}
+async function listStockCounts() {
+  return db.select().from(stockCounts).orderBy(desc3(stockCounts.countDate));
+}
+async function createAndPostStockCount(actor, input) {
+  if (input.reason.trim().length < 5) throw domainError2("REASON_REQUIRED", "Stock count/adjustment reason is required.");
+  const org = await getPrimaryOrganization();
+  const [bal] = await db.select().from(stockBalances).where(and3(eq3(stockBalances.warehouseId, input.warehouseId), eq3(stockBalances.productId, input.productId)));
+  const sysQty = parseQuantityUnits(bal?.onHandQuantity ?? "0");
+  const cntQty = parseQuantityUnits(input.countedQuantity);
+  const variance = cntQty - sysQty;
+  let adjustmentMovementId = null;
+  if (input.applyAdjustment && variance !== 0n) {
+    const mov = await postStockMovementTransactional(actor, {
+      movementType: variance > 0n ? "ADJUSTMENT_IN" : "ADJUSTMENT_OUT",
+      productId: input.productId,
+      warehouseId: input.warehouseId,
+      movementDate: input.countDate,
+      quantityDelta: formatQuantityUnits(variance),
+      inboundUnitCostBase: bal?.weightedAvgCostBase ?? "0.00",
+      sourceEntityType: "STOCK_COUNT",
+      reason: input.reason.trim()
+    });
+    adjustmentMovementId = mov.movement.id;
+  }
+  const [created] = await db.insert(stockCounts).values({
+    organizationId: org.id,
+    officeId: actor.officeId,
+    departmentId: actor.departmentId,
+    countNumber: makeCode2("CNT"),
+    warehouseId: input.warehouseId,
+    productId: input.productId,
+    countDate: input.countDate,
+    systemQuantity: formatQuantityUnits(sysQty),
+    countedQuantity: formatQuantityUnits(cntQty),
+    varianceQuantity: formatQuantityUnits(variance),
+    adjustmentMovementId,
+    reason: input.reason.trim(),
+    countedByUserId: actor.id,
+    approvedByUserId: input.applyAdjustment ? actor.id : null,
+    createdBy: actor.id,
+    updatedBy: actor.id,
+    status: input.applyAdjustment ? "POSTED" : "SUBMITTED"
+  }).returning();
+  return created;
+}
+
+// src/routes/erpRoutes.ts
+var erpRouter = express.Router();
+var uuidSchema = z.string().uuid();
+function checkErpPermission(permission, isConfidentialFinance = false) {
+  return (req, res, next) => {
+    const u = req.dbUser;
+    const decision = evaluateErpAccess({
+      actor: {
+        id: u.id,
+        roleCode: u.roleCode,
+        officeId: u.officeId,
+        departmentId: u.departmentId,
+        mfaVerified: u.mfaVerified,
+        stepUpVerified: u.stepUpVerified
+      },
+      permission,
+      isConfidentialFinance
+    });
+    if (!decision.allowed) {
+      return res.status(403).json({
+        code: decision.code,
+        error: decision.reason,
+        correlationId: res.getHeader("X-Correlation-Id")
+      });
+    }
+    return next();
+  };
+}
+function sendErpError(res, error, fallback) {
+  const code = typeof error === "object" && error !== null && "code" in error ? String(error.code) : "ERP_INTERNAL_ERROR";
+  const msg = error instanceof Error ? error.message : fallback;
+  const correlationId = res.getHeader("X-Correlation-Id");
+  if (code === "NOT_FOUND" || code === "ACCOUNT_NOT_FOUND") {
+    return res.status(404).json({ code, error: msg, correlationId });
+  }
+  if (code.startsWith("DENY_") || code === "PERIOD_LOCKED" || code === "THREE_WAY_MATCH_BLOCKED" || code === "NEGATIVE_STOCK_BLOCKED" || code === "BUDGET_EXCEEDED") {
+    return res.status(403).json({ code, error: msg, correlationId });
+  }
+  if (code === "DUPLICATE_POSTING" || code === "ALREADY_REVERSED" || code === "ALREADY_CONVERTED" || code === "23505") {
+    return res.status(409).json({ code, error: msg, correlationId });
+  }
+  if (code === "UNBALANCED_JOURNAL" || code === "INSUFFICIENT_LINES" || code === "NON_POSTING_ACCOUNT" || code === "INACTIVE_ACCOUNT" || code === "INVALID_ALLOCATION" || code === "INVALID_AMOUNT" || code === "INVALID_STATUS" || code === "REASON_REQUIRED" || code === "PAYROLL_NOT_APPROVED" || code === "INVALID_TRANSFER") {
+    return res.status(400).json({ code, error: msg, correlationId });
+  }
+  return res.status(500).json({ code, error: fallback, correlationId });
+}
+function validateId(req, res, next) {
+  if (!uuidSchema.safeParse(req.params.id).success) {
+    return res.status(400).json({ code: "INVALID_UUID", error: "Invalid identifier format." });
+  }
+  return next();
+}
+erpRouter.get(
+  "/finance/dashboard",
+  requireFeatureGate("finance"),
+  requireAuth,
+  checkErpPermission("erp.finance.read", true),
+  async (req, res) => {
+    try {
+      const data = await getFinanceDashboardData(req.dbUser.roleCode);
+      return res.json(data);
+    } catch (err) {
+      return sendErpError(res, err, "Failed to load financial dashboard");
+    }
+  }
+);
+erpRouter.get(
+  "/accounting/accounts",
+  requireFeatureGate("accounting"),
+  requireAuth,
+  checkErpPermission("erp.finance.read", true),
+  async (_req, res) => {
+    try {
+      return res.json(await listChartOfAccounts());
+    } catch (err) {
+      return sendErpError(res, err, "Failed to load chart of accounts");
+    }
+  }
+);
+erpRouter.post(
+  "/accounting/accounts",
+  requireFeatureGate("accounting"),
+  requireAuth,
+  checkErpPermission("erp.accounting.configure", true),
+  async (req, res) => {
+    const schema = z.object({
+      accountCode: z.string().trim().min(2).max(40),
+      nameLo: z.string().trim().min(2).max(220),
+      nameEn: z.string().trim().min(2).max(220),
+      accountType: z.enum(["ASSET", "LIABILITY", "EQUITY", "REVENUE", "EXPENSE"]),
+      normalBalance: z.enum(["DEBIT", "CREDIT"]).optional(),
+      parentAccountId: z.string().uuid().nullable().optional(),
+      isPosting: z.boolean().optional(),
+      isControlAccount: z.boolean().optional(),
+      allowManualPosting: z.boolean().optional(),
+      currencyCode: z.string().trim().max(10).optional(),
+      description: z.string().trim().max(500).optional()
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid account payload", details: parsed.error.flatten() });
+    try {
+      return res.status(201).json(await createChartOfAccount(req.dbUser, parsed.data));
+    } catch (err) {
+      return sendErpError(res, err, "Failed to create account");
+    }
+  }
+);
+erpRouter.get(
+  "/accounting/periods",
+  requireFeatureGate("accounting"),
+  requireAuth,
+  checkErpPermission("erp.finance.read", true),
+  async (_req, res) => {
+    try {
+      return res.json(await listFiscalYearsAndPeriods());
+    } catch (err) {
+      return sendErpError(res, err, "Failed to load fiscal years and periods");
+    }
+  }
+);
+erpRouter.post(
+  "/accounting/fiscal-years",
+  requireFeatureGate("accounting"),
+  requireAuth,
+  checkErpPermission("erp.period.manage", true),
+  requireStepUpMfa("creating a fiscal year and accounting periods"),
+  async (req, res) => {
+    const schema = z.object({
+      yearCode: z.string().trim().min(3).max(20),
+      nameLo: z.string().trim().min(2).max(140),
+      nameEn: z.string().trim().min(2).max(140),
+      startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      isCurrent: z.boolean().optional(),
+      generateMonthlyPeriods: z.boolean().optional()
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid fiscal year payload", details: parsed.error.flatten() });
+    try {
+      return res.status(201).json(await createFiscalYearWithPeriods(req.dbUser, parsed.data));
+    } catch (err) {
+      return sendErpError(res, err, "Failed to create fiscal year");
+    }
+  }
+);
+erpRouter.patch(
+  "/accounting/periods/:id/status",
+  requireFeatureGate("accounting"),
+  requireAuth,
+  validateId,
+  checkErpPermission("erp.period.manage", true),
+  requireStepUpMfa("closing, locking, or reopening an accounting period"),
+  async (req, res) => {
+    const schema = z.object({
+      status: z.enum(["OPEN", "CLOSED", "LOCKED"]),
+      reason: z.string().trim().max(500).optional()
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid period status payload" });
+    try {
+      return res.json(await updateAccountingPeriodStatus(req.dbUser, req.params.id, parsed.data.status, parsed.data.reason));
+    } catch (err) {
+      return sendErpError(res, err, "Failed to update accounting period status");
+    }
+  }
+);
+erpRouter.get(
+  "/accounting/cost-centers",
+  requireFeatureGate("accounting"),
+  requireAuth,
+  checkErpPermission("erp.finance.read", true),
+  async (_req, res) => {
+    try {
+      return res.json(await listCostCenters());
+    } catch (err) {
+      return sendErpError(res, err, "Failed to load cost centers");
+    }
+  }
+);
+erpRouter.post(
+  "/accounting/cost-centers",
+  requireFeatureGate("accounting"),
+  requireAuth,
+  checkErpPermission("erp.accounting.configure", true),
+  async (req, res) => {
+    const schema = z.object({
+      code: z.string().trim().min(2).max(40),
+      nameLo: z.string().trim().min(2).max(180),
+      nameEn: z.string().trim().min(2).max(180),
+      officeId: z.string().uuid().nullable().optional(),
+      departmentId: z.string().uuid().nullable().optional(),
+      projectCode: z.string().trim().max(60).optional()
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid cost center payload" });
+    try {
+      return res.status(201).json(await createCostCenter(req.dbUser, parsed.data));
+    } catch (err) {
+      return sendErpError(res, err, "Failed to create cost center");
+    }
+  }
+);
+erpRouter.get(
+  "/accounting/journals",
+  requireFeatureGate("accounting"),
+  requireAuth,
+  checkErpPermission("erp.finance.read", true),
+  async (_req, res) => {
+    try {
+      return res.json(await listJournalEntries(150));
+    } catch (err) {
+      return sendErpError(res, err, "Failed to load journal entries");
+    }
+  }
+);
+erpRouter.get(
+  "/accounting/journals/:id",
+  requireFeatureGate("accounting"),
+  requireAuth,
+  validateId,
+  checkErpPermission("erp.finance.read", true),
+  async (req, res) => {
+    try {
+      const entry = await getJournalEntryById(req.params.id);
+      if (!entry) return res.status(404).json({ code: "NOT_FOUND", error: "Journal entry not found." });
+      return res.json(entry);
+    } catch (err) {
+      return sendErpError(res, err, "Failed to load journal entry");
+    }
+  }
+);
+erpRouter.post(
+  "/accounting/journals",
+  requireFeatureGate("accounting"),
+  requireAuth,
+  checkErpPermission("erp.journal.prepare", true),
+  async (req, res) => {
+    const schema = z.object({
+      accountingPeriodId: z.string().uuid(),
+      entryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      journalType: z.string().trim().max(30).optional(),
+      currencyCode: z.string().trim().max(10).optional(),
+      exchangeRate: z.string().trim().optional(),
+      referenceNo: z.string().trim().max(100).optional(),
+      descriptionLo: z.string().trim().min(3).max(500),
+      descriptionEn: z.string().trim().max(500).optional(),
+      officeId: z.string().uuid().nullable().optional(),
+      departmentId: z.string().uuid().nullable().optional(),
+      lines: z.array(
+        z.object({
+          accountId: z.string().uuid(),
+          costCenterId: z.string().uuid().nullable().optional(),
+          debitOriginal: z.union([z.string(), z.number()]),
+          creditOriginal: z.union([z.string(), z.number()]),
+          description: z.string().trim().max(300).optional()
+        })
+      ).min(2)
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid journal payload", details: parsed.error.flatten() });
+    try {
+      return res.status(201).json(await createJournalEntryTransactional(req.dbUser, { ...parsed.data, autoPost: false }));
+    } catch (err) {
+      return sendErpError(res, err, "Failed to create journal entry");
+    }
+  }
+);
+erpRouter.post(
+  "/accounting/journals/:id/post",
+  requireFeatureGate("accounting"),
+  requireAuth,
+  validateId,
+  checkErpPermission("erp.journal.post", true),
+  requireStepUpMfa("posting a double-entry journal to the General Ledger"),
+  async (req, res) => {
+    try {
+      return res.json(await postDraftJournalEntry(req.dbUser, req.params.id));
+    } catch (err) {
+      return sendErpError(res, err, "Failed to post journal entry");
+    }
+  }
+);
+erpRouter.post(
+  "/accounting/journals/:id/reverse",
+  requireFeatureGate("accounting"),
+  requireAuth,
+  validateId,
+  checkErpPermission("erp.journal.reverse", true),
+  requireStepUpMfa("reversing a posted General Ledger journal entry"),
+  async (req, res) => {
+    const schema = z.object({
+      reason: z.string().trim().min(5).max(500),
+      reversalDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Reversal reason (min 5 chars) is required." });
+    try {
+      return res.status(201).json(await reversePostedJournalEntry(req.dbUser, req.params.id, parsed.data.reason, parsed.data.reversalDate));
+    } catch (err) {
+      return sendErpError(res, err, "Failed to reverse journal entry");
+    }
+  }
+);
+erpRouter.get(
+  "/accounting/posting-rules",
+  requireFeatureGate("accounting"),
+  requireAuth,
+  checkErpPermission("erp.finance.read", true),
+  async (_req, res) => {
+    try {
+      return res.json(await listPostingRules());
+    } catch (err) {
+      return sendErpError(res, err, "Failed to load posting rules");
+    }
+  }
+);
+erpRouter.post(
+  "/accounting/posting-rules",
+  requireFeatureGate("accounting"),
+  requireAuth,
+  checkErpPermission("erp.accounting.configure", true),
+  async (req, res) => {
+    const schema = z.object({
+      ruleCode: z.string().trim().min(2).max(60),
+      sourceEventType: z.string().trim().min(3).max(60),
+      nameLo: z.string().trim().min(2).max(200),
+      nameEn: z.string().trim().min(2).max(200),
+      debitAccountId: z.string().uuid().nullable().optional(),
+      creditAccountId: z.string().uuid().nullable().optional(),
+      mappingConfigJson: z.record(z.string(), z.unknown()).optional(),
+      requireApprovalBeforePost: z.boolean().optional()
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid posting rule payload" });
+    try {
+      return res.status(201).json(await createPostingRule(req.dbUser, parsed.data));
+    } catch (err) {
+      return sendErpError(res, err, "Failed to create posting rule");
+    }
+  }
+);
+erpRouter.post(
+  "/accounting/payroll-post",
+  requireFeatureGate("accounting"),
+  requireFeatureGate("payroll"),
+  requireAuth,
+  checkErpPermission("erp.payroll.post_gl", true),
+  requireStepUpMfa("posting an approved payroll run to the General Ledger"),
+  async (req, res) => {
+    const schema = z.object({
+      payrollRunId: z.string().uuid(),
+      accountingPeriodId: z.string().uuid(),
+      accounts: z.object({
+        salaryExpenseAccountId: z.string().uuid(),
+        employerSsoExpenseAccountId: z.string().uuid(),
+        netPayLiabilityAccountId: z.string().uuid(),
+        pitPayableAccountId: z.string().uuid(),
+        ssoPayableAccountId: z.string().uuid(),
+        otherDeductionsPayableAccountId: z.string().uuid().optional()
+      })
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid payroll GL posting payload", details: parsed.error.flatten() });
+    try {
+      return res.status(201).json(await postPayrollRunToGlTransactional(req.dbUser, parsed.data));
+    } catch (err) {
+      return sendErpError(res, err, "Failed to post payroll run to GL");
+    }
+  }
+);
+erpRouter.get("/finance/banks", requireFeatureGate("finance"), requireAuth, checkErpPermission("erp.finance.read", true), async (_req, res) => {
+  try {
+    return res.json(await listBankAccounts());
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load bank accounts");
+  }
+});
+erpRouter.post("/finance/banks", requireFeatureGate("finance"), requireAuth, checkErpPermission("erp.treasury.manage", true), async (req, res) => {
+  const schema = z.object({
+    accountCode: z.string().trim().min(2).max(40),
+    bankName: z.string().trim().min(2).max(160),
+    branchName: z.string().trim().max(160).optional(),
+    accountNameLo: z.string().trim().min(2).max(200),
+    accountNameEn: z.string().trim().max(200).optional(),
+    accountNumberRaw: z.string().trim().min(4).max(80),
+    accountCategory: z.enum(["BANK", "CASH_BOX"]).optional(),
+    currencyCode: z.string().trim().max(10).optional(),
+    glAccountId: z.string().uuid().nullable().optional(),
+    officeId: z.string().uuid().nullable().optional(),
+    openingBalance: z.string().trim().optional()
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid bank account payload" });
+  try {
+    return res.status(201).json(await createBankAccount(req.dbUser, parsed.data));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to create bank account");
+  }
+});
+erpRouter.get("/finance/cash-transactions", requireFeatureGate("finance"), requireAuth, checkErpPermission("erp.finance.read", true), async (_req, res) => {
+  try {
+    return res.json(await listCashTransactions(150));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load cash transactions");
+  }
+});
+erpRouter.post("/finance/cash-transactions", requireFeatureGate("finance"), requireAuth, checkErpPermission("erp.treasury.manage", true), async (req, res) => {
+  const schema = z.object({
+    transactionType: z.enum(["RECEIPT", "PAYMENT", "TRANSFER_OUT", "TRANSFER_IN", "PETTY_CASH"]),
+    bankAccountId: z.string().uuid(),
+    counterpartyBankAccountId: z.string().uuid().nullable().optional(),
+    transactionDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    currencyCode: z.string().trim().max(10).optional(),
+    exchangeRate: z.string().trim().optional(),
+    amountOriginal: z.string().trim().min(1),
+    counterpartyName: z.string().trim().max(200).optional(),
+    counterAccountId: z.string().uuid().nullable().optional(),
+    description: z.string().trim().max(500).optional(),
+    referenceNo: z.string().trim().max(100).optional()
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid cash transaction payload" });
+  try {
+    return res.status(201).json(await createCashTransaction(req.dbUser, parsed.data));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to create cash transaction");
+  }
+});
+erpRouter.get("/finance/payment-requests", requireFeatureGate("finance"), requireAuth, checkErpPermission("erp.finance.read", true), async (_req, res) => {
+  try {
+    return res.json(await listPaymentRequests(150));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load payment requests");
+  }
+});
+erpRouter.post("/finance/payment-requests", requireFeatureGate("finance"), requireAuth, checkErpPermission("erp.payment.request"), async (req, res) => {
+  const schema = z.object({
+    requestType: z.string().trim().max(30).optional(),
+    payeeType: z.string().trim().max(30).optional(),
+    payeeId: z.string().trim().max(80).optional(),
+    payeeName: z.string().trim().min(2).max(200),
+    currencyCode: z.string().trim().max(10).optional(),
+    exchangeRate: z.string().trim().optional(),
+    requestedAmount: z.string().trim().min(1),
+    dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    purpose: z.string().trim().min(3).max(600),
+    budgetLineId: z.string().uuid().nullable().optional()
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid payment request payload" });
+  try {
+    return res.status(201).json(await createPaymentRequest(req.dbUser, parsed.data));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to submit payment request");
+  }
+});
+erpRouter.post(
+  "/finance/payment-requests/:id/decision",
+  requireFeatureGate("finance"),
+  requireAuth,
+  validateId,
+  checkErpPermission("erp.payment.approve", true),
+  requireStepUpMfa("approving or rejecting a payment request"),
+  async (req, res) => {
+    const schema = z.object({
+      decision: z.enum(["APPROVED", "REJECTED"]),
+      reason: z.string().trim().max(500).optional()
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid payment decision payload" });
+    try {
+      return res.json(await decidePaymentRequest(req.dbUser, req.params.id, parsed.data.decision, parsed.data.reason));
+    } catch (err) {
+      return sendErpError(res, err, "Failed to decide payment request");
+    }
+  }
+);
+erpRouter.get("/finance/payments", requireFeatureGate("finance"), requireAuth, checkErpPermission("erp.finance.read", true), async (_req, res) => {
+  try {
+    return res.json(await listPayments(150));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load confirmed payments");
+  }
+});
+erpRouter.post(
+  "/finance/payments/confirm",
+  requireFeatureGate("finance"),
+  requireAuth,
+  checkErpPermission("erp.payment.confirm", true),
+  requireStepUpMfa("confirming an approved disbursement payment"),
+  async (req, res) => {
+    const schema = z.object({
+      paymentRequestId: z.string().uuid(),
+      bankAccountId: z.string().uuid(),
+      paymentMethod: z.enum(["BANK_TRANSFER", "CASH", "CHEQUE"]).optional(),
+      paymentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      bankReferenceNo: z.string().trim().min(2).max(120),
+      notes: z.string().trim().max(500).optional()
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid payment confirmation payload" });
+    try {
+      return res.status(201).json(await confirmPaymentDisbursement(req.dbUser, parsed.data));
+    } catch (err) {
+      return sendErpError(res, err, "Failed to confirm payment disbursement");
+    }
+  }
+);
+erpRouter.get("/finance/advances", requireFeatureGate("finance"), requireAuth, checkErpPermission("erp.finance.read", true), async (_req, res) => {
+  try {
+    return res.json(await listCashAdvances());
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load cash advances");
+  }
+});
+erpRouter.post("/finance/advances", requireFeatureGate("finance"), requireAuth, checkErpPermission("erp.payment.request"), async (req, res) => {
+  const schema = z.object({
+    advanceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    expectedSettlementDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    amountBase: z.string().trim().min(1),
+    purpose: z.string().trim().min(3).max(500)
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid cash advance payload" });
+  try {
+    return res.status(201).json(await createCashAdvance(req.dbUser, parsed.data));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to submit cash advance");
+  }
+});
+erpRouter.get("/finance/reconciliations", requireFeatureGate("finance"), requireAuth, checkErpPermission("erp.finance.read", true), async (_req, res) => {
+  try {
+    return res.json(await listBankReconciliations());
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load bank reconciliations");
+  }
+});
+erpRouter.post("/finance/reconciliations", requireFeatureGate("finance"), requireAuth, checkErpPermission("erp.treasury.manage", true), async (req, res) => {
+  const schema = z.object({
+    bankAccountId: z.string().uuid(),
+    statementDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    statementClosingBalance: z.string().trim().min(1),
+    matchedTransactionIds: z.array(z.string().uuid()).optional(),
+    notes: z.string().trim().max(500).optional()
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid bank reconciliation payload" });
+  try {
+    return res.status(201).json(await createBankReconciliation(req.dbUser, parsed.data));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to create bank reconciliation");
+  }
+});
+erpRouter.get("/budgets", requireFeatureGate("budget"), requireAuth, checkErpPermission("erp.finance.read", true), async (_req, res) => {
+  try {
+    return res.json(await listBudgetsWithLines());
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load budgets");
+  }
+});
+erpRouter.post(
+  "/budgets",
+  requireFeatureGate("budget"),
+  requireAuth,
+  checkErpPermission("erp.budget.approve", true),
+  requireStepUpMfa("creating and approving an enterprise budget"),
+  async (req, res) => {
+    const schema = z.object({
+      budgetCode: z.string().trim().min(2).max(50),
+      fiscalYearId: z.string().uuid(),
+      nameLo: z.string().trim().min(2).max(220),
+      nameEn: z.string().trim().min(2).max(220),
+      budgetScope: z.enum(["ANNUAL", "DEPARTMENT", "OFFICE", "PROJECT"]).optional(),
+      officeId: z.string().uuid().nullable().optional(),
+      departmentId: z.string().uuid().nullable().optional(),
+      lines: z.array(
+        z.object({
+          accountId: z.string().uuid(),
+          costCenterId: z.string().uuid().nullable().optional(),
+          lineNameLo: z.string().trim().min(2).max(200),
+          lineNameEn: z.string().trim().max(200).optional(),
+          allocatedBase: z.string().trim().min(1)
+        })
+      ).min(1)
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid budget payload", details: parsed.error.flatten() });
+    try {
+      return res.status(201).json(await createBudgetWithLines(req.dbUser, parsed.data));
+    } catch (err) {
+      return sendErpError(res, err, "Failed to create budget");
+    }
+  }
+);
+erpRouter.post(
+  "/budgets/lines/:id/revise",
+  requireFeatureGate("budget"),
+  requireAuth,
+  validateId,
+  checkErpPermission("erp.budget.override", true),
+  requireStepUpMfa("revising a budget allocation line"),
+  async (req, res) => {
+    const schema = z.object({ deltaAmountBase: z.string().trim().min(1), reason: z.string().trim().min(5).max(500) });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Revision amount and reason (min 5 chars) are required." });
+    try {
+      return res.status(201).json(await reviseBudgetLine(req.dbUser, req.params.id, parsed.data.deltaAmountBase, parsed.data.reason));
+    } catch (err) {
+      return sendErpError(res, err, "Failed to revise budget line");
+    }
+  }
+);
+erpRouter.get("/crm/customers", requireFeatureGate("crm"), requireAuth, checkErpPermission("erp.crm.read"), async (_req, res) => {
+  try {
+    return res.json(await listCustomers());
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load customers");
+  }
+});
+erpRouter.get("/crm/customers/:id", requireFeatureGate("crm"), requireAuth, validateId, checkErpPermission("erp.crm.read"), async (req, res) => {
+  try {
+    const data = await getCustomer360(req.params.id);
+    if (!data) return res.status(404).json({ code: "NOT_FOUND", error: "Customer not found." });
+    return res.json(data);
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load Customer 360\xB0 profile");
+  }
+});
+erpRouter.post("/crm/customers", requireFeatureGate("crm"), requireAuth, checkErpPermission("erp.crm.write"), async (req, res) => {
+  const schema = z.object({
+    customerCode: z.string().trim().min(2).max(40),
+    nameLo: z.string().trim().min(2).max(220),
+    nameEn: z.string().trim().max(220).optional(),
+    customerType: z.string().trim().max(30).optional(),
+    taxId: z.string().trim().max(60).optional(),
+    phone: z.string().trim().max(60).optional(),
+    email: z.string().trim().max(160).optional(),
+    address: z.string().trim().max(400).optional(),
+    creditLimitBase: z.string().trim().optional(),
+    paymentTermsDays: z.coerce.number().int().min(0).max(365).optional()
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid customer payload" });
+  try {
+    return res.status(201).json(await createCustomer(req.dbUser, parsed.data));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to create customer");
+  }
+});
+erpRouter.get("/crm/prospects", requireFeatureGate("crm"), requireAuth, checkErpPermission("erp.crm.read"), async (_req, res) => {
+  try {
+    return res.json(await listProspects());
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load prospects");
+  }
+});
+erpRouter.post("/crm/prospects", requireFeatureGate("crm"), requireAuth, checkErpPermission("erp.crm.write"), async (req, res) => {
+  const schema = z.object({
+    companyName: z.string().trim().min(2).max(220),
+    contactName: z.string().trim().max(160).optional(),
+    phone: z.string().trim().max(60).optional(),
+    email: z.string().trim().max(160).optional(),
+    source: z.string().trim().max(60).optional(),
+    estimatedValueBase: z.string().trim().optional(),
+    notes: z.string().trim().max(500).optional()
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid prospect payload" });
+  try {
+    return res.status(201).json(await createProspect(req.dbUser, parsed.data));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to create prospect");
+  }
+});
+erpRouter.post("/crm/prospects/:id/convert", requireFeatureGate("crm"), requireAuth, validateId, checkErpPermission("erp.crm.write"), async (req, res) => {
+  try {
+    return res.status(201).json(await convertProspectToCustomer(req.dbUser, req.params.id));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to convert prospect to customer");
+  }
+});
+erpRouter.get("/crm/opportunities", requireFeatureGate("crm"), requireAuth, checkErpPermission("erp.crm.read"), async (_req, res) => {
+  try {
+    return res.json(await listOpportunities());
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load opportunities");
+  }
+});
+erpRouter.post("/crm/opportunities", requireFeatureGate("crm"), requireAuth, checkErpPermission("erp.crm.write"), async (req, res) => {
+  const schema = z.object({
+    customerId: z.string().uuid().nullable().optional(),
+    prospectId: z.string().uuid().nullable().optional(),
+    titleLo: z.string().trim().min(2).max(220),
+    titleEn: z.string().trim().max(220).optional(),
+    stage: z.enum(["LEAD", "QUALIFIED", "PROPOSAL", "NEGOTIATION", "WON", "LOST"]).optional(),
+    probabilityPercent: z.coerce.number().int().min(0).max(100).optional(),
+    expectedValueBase: z.string().trim().optional(),
+    expectedCloseDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional()
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid opportunity payload" });
+  try {
+    return res.status(201).json(await createOpportunity(req.dbUser, parsed.data));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to create opportunity");
+  }
+});
+erpRouter.patch("/crm/opportunities/:id/stage", requireFeatureGate("crm"), requireAuth, validateId, checkErpPermission("erp.crm.write"), async (req, res) => {
+  const schema = z.object({
+    stage: z.enum(["LEAD", "QUALIFIED", "PROPOSAL", "NEGOTIATION", "WON", "LOST"]),
+    lossReason: z.string().trim().max(400).optional()
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid opportunity stage payload" });
+  try {
+    return res.json(await updateOpportunityStage(req.dbUser, req.params.id, parsed.data.stage, parsed.data.lossReason));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to update opportunity stage");
+  }
+});
+erpRouter.get("/crm/activities", requireFeatureGate("crm"), requireAuth, checkErpPermission("erp.crm.read"), async (_req, res) => {
+  try {
+    return res.json(await listSalesActivities());
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load sales activities");
+  }
+});
+erpRouter.post("/crm/activities", requireFeatureGate("crm"), requireAuth, checkErpPermission("erp.crm.write"), async (req, res) => {
+  const schema = z.object({
+    customerId: z.string().uuid().nullable().optional(),
+    opportunityId: z.string().uuid().nullable().optional(),
+    activityType: z.enum(["CALL", "MEETING", "SITE_VISIT", "EMAIL", "FOLLOW_UP"]).optional(),
+    subject: z.string().trim().min(2).max(220),
+    activityDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    notes: z.string().trim().max(500).optional(),
+    nextFollowUpDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional()
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid activity payload" });
+  try {
+    return res.status(201).json(await createSalesActivity(req.dbUser, parsed.data));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to create sales activity");
+  }
+});
+erpRouter.get("/sales/quotations", requireFeatureGate("crm"), requireAuth, checkErpPermission("erp.crm.read"), async (_req, res) => {
+  try {
+    return res.json(await listQuotations());
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load quotations");
+  }
+});
+erpRouter.post("/sales/quotations", requireFeatureGate("crm"), requireAuth, checkErpPermission("erp.sales.write"), async (req, res) => {
+  const schema = z.object({
+    customerId: z.string().uuid(),
+    opportunityId: z.string().uuid().nullable().optional(),
+    quotationDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    validUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    currencyCode: z.string().trim().max(10).optional(),
+    termsNotes: z.string().trim().max(500).optional(),
+    lines: z.array(z.object({ productId: z.string().uuid().nullable().optional(), description: z.string().trim().min(2), uomCode: z.string().optional(), quantity: z.string(), unitPrice: z.string(), taxRatePercent: z.string().optional() })).min(1)
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid quotation payload" });
+  try {
+    return res.status(201).json(await createQuotation(req.dbUser, parsed.data));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to create quotation");
+  }
+});
+erpRouter.get("/sales/orders", requireFeatureGate("crm"), requireAuth, checkErpPermission("erp.crm.read"), async (_req, res) => {
+  try {
+    return res.json(await listSalesOrders());
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load sales orders");
+  }
+});
+erpRouter.post("/sales/orders", requireFeatureGate("crm"), requireAuth, checkErpPermission("erp.sales.write"), async (req, res) => {
+  const schema = z.object({
+    customerId: z.string().uuid(),
+    quotationId: z.string().uuid().nullable().optional(),
+    orderDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    expectedDeliveryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    currencyCode: z.string().trim().max(10).optional(),
+    flyAshDispatchRef: z.string().trim().max(80).optional(),
+    lines: z.array(z.object({ productId: z.string().uuid().nullable().optional(), warehouseId: z.string().uuid().nullable().optional(), description: z.string().trim().min(2), uomCode: z.string().optional(), quantity: z.string(), unitPrice: z.string(), taxRatePercent: z.string().optional() })).min(1)
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid sales order payload" });
+  try {
+    return res.status(201).json(await createSalesOrder(req.dbUser, parsed.data));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to create sales order");
+  }
+});
+erpRouter.get("/sales/invoices", requireFeatureGate("finance"), requireAuth, checkErpPermission("erp.finance.read", true), async (_req, res) => {
+  try {
+    return res.json(await listCustomerInvoices());
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load customer invoices");
+  }
+});
+erpRouter.post("/sales/invoices", requireFeatureGate("finance"), requireAuth, checkErpPermission("erp.ar.manage", true), async (req, res) => {
+  const schema = z.object({
+    customerId: z.string().uuid(),
+    salesOrderId: z.string().uuid().nullable().optional(),
+    invoiceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    currencyCode: z.string().trim().max(10).optional(),
+    notes: z.string().trim().max(500).optional(),
+    lines: z.array(z.object({ productId: z.string().uuid().nullable().optional(), description: z.string().trim().min(2), uomCode: z.string().optional(), quantity: z.string(), unitPrice: z.string(), taxRatePercent: z.string().optional() })).min(1)
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid customer invoice payload" });
+  try {
+    return res.status(201).json(await createCustomerInvoice(req.dbUser, parsed.data));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to create customer invoice");
+  }
+});
+erpRouter.post("/sales/invoices/:id/receipt", requireFeatureGate("finance"), requireAuth, validateId, checkErpPermission("erp.ar.manage", true), async (req, res) => {
+  const schema = z.object({
+    allocationDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    allocatedAmountBase: z.string().trim().min(1),
+    referenceNo: z.string().trim().max(100).optional(),
+    cashTransactionId: z.string().uuid().nullable().optional()
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid receipt allocation payload" });
+  try {
+    return res.status(201).json(await allocateCustomerReceipt(req.dbUser, { invoiceId: req.params.id, ...parsed.data }));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to allocate customer receipt");
+  }
+});
+erpRouter.post("/sales/invoices/:id/credit-note", requireFeatureGate("finance"), requireAuth, validateId, checkErpPermission("erp.ar.manage", true), async (req, res) => {
+  const schema = z.object({
+    issueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    amountBase: z.string().trim().min(1),
+    reason: z.string().trim().min(5).max(500)
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid credit note payload" });
+  try {
+    return res.status(201).json(await createCreditNote(req.dbUser, { invoiceId: req.params.id, ...parsed.data }));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to issue credit note");
+  }
+});
+erpRouter.get("/procurement/suppliers", requireFeatureGate("procurement"), requireAuth, checkErpPermission("erp.finance.read"), async (_req, res) => {
+  try {
+    return res.json(await listSuppliers());
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load suppliers");
+  }
+});
+erpRouter.post("/procurement/suppliers", requireFeatureGate("procurement"), requireAuth, checkErpPermission("erp.supplier.manage"), async (req, res) => {
+  const schema = z.object({
+    supplierCode: z.string().trim().min(2).max(40),
+    nameLo: z.string().trim().min(2).max(220),
+    nameEn: z.string().trim().max(220).optional(),
+    category: z.string().trim().max(60).optional(),
+    taxId: z.string().trim().max(60).optional(),
+    phone: z.string().trim().max(60).optional(),
+    email: z.string().trim().max(160).optional(),
+    address: z.string().trim().max(400).optional(),
+    paymentTermsDays: z.coerce.number().int().min(0).max(365).optional(),
+    bankName: z.string().trim().max(140).optional(),
+    bankAccountRaw: z.string().trim().max(80).optional()
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid supplier payload" });
+  try {
+    return res.status(201).json(await createSupplier(req.dbUser, parsed.data));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to create supplier");
+  }
+});
+erpRouter.patch(
+  "/procurement/suppliers/:id/bank",
+  requireFeatureGate("procurement"),
+  requireAuth,
+  validateId,
+  checkErpPermission("erp.supplier.bank.edit", true),
+  requireStepUpMfa("modifying confidential supplier bank account details"),
+  async (req, res) => {
+    const schema = z.object({
+      bankName: z.string().trim().min(2).max(140),
+      bankAccountRaw: z.string().trim().min(4).max(80)
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Valid bank name and account number are required." });
+    try {
+      return res.json(await updateSupplierBankDetails(req.dbUser, req.params.id, parsed.data.bankName, parsed.data.bankAccountRaw));
+    } catch (err) {
+      return sendErpError(res, err, "Failed to update supplier bank details");
+    }
+  }
+);
+erpRouter.get("/procurement/requests", requireFeatureGate("procurement"), requireAuth, checkErpPermission("erp.procurement.request"), async (_req, res) => {
+  try {
+    return res.json(await listPurchaseRequests());
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load purchase requests");
+  }
+});
+erpRouter.post("/procurement/requests", requireFeatureGate("procurement"), requireAuth, checkErpPermission("erp.procurement.request"), async (req, res) => {
+  const schema = z.object({
+    requestDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    neededByDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    titleLo: z.string().trim().min(2).max(220),
+    titleEn: z.string().trim().max(220).optional(),
+    justification: z.string().trim().min(3).max(800),
+    budgetLineId: z.string().uuid().nullable().optional(),
+    lines: z.array(z.object({ productId: z.string().uuid().nullable().optional(), description: z.string().trim().min(2), uomCode: z.string().optional(), quantity: z.string(), estimatedUnitPrice: z.string() })).min(1)
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid purchase request payload" });
+  try {
+    return res.status(201).json(await createPurchaseRequest(req.dbUser, parsed.data));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to submit purchase request");
+  }
+});
+erpRouter.post("/procurement/requests/:id/decision", requireFeatureGate("procurement"), requireAuth, validateId, checkErpPermission("erp.procurement.approve"), async (req, res) => {
+  const schema = z.object({ decision: z.enum(["APPROVED", "REJECTED"]), reason: z.string().trim().max(500).optional() });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid PR decision payload" });
+  try {
+    return res.json(await decidePurchaseRequest(req.dbUser, req.params.id, parsed.data.decision, parsed.data.reason));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to decide purchase request");
+  }
+});
+erpRouter.get("/procurement/rfqs", requireFeatureGate("procurement"), requireAuth, checkErpPermission("erp.finance.read"), async (_req, res) => {
+  try {
+    return res.json(await listRfqs());
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load RFQs");
+  }
+});
+erpRouter.post("/procurement/rfqs", requireFeatureGate("procurement"), requireAuth, checkErpPermission("erp.procurement.manage"), async (req, res) => {
+  const schema = z.object({
+    purchaseRequestId: z.string().uuid().nullable().optional(),
+    issueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    closingDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    titleLo: z.string().trim().min(2).max(220),
+    titleEn: z.string().trim().max(220).optional(),
+    invitedSupplierIds: z.array(z.string().uuid()).optional()
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid RFQ payload" });
+  try {
+    return res.status(201).json(await createRfq(req.dbUser, parsed.data));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to create RFQ");
+  }
+});
+erpRouter.get("/procurement/orders", requireFeatureGate("procurement"), requireAuth, checkErpPermission("erp.finance.read"), async (_req, res) => {
+  try {
+    return res.json(await listPurchaseOrders());
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load purchase orders");
+  }
+});
+erpRouter.post("/procurement/orders", requireFeatureGate("procurement"), requireAuth, checkErpPermission("erp.procurement.manage"), async (req, res) => {
+  const schema = z.object({
+    supplierId: z.string().uuid(),
+    purchaseRequestId: z.string().uuid().nullable().optional(),
+    rfqId: z.string().uuid().nullable().optional(),
+    budgetLineId: z.string().uuid().nullable().optional(),
+    orderDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    expectedDeliveryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    currencyCode: z.string().trim().max(10).optional(),
+    notes: z.string().trim().max(500).optional(),
+    lines: z.array(z.object({ productId: z.string().uuid().nullable().optional(), warehouseId: z.string().uuid().nullable().optional(), description: z.string().trim().min(2), uomCode: z.string().optional(), orderedQuantity: z.string(), unitPrice: z.string(), taxRatePercent: z.string().optional() })).min(1)
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid purchase order payload" });
+  try {
+    return res.status(201).json(await createPurchaseOrder(req.dbUser, parsed.data));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to create purchase order");
+  }
+});
+erpRouter.get("/procurement/receipts", requireFeatureGate("procurement"), requireAuth, checkErpPermission("erp.inventory.read"), async (_req, res) => {
+  try {
+    return res.json(await listGoodsReceipts());
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load goods receipts");
+  }
+});
+erpRouter.post("/procurement/receipts", requireFeatureGate("procurement"), requireAuth, checkErpPermission("erp.inventory.transact"), async (req, res) => {
+  const schema = z.object({
+    purchaseOrderId: z.string().uuid(),
+    warehouseId: z.string().uuid().nullable().optional(),
+    receiptDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    deliveryNoteRef: z.string().trim().max(100).optional(),
+    inspectionStatus: z.enum(["PENDING", "PASSED", "PARTIAL_REJECT", "REJECTED"]).optional(),
+    notes: z.string().trim().max(500).optional(),
+    lines: z.array(z.object({ purchaseOrderLineId: z.string().uuid().nullable().optional(), productId: z.string().uuid().nullable().optional(), acceptedQuantity: z.string(), rejectedQuantity: z.string().optional(), unitCostBase: z.string(), batchNumber: z.string().optional(), rejectionReason: z.string().optional() })).min(1)
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid goods receipt payload" });
+  try {
+    return res.status(201).json(await createGoodsReceipt(req.dbUser, parsed.data));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to create goods receipt");
+  }
+});
+erpRouter.get("/finance/payables", requireFeatureGate("finance"), requireAuth, checkErpPermission("erp.finance.read", true), async (_req, res) => {
+  try {
+    return res.json(await listSupplierInvoices());
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load supplier invoices");
+  }
+});
+erpRouter.post("/finance/payables", requireFeatureGate("finance"), requireAuth, checkErpPermission("erp.ap.manage", true), async (req, res) => {
+  const schema = z.object({
+    invoiceNumber: z.string().trim().min(2).max(60),
+    supplierId: z.string().uuid(),
+    purchaseOrderId: z.string().uuid().nullable().optional(),
+    goodsReceiptId: z.string().uuid().nullable().optional(),
+    budgetLineId: z.string().uuid().nullable().optional(),
+    invoiceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    subtotalBase: z.string().trim().min(1),
+    taxBase: z.string().trim().optional(),
+    invoicedQuantity: z.string().trim().optional(),
+    notes: z.string().trim().max(500).optional()
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid supplier invoice payload" });
+  try {
+    return res.status(201).json(await createSupplierInvoiceWithThreeWayMatch(req.dbUser, parsed.data));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to register supplier invoice");
+  }
+});
+erpRouter.post("/finance/payables/:id/allocate", requireFeatureGate("finance"), requireAuth, validateId, checkErpPermission("erp.ap.manage", true), async (req, res) => {
+  const schema = z.object({
+    allocationDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    allocatedAmountBase: z.string().trim().min(1),
+    paymentId: z.string().uuid().nullable().optional(),
+    referenceNo: z.string().trim().max(100).optional()
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid payable allocation payload" });
+  try {
+    return res.status(201).json(await allocateSupplierPayment(req.dbUser, { supplierInvoiceId: req.params.id, ...parsed.data }));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to allocate supplier payment");
+  }
+});
+erpRouter.get("/inventory/products", requireFeatureGate("inventory"), requireAuth, checkErpPermission("erp.inventory.read"), async (_req, res) => {
+  try {
+    return res.json(await listProductsAndMaster());
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load products");
+  }
+});
+erpRouter.post("/inventory/products", requireFeatureGate("inventory"), requireAuth, checkErpPermission("erp.inventory.transact"), async (req, res) => {
+  const schema = z.object({
+    sku: z.string().trim().min(2).max(60),
+    nameLo: z.string().trim().min(2).max(220),
+    nameEn: z.string().trim().min(2).max(220),
+    baseUomCode: z.string().trim().max(20).optional(),
+    itemType: z.string().trim().max(30).optional(),
+    valuationMethod: z.enum(["WEIGHTED_AVERAGE", "FIFO"]).optional(),
+    trackBatchLot: z.boolean().optional(),
+    allowNegativeStock: z.boolean().optional(),
+    minStockLevel: z.string().trim().optional(),
+    reorderPoint: z.string().trim().optional(),
+    description: z.string().trim().max(500).optional()
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid product payload" });
+  try {
+    return res.status(201).json(await createProduct(req.dbUser, parsed.data));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to create product");
+  }
+});
+erpRouter.get("/inventory/warehouses", requireFeatureGate("inventory"), requireAuth, checkErpPermission("erp.inventory.read"), async (_req, res) => {
+  try {
+    return res.json(await listWarehousesAndBalances());
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load warehouses and balances");
+  }
+});
+erpRouter.post("/inventory/warehouses", requireFeatureGate("inventory"), requireAuth, checkErpPermission("erp.inventory.transact"), async (req, res) => {
+  const schema = z.object({
+    officeId: z.string().uuid(),
+    code: z.string().trim().min(2).max(40),
+    nameLo: z.string().trim().min(2).max(200),
+    nameEn: z.string().trim().min(2).max(200),
+    warehouseType: z.string().trim().max(30).optional(),
+    address: z.string().trim().max(400).optional()
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid warehouse payload" });
+  try {
+    return res.status(201).json(await createWarehouse(req.dbUser, parsed.data));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to create warehouse");
+  }
+});
+erpRouter.get("/inventory/movements", requireFeatureGate("inventory"), requireAuth, checkErpPermission("erp.inventory.read"), async (_req, res) => {
+  try {
+    return res.json(await listStockMovements(150));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load stock movements");
+  }
+});
+erpRouter.post("/inventory/movements", requireFeatureGate("inventory"), requireAuth, checkErpPermission("erp.inventory.transact"), async (req, res) => {
+  const schema = z.object({
+    movementType: z.enum(["RECEIPT", "ISSUE", "ADJUSTMENT_IN", "ADJUSTMENT_OUT", "RETURN_IN", "RETURN_OUT"]),
+    productId: z.string().uuid(),
+    warehouseId: z.string().uuid(),
+    movementDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    quantityDelta: z.string().trim().min(1),
+    inboundUnitCostBase: z.string().trim().optional(),
+    reason: z.string().trim().max(500).optional()
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid stock movement payload" });
+  try {
+    return res.status(201).json(await postStockMovementTransactional(req.dbUser, parsed.data));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to post stock movement");
+  }
+});
+erpRouter.get("/inventory/transfers", requireFeatureGate("inventory"), requireAuth, checkErpPermission("erp.inventory.read"), async (_req, res) => {
+  try {
+    return res.json(await listStockTransfers());
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load stock transfers");
+  }
+});
+erpRouter.post("/inventory/transfers", requireFeatureGate("inventory"), requireAuth, checkErpPermission("erp.inventory.transact"), async (req, res) => {
+  const schema = z.object({
+    fromWarehouseId: z.string().uuid(),
+    toWarehouseId: z.string().uuid(),
+    productId: z.string().uuid(),
+    quantity: z.string().trim().min(1),
+    transferDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    notes: z.string().trim().max(500).optional()
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid stock transfer payload" });
+  try {
+    return res.status(201).json(await executeInterOfficeStockTransfer(req.dbUser, parsed.data));
+  } catch (err) {
+    return sendErpError(res, err, "Failed to execute stock transfer");
+  }
+});
+erpRouter.get("/inventory/counts", requireFeatureGate("inventory"), requireAuth, checkErpPermission("erp.inventory.read"), async (_req, res) => {
+  try {
+    return res.json(await listStockCounts());
+  } catch (err) {
+    return sendErpError(res, err, "Failed to load stock counts");
+  }
+});
+erpRouter.post(
+  "/inventory/counts",
+  requireFeatureGate("inventory"),
+  requireAuth,
+  checkErpPermission("erp.inventory.adjust.approve"),
+  requireStepUpMfa("approving and posting an inventory stock count adjustment"),
+  async (req, res) => {
+    const schema = z.object({
+      warehouseId: z.string().uuid(),
+      productId: z.string().uuid(),
+      countDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      countedQuantity: z.string().trim().min(1),
+      reason: z.string().trim().min(5).max(500),
+      applyAdjustment: z.boolean().optional()
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid stock count payload" });
+    try {
+      return res.status(201).json(await createAndPostStockCount(req.dbUser, parsed.data));
+    } catch (err) {
+      return sendErpError(res, err, "Failed to record stock count");
+    }
+  }
+);
+var VALID_REPORT_CODES = [
+  "TRIAL_BALANCE",
+  "GENERAL_LEDGER",
+  "JOURNAL_REGISTER",
+  "BALANCE_SHEET",
+  "INCOME_STATEMENT",
+  "CASH_FLOW_STATEMENT",
+  "CASHBOOK",
+  "BANKBOOK",
+  "BUDGET_VS_ACTUAL",
+  "BUDGET_COMMITMENT",
+  "AR_AGING",
+  "AP_AGING",
+  "CUSTOMER_STATEMENT",
+  "SUPPLIER_STATEMENT",
+  "SALES_REPORT",
+  "PROCUREMENT_REPORT",
+  "INVENTORY_MOVEMENT",
+  "INVENTORY_VALUATION",
+  "PAYROLL_POSTING_RECONCILIATION"
+];
+erpRouter.get(
+  "/reports/:reportCode",
+  requireFeatureGate("finance"),
+  requireAuth,
+  checkErpPermission("erp.reports.read", true),
+  async (req, res) => {
+    const code = req.params.reportCode;
+    if (!VALID_REPORT_CODES.includes(code)) {
+      return res.status(400).json({ code: "INVALID_REPORT_CODE", error: `Unknown ERP report code: ${code}` });
+    }
+    try {
+      const report = await generateErpReport(code, {
+        startDate: typeof req.query.startDate === "string" ? req.query.startDate : void 0,
+        endDate: typeof req.query.endDate === "string" ? req.query.endDate : void 0,
+        officeId: typeof req.query.officeId === "string" ? req.query.officeId : void 0,
+        departmentId: typeof req.query.departmentId === "string" ? req.query.departmentId : void 0,
+        accountId: typeof req.query.accountId === "string" ? req.query.accountId : void 0,
+        customerId: typeof req.query.customerId === "string" ? req.query.customerId : void 0,
+        supplierId: typeof req.query.supplierId === "string" ? req.query.supplierId : void 0
+      });
+      if (req.query.format === "csv") {
+        const header = report.columns.map((c) => sanitizeCsvCell(c.labelEn)).join(",");
+        const bodyRows = report.rows.map((r) => report.columns.map((c) => sanitizeCsvCell(r[c.key])).join(","));
+        const csv = [header, ...bodyRows].join("\n");
+        res.setHeader("Content-Type", "text/csv; charset=utf-8");
+        res.setHeader("Content-Disposition", `attachment; filename="LHSE_${code}_${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}.csv"`);
+        return res.send(csv);
+      }
+      return res.json(report);
+    } catch (err) {
+      return sendErpError(res, err, "Failed to generate ERP report");
+    }
+  }
+);
+
+// src/db/hrmRepository.ts
+import crypto10 from "crypto";
+import { and as and4, desc as desc4, eq as eq4, gte as gte2, inArray as inArray4, lte as lte2, sql as sql4 } from "drizzle-orm";
 
 // src/phase3/attendanceEngine.ts
 var VIENTIANE_OFFSET_MS = 7 * 60 * 60 * 1e3;
@@ -8321,7 +15259,7 @@ function reconcileOvertimeWithAttendance(params) {
 }
 
 // src/phase3/payrollEngine.ts
-var SCALE = 100n;
+var SCALE2 = 100n;
 function parseDecimalToCents(raw) {
   if (raw === null || raw === void 0) return 0n;
   const str = String(raw).trim();
@@ -8334,15 +15272,15 @@ function parseDecimalToCents(raw) {
   const [intPart, fracPart = ""] = unsigned.split(".");
   const paddedFrac = (fracPart + "00").slice(0, 2);
   const thirdDigit = fracPart.length > 2 ? Number(fracPart[2]) : 0;
-  let cents = BigInt(intPart) * SCALE + BigInt(paddedFrac);
+  let cents = BigInt(intPart) * SCALE2 + BigInt(paddedFrac);
   if (thirdDigit >= 5) cents += 1n;
   return negative ? -cents : cents;
 }
 function formatCentsToDecimal(cents) {
   const negative = cents < 0n;
   const abs = negative ? -cents : cents;
-  const whole = abs / SCALE;
-  const frac = abs % SCALE;
+  const whole = abs / SCALE2;
+  const frac = abs % SCALE2;
   return `${negative ? "-" : ""}${whole.toString()}.${frac.toString().padStart(2, "0")}`;
 }
 function multiplyCentsByPercent(cents, ratePercent) {
@@ -8589,7 +15527,7 @@ function calculateEmployeePayslip(input) {
     const multScaled = parseDecimalToCents(ot.rateMultiplier);
     if (hrsScaled <= 0n || multScaled <= 0n) continue;
     totalVerifiedOtScaled += hrsScaled;
-    const denom = totalMonthlyHoursScaled * SCALE;
+    const denom = totalMonthlyHoursScaled * SCALE2;
     const otPayCents = denom > 0n ? (baseSalaryCents * hrsScaled * multScaled + denom / 2n) / denom : 0n;
     overtimeCents += otPayCents;
     details.push({
@@ -8604,7 +15542,7 @@ function calculateEmployeePayslip(input) {
   const unpaidDaysScaled = parseDecimalToCents(input.unpaidAbsenceDays);
   let absenceDeductionCents = 0n;
   if (unpaidDaysScaled > 0n) {
-    const denom = BigInt(workingDays) * SCALE;
+    const denom = BigInt(workingDays) * SCALE2;
     absenceDeductionCents = (baseSalaryCents * unpaidDaysScaled + denom / 2n) / denom;
     details.push({
       lineCode: "ABSENCE_DEDUCTION",
@@ -9175,16 +16113,16 @@ function maskSensitiveString(value, visibleTail = 4) {
 function shortCode(prefix) {
   const d = /* @__PURE__ */ new Date();
   const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
-  const rnd = crypto7.randomBytes(2).toString("hex").toUpperCase();
+  const rnd = crypto10.randomBytes(2).toString("hex").toUpperCase();
   return `${prefix}-${ymd}-${rnd}`;
 }
 async function assertDateNotInLockedPayrollPeriod(organizationId, dateStr) {
   const lockedPeriods = await db.select({ id: payrollPeriods.id, periodCode: payrollPeriods.periodCode, status: payrollPeriods.status }).from(payrollPeriods).where(
-    and2(
-      eq2(payrollPeriods.organizationId, organizationId),
-      inArray2(payrollPeriods.status, ["LOCKED", "CLOSED"]),
-      lte(payrollPeriods.startDate, dateStr),
-      gte(payrollPeriods.endDate, dateStr)
+    and4(
+      eq4(payrollPeriods.organizationId, organizationId),
+      inArray4(payrollPeriods.status, ["LOCKED", "CLOSED"]),
+      lte2(payrollPeriods.startDate, dateStr),
+      gte2(payrollPeriods.endDate, dateStr)
     )
   ).limit(1);
   if (lockedPeriods.length > 0) {
@@ -9222,11 +16160,11 @@ async function syncLinkedCentralWorkflowStatus(workflowRequestId, status, actorI
     status: mappedStatus,
     updatedBy: actorId,
     updatedAt: /* @__PURE__ */ new Date(),
-    version: sql2`${workflowRequests.version} + 1`
-  }).where(eq2(workflowRequests.id, workflowRequestId)).catch(() => void 0);
+    version: sql4`${workflowRequests.version} + 1`
+  }).where(eq4(workflowRequests.id, workflowRequestId)).catch(() => void 0);
 }
 async function findLinkedEmployeeIdByEmail(email) {
-  const [emp] = await db.select({ id: employees.id }).from(employees).where(sql2`LOWER(${employees.email}) = LOWER(${email})`).limit(1);
+  const [emp] = await db.select({ id: employees.id }).from(employees).where(sql4`LOWER(${employees.email}) = LOWER(${email})`).limit(1);
   return emp?.id ?? null;
 }
 async function getHrmDashboardData(actor) {
@@ -9247,18 +16185,18 @@ async function getHrmDashboardData(actor) {
     devices,
     latestRuns
   ] = await Promise.all([
-    db.select().from(departments).where(eq2(departments.organizationId, org.id)),
-    db.select().from(offices).where(eq2(offices.organizationId, org.id)),
-    db.select().from(employees).where(and2(eq2(employees.organizationId, org.id), eq2(employees.status, "ACTIVE"))),
-    db.select().from(attendanceDailyRecords).where(and2(eq2(attendanceDailyRecords.organizationId, org.id), eq2(attendanceDailyRecords.workDate, todayVt))),
-    db.select().from(attendanceDailyRecords).where(eq2(attendanceDailyRecords.organizationId, org.id)).orderBy(desc2(attendanceDailyRecords.workDate)).limit(600),
-    db.select().from(leaveRequests).where(and2(eq2(leaveRequests.organizationId, org.id), eq2(leaveRequests.status, "SUBMITTED"))),
-    db.select().from(overtimeRequests).where(and2(eq2(overtimeRequests.organizationId, org.id), eq2(overtimeRequests.status, "SUBMITTED"))),
-    db.select().from(welfareRequests).where(and2(eq2(welfareRequests.organizationId, org.id), eq2(welfareRequests.status, "SUBMITTED"))),
-    db.select().from(businessTripRequests).where(and2(eq2(businessTripRequests.organizationId, org.id), eq2(businessTripRequests.status, "SUBMITTED"))),
-    db.select().from(employmentContracts).where(and2(eq2(employmentContracts.organizationId, org.id), eq2(employmentContracts.status, "ACTIVE"))),
-    db.select().from(attendanceDevices).where(eq2(attendanceDevices.organizationId, org.id)),
-    db.select().from(payrollRuns).where(eq2(payrollRuns.organizationId, org.id)).orderBy(desc2(payrollRuns.createdAt)).limit(1)
+    db.select().from(departments).where(eq4(departments.organizationId, org.id)),
+    db.select().from(offices).where(eq4(offices.organizationId, org.id)),
+    db.select().from(employees).where(and4(eq4(employees.organizationId, org.id), eq4(employees.status, "ACTIVE"))),
+    db.select().from(attendanceDailyRecords).where(and4(eq4(attendanceDailyRecords.organizationId, org.id), eq4(attendanceDailyRecords.workDate, todayVt))),
+    db.select().from(attendanceDailyRecords).where(eq4(attendanceDailyRecords.organizationId, org.id)).orderBy(desc4(attendanceDailyRecords.workDate)).limit(600),
+    db.select().from(leaveRequests).where(and4(eq4(leaveRequests.organizationId, org.id), eq4(leaveRequests.status, "SUBMITTED"))),
+    db.select().from(overtimeRequests).where(and4(eq4(overtimeRequests.organizationId, org.id), eq4(overtimeRequests.status, "SUBMITTED"))),
+    db.select().from(welfareRequests).where(and4(eq4(welfareRequests.organizationId, org.id), eq4(welfareRequests.status, "SUBMITTED"))),
+    db.select().from(businessTripRequests).where(and4(eq4(businessTripRequests.organizationId, org.id), eq4(businessTripRequests.status, "SUBMITTED"))),
+    db.select().from(employmentContracts).where(and4(eq4(employmentContracts.organizationId, org.id), eq4(employmentContracts.status, "ACTIVE"))),
+    db.select().from(attendanceDevices).where(eq4(attendanceDevices.organizationId, org.id)),
+    db.select().from(payrollRuns).where(eq4(payrollRuns.organizationId, org.id)).orderBy(desc4(payrollRuns.createdAt)).limit(1)
   ]);
   const scopedEmps = allEmps.filter(
     (e) => canReadHrmOperationalRecord(actor, {
@@ -9329,7 +16267,7 @@ async function getHrmDashboardData(actor) {
 }
 async function listPositions(actor) {
   const org = await getPrimaryOrganization();
-  const rows = await db.select().from(positions).where(eq2(positions.organizationId, org.id)).orderBy(positions.code);
+  const rows = await db.select().from(positions).where(eq4(positions.organizationId, org.id)).orderBy(positions.code);
   if (!actor) return rows;
   if (actor.roleCode === "DEPT_MANAGER" && actor.departmentId) {
     return rows.filter((p) => p.departmentId === actor.departmentId);
@@ -9369,7 +16307,7 @@ async function createPosition(actor, data) {
   return created;
 }
 async function deletePosition(id, actor) {
-  const [deleted] = await db.delete(positions).where(eq2(positions.id, id)).returning();
+  const [deleted] = await db.delete(positions).where(eq4(positions.id, id)).returning();
   if (!deleted) return null;
   await writeAuditLog({
     organizationId: actor.organizationId,
@@ -9388,7 +16326,7 @@ async function deletePosition(id, actor) {
 }
 async function listEmploymentContracts(actor) {
   const org = await getPrimaryOrganization();
-  const rows = await db.select().from(employmentContracts).where(eq2(employmentContracts.organizationId, org.id)).orderBy(desc2(employmentContracts.createdAt));
+  const rows = await db.select().from(employmentContracts).where(eq4(employmentContracts.organizationId, org.id)).orderBy(desc4(employmentContracts.createdAt));
   return rows.filter((row) => canReadHrmOperationalRecord(actor, row).allowed).map((row) => {
     const canSeeSalary = canReadCompensationOrPayslip(actor, {
       employeeId: row.employeeId,
@@ -9403,7 +16341,7 @@ async function listEmploymentContracts(actor) {
   });
 }
 async function createEmploymentContract(actor, data) {
-  const [emp] = await db.select().from(employees).where(eq2(employees.id, data.employeeId)).limit(1);
+  const [emp] = await db.select().from(employees).where(eq4(employees.id, data.employeeId)).limit(1);
   if (!emp) throw Object.assign(new Error("Employee not found"), { code: "NOT_FOUND" });
   const [created] = await db.insert(employmentContracts).values({
     organizationId: emp.organizationId,
@@ -9439,7 +16377,7 @@ async function createEmploymentContract(actor, data) {
   return created;
 }
 async function getEmployeePrivateProfileForActor(employeeId, revealSensitive) {
-  const [row] = await db.select().from(employeePrivateProfiles).where(eq2(employeePrivateProfiles.employeeId, employeeId)).limit(1);
+  const [row] = await db.select().from(employeePrivateProfiles).where(eq4(employeePrivateProfiles.employeeId, employeeId)).limit(1);
   if (!row) return null;
   const decryptSafe = async (enc) => {
     if (!enc) return "";
@@ -9478,9 +16416,9 @@ async function getEmployeePrivateProfileForActor(employeeId, revealSensitive) {
   };
 }
 async function upsertEmployeePrivateProfile(actor, employeeId, data) {
-  const [emp] = await db.select().from(employees).where(eq2(employees.id, employeeId)).limit(1);
+  const [emp] = await db.select().from(employees).where(eq4(employees.id, employeeId)).limit(1);
   if (!emp) throw Object.assign(new Error("Employee not found"), { code: "NOT_FOUND" });
-  const [existing] = await db.select().from(employeePrivateProfiles).where(eq2(employeePrivateProfiles.employeeId, employeeId)).limit(1);
+  const [existing] = await db.select().from(employeePrivateProfiles).where(eq4(employeePrivateProfiles.employeeId, employeeId)).limit(1);
   const aad = `emp-private:${employeeId}`;
   const [encNational, encPassport, encBank] = await Promise.all([
     data.nationalId?.trim() ? encryptSecretEnvelopeAsync(data.nationalId.trim(), aad, { domain: "hr_private" }) : Promise.resolve(existing?.nationalIdEncrypted ?? null),
@@ -9507,8 +16445,8 @@ async function upsertEmployeePrivateProfile(actor, employeeId, data) {
       educationSummary: data.educationSummary ?? existing.educationSummary,
       updatedBy: actor.id,
       updatedAt: /* @__PURE__ */ new Date(),
-      version: sql2`${employeePrivateProfiles.version} + 1`
-    }).where(eq2(employeePrivateProfiles.id, existing.id));
+      version: sql4`${employeePrivateProfiles.version} + 1`
+    }).where(eq4(employeePrivateProfiles.id, existing.id));
   } else {
     await db.insert(employeePrivateProfiles).values({
       organizationId: emp.organizationId,
@@ -9559,10 +16497,10 @@ async function listAttendanceDevices(actor) {
     }
   }
   const org = await getPrimaryOrganization();
-  return db.select().from(attendanceDevices).where(eq2(attendanceDevices.organizationId, org.id)).orderBy(attendanceDevices.deviceCode);
+  return db.select().from(attendanceDevices).where(eq4(attendanceDevices.organizationId, org.id)).orderBy(attendanceDevices.deviceCode);
 }
 async function getAttendanceDeviceById(deviceId) {
-  const [device] = await db.select().from(attendanceDevices).where(eq2(attendanceDevices.id, deviceId)).limit(1);
+  const [device] = await db.select().from(attendanceDevices).where(eq4(attendanceDevices.id, deviceId)).limit(1);
   return device ?? null;
 }
 async function createAttendanceDevice(actor, data) {
@@ -9629,13 +16567,13 @@ async function listZktecoAgents(actor) {
     }
   }
   const org = await getPrimaryOrganization();
-  const rows = await db.select().from(zktecoAgents).where(eq2(zktecoAgents.organizationId, org.id)).orderBy(zktecoAgents.agentCode);
+  const rows = await db.select().from(zktecoAgents).where(eq4(zktecoAgents.organizationId, org.id)).orderBy(zktecoAgents.agentCode);
   return rows.map(sanitizeZktecoAgent);
 }
 async function registerZktecoAgent(actor, data) {
   const agentCode = data.agentCode.trim().toUpperCase();
-  const credentialKeyId = `kid-${crypto7.randomBytes(6).toString("hex")}`;
-  const oneTimeSecret = crypto7.randomBytes(32).toString("hex");
+  const credentialKeyId = `kid-${crypto10.randomBytes(6).toString("hex")}`;
+  const oneTimeSecret = crypto10.randomBytes(32).toString("hex");
   const secretEncrypted = await encryptSecretEnvelopeAsync(oneTimeSecret, `zkteco-agent:${agentCode}`, {
     domain: "zkteco_agent"
   });
@@ -9671,13 +16609,13 @@ async function registerZktecoAgent(actor, data) {
   return { agent: sanitizeZktecoAgent(created), oneTimeSecret };
 }
 async function rotateZktecoAgentCredential(actor, agentId, graceHours = 24) {
-  const [existing] = await db.select().from(zktecoAgents).where(eq2(zktecoAgents.id, agentId)).limit(1);
+  const [existing] = await db.select().from(zktecoAgents).where(eq4(zktecoAgents.id, agentId)).limit(1);
   if (!existing) throw Object.assign(new Error("ZKTeco agent not found"), { code: "NOT_FOUND" });
   if (existing.status === "REVOKED") {
     throw Object.assign(new Error("Cannot rotate a revoked agent. Register a new agent identity."), { code: "INVALID_STATE" });
   }
-  const nextKeyId = `kid-${crypto7.randomBytes(6).toString("hex")}`;
-  const oneTimeSecret = crypto7.randomBytes(32).toString("hex");
+  const nextKeyId = `kid-${crypto10.randomBytes(6).toString("hex")}`;
+  const oneTimeSecret = crypto10.randomBytes(32).toString("hex");
   const nextSecretEncrypted = await encryptSecretEnvelopeAsync(oneTimeSecret, `zkteco-agent:${existing.agentCode}`, {
     domain: "zkteco_agent"
   });
@@ -9694,8 +16632,8 @@ async function rotateZktecoAgentCredential(actor, agentId, graceHours = 24) {
     status: "ROTATING",
     updatedBy: actor.id,
     updatedAt: now,
-    version: sql2`${zktecoAgents.version} + 1`
-  }).where(eq2(zktecoAgents.id, agentId)).returning();
+    version: sql4`${zktecoAgents.version} + 1`
+  }).where(eq4(zktecoAgents.id, agentId)).returning();
   await writeAuditLog({
     organizationId: existing.organizationId,
     officeId: existing.officeId,
@@ -9712,7 +16650,7 @@ async function rotateZktecoAgentCredential(actor, agentId, graceHours = 24) {
   return { agent: sanitizeZktecoAgent(updated), oneTimeSecret };
 }
 async function revokeZktecoAgent(actor, agentId, reason) {
-  const [existing] = await db.select().from(zktecoAgents).where(eq2(zktecoAgents.id, agentId)).limit(1);
+  const [existing] = await db.select().from(zktecoAgents).where(eq4(zktecoAgents.id, agentId)).limit(1);
   if (!existing) throw Object.assign(new Error("ZKTeco agent not found"), { code: "NOT_FOUND" });
   const now = /* @__PURE__ */ new Date();
   const [updated] = await db.update(zktecoAgents).set({
@@ -9724,8 +16662,8 @@ async function revokeZktecoAgent(actor, agentId, reason) {
     previousSecretExpiresAt: null,
     updatedBy: actor.id,
     updatedAt: now,
-    version: sql2`${zktecoAgents.version} + 1`
-  }).where(eq2(zktecoAgents.id, agentId)).returning();
+    version: sql4`${zktecoAgents.version} + 1`
+  }).where(eq4(zktecoAgents.id, agentId)).returning();
   await writeAuditLog({
     organizationId: existing.organizationId,
     officeId: existing.officeId,
@@ -9745,7 +16683,7 @@ async function loadZktecoAgentForVerification(agentIdOrCode) {
   const trimmed = agentIdOrCode.trim();
   if (!trimmed) return null;
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmed);
-  const [row] = await db.select().from(zktecoAgents).where(isUuid ? eq2(zktecoAgents.id, trimmed) : eq2(zktecoAgents.agentCode, trimmed.toUpperCase())).limit(1);
+  const [row] = await db.select().from(zktecoAgents).where(isUuid ? eq4(zktecoAgents.id, trimmed) : eq4(zktecoAgents.agentCode, trimmed.toUpperCase())).limit(1);
   if (!row) return null;
   const primaryRes = await decryptSecretEnvelopeWithLegacyFallbackAsync(
     row.secretEncrypted,
@@ -9792,7 +16730,7 @@ async function consumeZktecoAgentNonce(params) {
       bodySha256: params.bodySha256,
       expiresAt
     });
-    await db.update(zktecoAgents).set({ lastHeartbeatAt: now, lastSyncAt: now, updatedAt: now }).where(eq2(zktecoAgents.id, params.agentId));
+    await db.update(zktecoAgents).set({ lastHeartbeatAt: now, lastSyncAt: now, updatedAt: now }).where(eq4(zktecoAgents.id, params.agentId));
     return { accepted: true, code: "NONCE_ACCEPTED" };
   } catch (err) {
     const pgCode = typeof err === "object" && err !== null && "code" in err ? String(err.code) : "";
@@ -9811,20 +16749,20 @@ async function listDeviceMappings(actor) {
     }
   }
   const org = await getPrimaryOrganization();
-  return db.select().from(attendanceDeviceMappings).where(eq2(attendanceDeviceMappings.organizationId, org.id));
+  return db.select().from(attendanceDeviceMappings).where(eq4(attendanceDeviceMappings.organizationId, org.id));
 }
 async function upsertDeviceMapping(actor, data) {
-  const [device] = await db.select().from(attendanceDevices).where(eq2(attendanceDevices.id, data.deviceId)).limit(1);
+  const [device] = await db.select().from(attendanceDevices).where(eq4(attendanceDevices.id, data.deviceId)).limit(1);
   if (!device) throw Object.assign(new Error("Attendance device not found"), { code: "NOT_FOUND" });
-  const [existing] = await db.select().from(attendanceDeviceMappings).where(and2(eq2(attendanceDeviceMappings.deviceId, data.deviceId), eq2(attendanceDeviceMappings.deviceUserPin, data.deviceUserPin))).limit(1);
+  const [existing] = await db.select().from(attendanceDeviceMappings).where(and4(eq4(attendanceDeviceMappings.deviceId, data.deviceId), eq4(attendanceDeviceMappings.deviceUserPin, data.deviceUserPin))).limit(1);
   if (existing) {
     const [updated] = await db.update(attendanceDeviceMappings).set({
       employeeId: data.employeeId,
       cardNumber: data.cardNumber,
       updatedBy: actor.id,
       updatedAt: /* @__PURE__ */ new Date(),
-      version: sql2`${attendanceDeviceMappings.version} + 1`
-    }).where(eq2(attendanceDeviceMappings.id, existing.id)).returning();
+      version: sql4`${attendanceDeviceMappings.version} + 1`
+    }).where(eq4(attendanceDeviceMappings.id, existing.id)).returning();
     return updated;
   }
   const [created] = await db.insert(attendanceDeviceMappings).values({
@@ -9848,11 +16786,11 @@ async function listImportBatches(actor) {
     }
   }
   const org = await getPrimaryOrganization();
-  return db.select().from(attendanceImportBatches).where(eq2(attendanceImportBatches.organizationId, org.id)).orderBy(desc2(attendanceImportBatches.createdAt)).limit(50);
+  return db.select().from(attendanceImportBatches).where(eq4(attendanceImportBatches.organizationId, org.id)).orderBy(desc4(attendanceImportBatches.createdAt)).limit(50);
 }
 async function listShifts() {
   const org = await getPrimaryOrganization();
-  return db.select().from(shiftDefinitions).where(eq2(shiftDefinitions.organizationId, org.id)).orderBy(shiftDefinitions.code);
+  return db.select().from(shiftDefinitions).where(eq4(shiftDefinitions.organizationId, org.id)).orderBy(shiftDefinitions.code);
 }
 async function createShift(actor, data) {
   const [created] = await db.insert(shiftDefinitions).values({
@@ -9877,11 +16815,11 @@ async function createShift(actor, data) {
 }
 async function listShiftAssignments(actor) {
   const org = await getPrimaryOrganization();
-  const rows = await db.select().from(shiftAssignments).where(eq2(shiftAssignments.organizationId, org.id));
+  const rows = await db.select().from(shiftAssignments).where(eq4(shiftAssignments.organizationId, org.id));
   return rows.filter((r) => canReadHrmOperationalRecord(actor, r).allowed);
 }
 async function createShiftAssignment(actor, data) {
-  const [emp] = await db.select().from(employees).where(eq2(employees.id, data.employeeId)).limit(1);
+  const [emp] = await db.select().from(employees).where(eq4(employees.id, data.employeeId)).limit(1);
   if (!emp) throw Object.assign(new Error("Employee not found"), { code: "NOT_FOUND" });
   const [created] = await db.insert(shiftAssignments).values({
     organizationId: emp.organizationId,
@@ -9900,7 +16838,7 @@ async function createShiftAssignment(actor, data) {
 }
 async function listHolidays() {
   const org = await getPrimaryOrganization();
-  return db.select().from(holidayCalendars).where(eq2(holidayCalendars.organizationId, org.id)).orderBy(holidayCalendars.holidayDate);
+  return db.select().from(holidayCalendars).where(eq4(holidayCalendars.organizationId, org.id)).orderBy(holidayCalendars.holidayDate);
 }
 async function createHoliday(actor, data) {
   const year = Number(data.holidayDate.slice(0, 4)) || (/* @__PURE__ */ new Date()).getFullYear();
@@ -9929,14 +16867,14 @@ var DEFAULT_DAY_SHIFT = {
   standardWorkMinutes: 480
 };
 async function recalculateDailyRecordForEmployeeDate(organizationId, employeeId, workDate, actorUserId, sourceSummary) {
-  const [emp] = await db.select().from(employees).where(eq2(employees.id, employeeId)).limit(1);
+  const [emp] = await db.select().from(employees).where(eq4(employees.id, employeeId)).limit(1);
   if (!emp) return null;
-  const assignments = await db.select().from(shiftAssignments).where(and2(eq2(shiftAssignments.employeeId, employeeId), eq2(shiftAssignments.status, "ACTIVE")));
+  const assignments = await db.select().from(shiftAssignments).where(and4(eq4(shiftAssignments.employeeId, employeeId), eq4(shiftAssignments.status, "ACTIVE")));
   const activeAssign = assignments.find((a) => a.effectiveFrom <= workDate && (!a.effectiveTo || a.effectiveTo >= workDate));
   let shiftRule = DEFAULT_DAY_SHIFT;
   let shiftId = null;
   if (activeAssign) {
-    const [sd] = await db.select().from(shiftDefinitions).where(eq2(shiftDefinitions.id, activeAssign.shiftId)).limit(1);
+    const [sd] = await db.select().from(shiftDefinitions).where(eq4(shiftDefinitions.id, activeAssign.shiftId)).limit(1);
     if (sd) {
       shiftId = sd.id;
       shiftRule = {
@@ -9954,20 +16892,20 @@ async function recalculateDailyRecordForEmployeeDate(organizationId, employeeId,
   const windowFrom = new Date(dayStart.getTime() - 12 * 36e5);
   const windowTo = new Date(dayStart.getTime() + 48 * 36e5);
   const rawPunches = await db.select().from(attendanceRawEvents).where(
-    and2(
-      eq2(attendanceRawEvents.employeeId, employeeId),
-      gte(attendanceRawEvents.punchTimestamp, windowFrom),
-      lte(attendanceRawEvents.punchTimestamp, windowTo)
+    and4(
+      eq4(attendanceRawEvents.employeeId, employeeId),
+      gte2(attendanceRawEvents.punchTimestamp, windowFrom),
+      lte2(attendanceRawEvents.punchTimestamp, windowTo)
     )
   );
   const [holidays, approvedLeaves] = await Promise.all([
-    db.select().from(holidayCalendars).where(and2(eq2(holidayCalendars.organizationId, organizationId), eq2(holidayCalendars.holidayDate, workDate))),
+    db.select().from(holidayCalendars).where(and4(eq4(holidayCalendars.organizationId, organizationId), eq4(holidayCalendars.holidayDate, workDate))),
     db.select().from(leaveRequests).where(
-      and2(
-        eq2(leaveRequests.employeeId, employeeId),
-        eq2(leaveRequests.status, "APPROVED"),
-        lte(leaveRequests.startDate, workDate),
-        gte(leaveRequests.endDate, workDate)
+      and4(
+        eq4(leaveRequests.employeeId, employeeId),
+        eq4(leaveRequests.status, "APPROVED"),
+        lte2(leaveRequests.startDate, workDate),
+        gte2(leaveRequests.endDate, workDate)
       )
     )
   ]);
@@ -9979,7 +16917,7 @@ async function recalculateDailyRecordForEmployeeDate(organizationId, employeeId,
     isHoliday: applicableHolidays.length > 0,
     isOnApprovedLeave: approvedLeaves.length > 0
   });
-  const [existing] = await db.select().from(attendanceDailyRecords).where(and2(eq2(attendanceDailyRecords.employeeId, employeeId), eq2(attendanceDailyRecords.workDate, workDate))).limit(1);
+  const [existing] = await db.select().from(attendanceDailyRecords).where(and4(eq4(attendanceDailyRecords.employeeId, employeeId), eq4(attendanceDailyRecords.workDate, workDate))).limit(1);
   if (existing) {
     const [updated] = await db.update(attendanceDailyRecords).set({
       shiftId,
@@ -9993,8 +16931,8 @@ async function recalculateDailyRecordForEmployeeDate(organizationId, employeeId,
       sourceSummary,
       updatedBy: actorUserId,
       updatedAt: /* @__PURE__ */ new Date(),
-      version: sql2`${attendanceDailyRecords.version} + 1`
-    }).where(eq2(attendanceDailyRecords.id, existing.id)).returning();
+      version: sql4`${attendanceDailyRecords.version} + 1`
+    }).where(eq4(attendanceDailyRecords.id, existing.id)).returning();
     return updated;
   }
   const [created] = await db.insert(attendanceDailyRecords).values({
@@ -10020,15 +16958,15 @@ async function recalculateDailyRecordForEmployeeDate(organizationId, employeeId,
   return created;
 }
 async function ingestAttendanceBatch(params) {
-  const device = params.deviceId ? (await db.select().from(attendanceDevices).where(eq2(attendanceDevices.id, params.deviceId)).limit(1))[0] : null;
+  const device = params.deviceId ? (await db.select().from(attendanceDevices).where(eq4(attendanceDevices.id, params.deviceId)).limit(1))[0] : null;
   const defaultCode = device?.deviceCode || "ZK-BATCH";
   const rawInputs = params.events && params.events.length > 0 ? params.events : params.csvText ? parseZktecoBatchText(params.csvText, defaultCode) : [];
-  const existingUidsRows = await db.select({ sourceEventUid: attendanceRawEvents.sourceEventUid }).from(attendanceRawEvents).where(eq2(attendanceRawEvents.organizationId, params.organizationId));
+  const existingUidsRows = await db.select({ sourceEventUid: attendanceRawEvents.sourceEventUid }).from(attendanceRawEvents).where(eq4(attendanceRawEvents.organizationId, params.organizationId));
   const existingSet = new Set(existingUidsRows.map((r) => r.sourceEventUid));
   const { uniqueEvents, duplicateCount, invalidRows } = normalizeAndDeduplicatePunches(rawInputs, existingSet);
   const [mappings, allEmps] = await Promise.all([
-    db.select().from(attendanceDeviceMappings).where(eq2(attendanceDeviceMappings.organizationId, params.organizationId)),
-    db.select().from(employees).where(eq2(employees.organizationId, params.organizationId))
+    db.select().from(attendanceDeviceMappings).where(eq4(attendanceDeviceMappings.organizationId, params.organizationId)),
+    db.select().from(employees).where(eq4(employees.organizationId, params.organizationId))
   ]);
   const pinToEmp = /* @__PURE__ */ new Map();
   for (const m of mappings) {
@@ -10099,7 +17037,7 @@ async function ingestAttendanceBatch(params) {
       lastHeartbeatAt: /* @__PURE__ */ new Date(),
       lastError: "",
       updatedAt: /* @__PURE__ */ new Date()
-    }).where(eq2(attendanceDevices.id, device.id));
+    }).where(eq4(attendanceDevices.id, device.id));
   }
   const [finalBatch] = await db.update(attendanceImportBatches).set({
     importedRows,
@@ -10107,7 +17045,7 @@ async function ingestAttendanceBatch(params) {
     summaryJson: { invalidRows: invalidRows.slice(0, 20), recalculatedDays: touchedPairs.size },
     status: "COMPLETED",
     updatedAt: /* @__PURE__ */ new Date()
-  }).where(eq2(attendanceImportBatches.id, batch.id)).returning();
+  }).where(eq4(attendanceImportBatches.id, batch.id)).returning();
   await writeAuditLog({
     organizationId: params.organizationId,
     officeId: params.officeId,
@@ -10125,7 +17063,7 @@ async function ingestAttendanceBatch(params) {
 }
 async function listDailyAttendance(actor, filters) {
   const org = await getPrimaryOrganization();
-  const rows = await db.select().from(attendanceDailyRecords).where(eq2(attendanceDailyRecords.organizationId, org.id)).orderBy(desc2(attendanceDailyRecords.workDate)).limit(500);
+  const rows = await db.select().from(attendanceDailyRecords).where(eq4(attendanceDailyRecords.organizationId, org.id)).orderBy(desc4(attendanceDailyRecords.workDate)).limit(500);
   return rows.filter((r) => {
     if (!canReadHrmOperationalRecord(actor, r).allowed) return false;
     if (filters?.dateFrom && r.workDate < filters.dateFrom) return false;
@@ -10141,7 +17079,7 @@ async function adjustDailyAttendance(actor, dailyRecordId, data) {
   if (!validation.valid) {
     throw Object.assign(new Error(validation.error || "Invalid attendance adjustment"), { code: "VALIDATION_ERROR" });
   }
-  const [existing] = await db.select().from(attendanceDailyRecords).where(eq2(attendanceDailyRecords.id, dailyRecordId)).limit(1);
+  const [existing] = await db.select().from(attendanceDailyRecords).where(eq4(attendanceDailyRecords.id, dailyRecordId)).limit(1);
   if (!existing) throw Object.assign(new Error("Daily attendance record not found"), { code: "NOT_FOUND" });
   const adjustAuthz = canAdjustAttendanceRecord(actor, existing);
   if (!adjustAuthz.allowed) {
@@ -10179,8 +17117,8 @@ async function adjustDailyAttendance(actor, dailyRecordId, data) {
     isAdjusted: true,
     updatedBy: actor.id,
     updatedAt: /* @__PURE__ */ new Date(),
-    version: sql2`${attendanceDailyRecords.version} + 1`
-  }).where(eq2(attendanceDailyRecords.id, existing.id)).returning();
+    version: sql4`${attendanceDailyRecords.version} + 1`
+  }).where(eq4(attendanceDailyRecords.id, existing.id)).returning();
   await writeAuditLog({
     organizationId: existing.organizationId,
     officeId: existing.officeId,
@@ -10199,7 +17137,7 @@ async function adjustDailyAttendance(actor, dailyRecordId, data) {
 }
 async function listLeaveTypes() {
   const org = await getPrimaryOrganization();
-  return db.select().from(leaveTypes).where(eq2(leaveTypes.organizationId, org.id)).orderBy(leaveTypes.code);
+  return db.select().from(leaveTypes).where(eq4(leaveTypes.organizationId, org.id)).orderBy(leaveTypes.code);
 }
 async function createLeaveType(actor, data) {
   const [created] = await db.insert(leaveTypes).values({
@@ -10218,7 +17156,7 @@ async function createLeaveType(actor, data) {
 }
 async function listLeavePolicies() {
   const org = await getPrimaryOrganization();
-  return db.select().from(leavePolicies).where(eq2(leavePolicies.organizationId, org.id)).orderBy(desc2(leavePolicies.effectiveFrom));
+  return db.select().from(leavePolicies).where(eq4(leavePolicies.organizationId, org.id)).orderBy(desc4(leavePolicies.effectiveFrom));
 }
 async function createLeavePolicy(actor, data) {
   const [created] = await db.insert(leavePolicies).values({
@@ -10243,26 +17181,26 @@ async function createLeavePolicy(actor, data) {
 async function listLeaveBalances(actor, leaveYear) {
   const org = await getPrimaryOrganization();
   const yr = leaveYear ?? (/* @__PURE__ */ new Date()).getFullYear();
-  const rows = await db.select().from(leaveBalances).where(and2(eq2(leaveBalances.organizationId, org.id), eq2(leaveBalances.leaveYear, yr)));
+  const rows = await db.select().from(leaveBalances).where(and4(eq4(leaveBalances.organizationId, org.id), eq4(leaveBalances.leaveYear, yr)));
   return rows.filter((r) => canReadHrmOperationalRecord(actor, r).allowed);
 }
 async function recalculateEmployeeLeaveBalance(employeeId, leaveTypeId, leaveYear, actorUserId) {
-  const [emp] = await db.select().from(employees).where(eq2(employees.id, employeeId)).limit(1);
+  const [emp] = await db.select().from(employees).where(eq4(employees.id, employeeId)).limit(1);
   if (!emp) return null;
   const [allPols, txs, pendingReqs] = await Promise.all([
-    db.select().from(leavePolicies).where(and2(eq2(leavePolicies.organizationId, emp.organizationId), eq2(leavePolicies.leaveTypeId, leaveTypeId))),
+    db.select().from(leavePolicies).where(and4(eq4(leavePolicies.organizationId, emp.organizationId), eq4(leavePolicies.leaveTypeId, leaveTypeId))),
     db.select().from(leaveTransactions).where(
-      and2(
-        eq2(leaveTransactions.employeeId, employeeId),
-        eq2(leaveTransactions.leaveTypeId, leaveTypeId),
-        eq2(leaveTransactions.leaveYear, leaveYear)
+      and4(
+        eq4(leaveTransactions.employeeId, employeeId),
+        eq4(leaveTransactions.leaveTypeId, leaveTypeId),
+        eq4(leaveTransactions.leaveYear, leaveYear)
       )
     ),
     db.select().from(leaveRequests).where(
-      and2(
-        eq2(leaveRequests.employeeId, employeeId),
-        eq2(leaveRequests.leaveTypeId, leaveTypeId),
-        eq2(leaveRequests.status, "SUBMITTED")
+      and4(
+        eq4(leaveRequests.employeeId, employeeId),
+        eq4(leaveRequests.leaveTypeId, leaveTypeId),
+        eq4(leaveRequests.status, "SUBMITTED")
       )
     )
   ]);
@@ -10302,10 +17240,10 @@ async function recalculateEmployeeLeaveBalance(employeeId, leaveTypeId, leaveYea
     pendingRequestDays: pendingDays
   });
   const [existing] = await db.select().from(leaveBalances).where(
-    and2(
-      eq2(leaveBalances.employeeId, employeeId),
-      eq2(leaveBalances.leaveTypeId, leaveTypeId),
-      eq2(leaveBalances.leaveYear, leaveYear)
+    and4(
+      eq4(leaveBalances.employeeId, employeeId),
+      eq4(leaveBalances.leaveTypeId, leaveTypeId),
+      eq4(leaveBalances.leaveYear, leaveYear)
     )
   ).limit(1);
   if (existing) {
@@ -10317,8 +17255,8 @@ async function recalculateEmployeeLeaveBalance(employeeId, leaveTypeId, leaveYea
       remainingDays: calc.remainingDays.toFixed(2),
       updatedBy: actorUserId,
       updatedAt: /* @__PURE__ */ new Date(),
-      version: sql2`${leaveBalances.version} + 1`
-    }).where(eq2(leaveBalances.id, existing.id)).returning();
+      version: sql4`${leaveBalances.version} + 1`
+    }).where(eq4(leaveBalances.id, existing.id)).returning();
     return updated;
   }
   const [created] = await db.insert(leaveBalances).values({
@@ -10341,15 +17279,15 @@ async function recalculateEmployeeLeaveBalance(employeeId, leaveTypeId, leaveYea
 }
 async function listLeaveRequests(actor) {
   const org = await getPrimaryOrganization();
-  const rows = await db.select().from(leaveRequests).where(eq2(leaveRequests.organizationId, org.id)).orderBy(desc2(leaveRequests.createdAt));
+  const rows = await db.select().from(leaveRequests).where(eq4(leaveRequests.organizationId, org.id)).orderBy(desc4(leaveRequests.createdAt));
   return rows.filter((r) => canReadHrmOperationalRecord(actor, r).allowed);
 }
 async function getLeaveRequestById(id) {
-  const [row] = await db.select().from(leaveRequests).where(eq2(leaveRequests.id, id)).limit(1);
+  const [row] = await db.select().from(leaveRequests).where(eq4(leaveRequests.id, id)).limit(1);
   return row ?? null;
 }
 async function createLeaveRequest(actor, data) {
-  const [emp] = await db.select().from(employees).where(eq2(employees.id, data.employeeId)).limit(1);
+  const [emp] = await db.select().from(employees).where(eq4(employees.id, data.employeeId)).limit(1);
   if (!emp) throw Object.assign(new Error("Employee not found"), { code: "NOT_FOUND" });
   const submitAuthz = canSubmitHrmRequestForTarget(actor, emp);
   if (!submitAuthz.allowed) {
@@ -10357,12 +17295,12 @@ async function createLeaveRequest(actor, data) {
   }
   await assertDateNotInLockedPayrollPeriod(emp.organizationId, data.startDate);
   await assertDateNotInLockedPayrollPeriod(emp.organizationId, data.endDate);
-  const [lt] = await db.select().from(leaveTypes).where(eq2(leaveTypes.id, data.leaveTypeId)).limit(1);
+  const [lt] = await db.select().from(leaveTypes).where(eq4(leaveTypes.id, data.leaveTypeId)).limit(1);
   if (!lt) throw Object.assign(new Error("Leave type not found"), { code: "NOT_FOUND" });
   const leaveYear = Number(data.startDate.slice(0, 4)) || (/* @__PURE__ */ new Date()).getFullYear();
   const [existingReqs, holidays, balance] = await Promise.all([
-    db.select().from(leaveRequests).where(eq2(leaveRequests.employeeId, emp.id)),
-    db.select().from(holidayCalendars).where(eq2(holidayCalendars.organizationId, emp.organizationId)),
+    db.select().from(leaveRequests).where(eq4(leaveRequests.employeeId, emp.id)),
+    db.select().from(holidayCalendars).where(eq4(holidayCalendars.organizationId, emp.organizationId)),
     recalculateEmployeeLeaveBalance(emp.id, lt.id, leaveYear, actor.id)
   ]);
   const officeApplicableHolidays = holidays.filter((h) => !h.officeId || h.officeId === emp.officeId);
@@ -10442,7 +17380,7 @@ async function createLeaveRequest(actor, data) {
   return created;
 }
 async function decideLeaveRequest(actor, id, decision, reason, expectedVersion) {
-  const [existing] = await db.select().from(leaveRequests).where(eq2(leaveRequests.id, id)).limit(1);
+  const [existing] = await db.select().from(leaveRequests).where(eq4(leaveRequests.id, id)).limit(1);
   if (!existing) throw Object.assign(new Error("Leave request not found"), { code: "NOT_FOUND" });
   if (existing.status !== "SUBMITTED") {
     throw Object.assign(new Error(`Leave request is already ${existing.status}`), { code: "INVALID_STATE" });
@@ -10457,8 +17395,8 @@ async function decideLeaveRequest(actor, id, decision, reason, expectedVersion) 
       decidedAt: /* @__PURE__ */ new Date(),
       updatedBy: actor.id,
       updatedAt: /* @__PURE__ */ new Date(),
-      version: sql2`${leaveRequests.version} + 1`
-    }).where(and2(eq2(leaveRequests.id, id), eq2(leaveRequests.version, versionToCheck), eq2(leaveRequests.status, "SUBMITTED"))).returning();
+      version: sql4`${leaveRequests.version} + 1`
+    }).where(and4(eq4(leaveRequests.id, id), eq4(leaveRequests.version, versionToCheck), eq4(leaveRequests.status, "SUBMITTED"))).returning();
     if (!row) {
       throw Object.assign(new Error("Concurrent modification detected. Reload and retry."), { code: "WORKFLOW_VERSION_CONFLICT" });
     }
@@ -10521,15 +17459,15 @@ async function decideLeaveRequest(actor, id, decision, reason, expectedVersion) 
 }
 async function listOvertimeRequests(actor) {
   const org = await getPrimaryOrganization();
-  const rows = await db.select().from(overtimeRequests).where(eq2(overtimeRequests.organizationId, org.id)).orderBy(desc2(overtimeRequests.createdAt));
+  const rows = await db.select().from(overtimeRequests).where(eq4(overtimeRequests.organizationId, org.id)).orderBy(desc4(overtimeRequests.createdAt));
   return rows.filter((r) => canReadHrmOperationalRecord(actor, r).allowed);
 }
 async function getOvertimeRequestById(id) {
-  const [row] = await db.select().from(overtimeRequests).where(eq2(overtimeRequests.id, id)).limit(1);
+  const [row] = await db.select().from(overtimeRequests).where(eq4(overtimeRequests.id, id)).limit(1);
   return row ?? null;
 }
 async function createOvertimeRequest(actor, data) {
-  const [emp] = await db.select().from(employees).where(eq2(employees.id, data.employeeId)).limit(1);
+  const [emp] = await db.select().from(employees).where(eq4(employees.id, data.employeeId)).limit(1);
   if (!emp) throw Object.assign(new Error("Employee not found"), { code: "NOT_FOUND" });
   const submitAuthz = canSubmitHrmRequestForTarget(actor, emp);
   if (!submitAuthz.allowed) {
@@ -10583,7 +17521,7 @@ async function createOvertimeRequest(actor, data) {
   return created;
 }
 async function decideAndReconcileOvertime(actor, id, decision, reason, allowAttendanceCapOverride = false) {
-  const [existing] = await db.select().from(overtimeRequests).where(eq2(overtimeRequests.id, id)).limit(1);
+  const [existing] = await db.select().from(overtimeRequests).where(eq4(overtimeRequests.id, id)).limit(1);
   if (!existing) throw Object.assign(new Error("Overtime request not found"), { code: "NOT_FOUND" });
   if (existing.status !== "SUBMITTED") {
     throw Object.assign(new Error(`Overtime request is already ${existing.status}`), { code: "INVALID_STATE" });
@@ -10592,7 +17530,7 @@ async function decideAndReconcileOvertime(actor, id, decision, reason, allowAtte
   let verifiedRecord = null;
   let finalStatus = decision;
   if (decision === "APPROVED") {
-    const [daily] = await db.select().from(attendanceDailyRecords).where(and2(eq2(attendanceDailyRecords.employeeId, existing.employeeId), eq2(attendanceDailyRecords.workDate, existing.workDate))).limit(1);
+    const [daily] = await db.select().from(attendanceDailyRecords).where(and4(eq4(attendanceDailyRecords.employeeId, existing.employeeId), eq4(attendanceDailyRecords.workDate, existing.workDate))).limit(1);
     const recon = reconcileOvertimeWithAttendance({
       approvedHours: Number(existing.requestedHours),
       actualAttendanceOtMinutes: daily?.overtimeMinutes ?? 0,
@@ -10627,8 +17565,8 @@ async function decideAndReconcileOvertime(actor, id, decision, reason, allowAtte
     decidedAt: /* @__PURE__ */ new Date(),
     updatedBy: actor.id,
     updatedAt: /* @__PURE__ */ new Date(),
-    version: sql2`${overtimeRequests.version} + 1`
-  }).where(eq2(overtimeRequests.id, id)).returning();
+    version: sql4`${overtimeRequests.version} + 1`
+  }).where(eq4(overtimeRequests.id, id)).returning();
   await syncLinkedCentralWorkflowStatus(updated.workflowRequestId, finalStatus, actor.id);
   await writeAuditLog({
     organizationId: updated.organizationId,
@@ -10648,14 +17586,14 @@ async function decideAndReconcileOvertime(actor, id, decision, reason, allowAtte
 }
 async function listOvertimeRecords(actor) {
   const org = await getPrimaryOrganization();
-  const rows = await db.select().from(overtimeRecords).where(eq2(overtimeRecords.organizationId, org.id)).orderBy(desc2(overtimeRecords.workDate));
+  const rows = await db.select().from(overtimeRecords).where(eq4(overtimeRecords.organizationId, org.id)).orderBy(desc4(overtimeRecords.workDate));
   return rows.filter((r) => canReadHrmOperationalRecord(actor, r).allowed);
 }
 async function listSalaryStructures() {
   const org = await getPrimaryOrganization();
   const [structures, comps] = await Promise.all([
-    db.select().from(salaryStructures).where(eq2(salaryStructures.organizationId, org.id)).orderBy(desc2(salaryStructures.effectiveFrom)),
-    db.select().from(salaryComponents).where(eq2(salaryComponents.organizationId, org.id))
+    db.select().from(salaryStructures).where(eq4(salaryStructures.organizationId, org.id)).orderBy(desc4(salaryStructures.effectiveFrom)),
+    db.select().from(salaryComponents).where(eq4(salaryComponents.organizationId, org.id))
   ]);
   return structures.map((s) => ({
     ...s,
@@ -10663,10 +17601,10 @@ async function listSalaryStructures() {
   }));
 }
 async function createSalaryStructure(actor, data) {
-  const [emp] = await db.select().from(employees).where(eq2(employees.id, data.employeeId)).limit(1);
+  const [emp] = await db.select().from(employees).where(eq4(employees.id, data.employeeId)).limit(1);
   if (!emp) throw Object.assign(new Error("Employee not found"), { code: "NOT_FOUND" });
   const created = await db.transaction(async (tx) => {
-    await tx.update(salaryStructures).set({ isCurrent: false, updatedBy: actor.id, updatedAt: /* @__PURE__ */ new Date() }).where(and2(eq2(salaryStructures.employeeId, emp.id), eq2(salaryStructures.isCurrent, true)));
+    await tx.update(salaryStructures).set({ isCurrent: false, updatedBy: actor.id, updatedAt: /* @__PURE__ */ new Date() }).where(and4(eq4(salaryStructures.employeeId, emp.id), eq4(salaryStructures.isCurrent, true)));
     const [ss] = await tx.insert(salaryStructures).values({
       organizationId: emp.organizationId,
       officeId: emp.officeId,
@@ -10726,7 +17664,7 @@ async function createSalaryStructure(actor, data) {
 }
 async function listPayrollPeriods() {
   const org = await getPrimaryOrganization();
-  return db.select().from(payrollPeriods).where(eq2(payrollPeriods.organizationId, org.id)).orderBy(desc2(payrollPeriods.periodCode));
+  return db.select().from(payrollPeriods).where(eq4(payrollPeriods.organizationId, org.id)).orderBy(desc4(payrollPeriods.periodCode));
 }
 async function createPayrollPeriod(actor, data) {
   const periodCheck = validatePayrollPeriodDates(data);
@@ -10751,7 +17689,7 @@ async function createPayrollPeriod(actor, data) {
 }
 async function listPayrollRuns() {
   const org = await getPrimaryOrganization();
-  return db.select().from(payrollRuns).where(eq2(payrollRuns.organizationId, org.id)).orderBy(desc2(payrollRuns.createdAt));
+  return db.select().from(payrollRuns).where(eq4(payrollRuns.organizationId, org.id)).orderBy(desc4(payrollRuns.createdAt));
 }
 async function createAndCalculatePayrollRun(actor, data) {
   const org = await getPrimaryOrganization();
@@ -10762,7 +17700,7 @@ async function createAndCalculatePayrollRun(actor, data) {
       { code: "PAYROLL_POLICY_INVALID" }
     );
   }
-  const [period] = await db.select().from(payrollPeriods).where(eq2(payrollPeriods.id, data.payrollPeriodId)).limit(1);
+  const [period] = await db.select().from(payrollPeriods).where(eq4(payrollPeriods.id, data.payrollPeriodId)).limit(1);
   if (!period) throw Object.assign(new Error("Payroll period not found"), { code: "NOT_FOUND" });
   if (period.status === "LOCKED" || period.status === "CLOSED") {
     throw Object.assign(new Error(`Payroll period ${period.periodCode} is already ${period.status}.`), {
@@ -10774,28 +17712,28 @@ async function createAndCalculatePayrollRun(actor, data) {
   if (!periodDatesCheck.valid) {
     throw Object.assign(new Error(periodDatesCheck.errors.join(" ")), { code: "PAYROLL_POLICY_INVALID" });
   }
-  const idempotencyKey = (data.idempotencyKey?.trim() || `${period.periodCode}-${crypto7.randomUUID()}`).slice(0, 120);
-  const [existingRun] = await db.select().from(payrollRuns).where(eq2(payrollRuns.idempotencyKey, idempotencyKey)).limit(1);
+  const idempotencyKey = (data.idempotencyKey?.trim() || `${period.periodCode}-${crypto10.randomUUID()}`).slice(0, 120);
+  const [existingRun] = await db.select().from(payrollRuns).where(eq4(payrollRuns.idempotencyKey, idempotencyKey)).limit(1);
   if (existingRun) {
     return { run: existingRun, idempotentHit: true };
   }
   const [activeEmps, activeStructures, allComps, periodAtt, periodOts] = await Promise.all([
-    db.select().from(employees).where(and2(eq2(employees.organizationId, org.id), eq2(employees.status, "ACTIVE"))),
-    db.select().from(salaryStructures).where(and2(eq2(salaryStructures.organizationId, org.id), eq2(salaryStructures.isCurrent, true))),
-    db.select().from(salaryComponents).where(eq2(salaryComponents.organizationId, org.id)),
+    db.select().from(employees).where(and4(eq4(employees.organizationId, org.id), eq4(employees.status, "ACTIVE"))),
+    db.select().from(salaryStructures).where(and4(eq4(salaryStructures.organizationId, org.id), eq4(salaryStructures.isCurrent, true))),
+    db.select().from(salaryComponents).where(eq4(salaryComponents.organizationId, org.id)),
     db.select().from(attendanceDailyRecords).where(
-      and2(
-        eq2(attendanceDailyRecords.organizationId, org.id),
-        gte(attendanceDailyRecords.workDate, period.startDate),
-        lte(attendanceDailyRecords.workDate, period.endDate)
+      and4(
+        eq4(attendanceDailyRecords.organizationId, org.id),
+        gte2(attendanceDailyRecords.workDate, period.startDate),
+        lte2(attendanceDailyRecords.workDate, period.endDate)
       )
     ),
     db.select().from(overtimeRecords).where(
-      and2(
-        eq2(overtimeRecords.organizationId, org.id),
-        eq2(overtimeRecords.status, "VERIFIED"),
-        gte(overtimeRecords.workDate, period.startDate),
-        lte(overtimeRecords.workDate, period.endDate)
+      and4(
+        eq4(overtimeRecords.organizationId, org.id),
+        eq4(overtimeRecords.status, "VERIFIED"),
+        gte2(overtimeRecords.workDate, period.startDate),
+        lte2(overtimeRecords.workDate, period.endDate)
       )
     )
   ]);
@@ -10848,10 +17786,10 @@ async function createAndCalculatePayrollRun(actor, data) {
   );
   const createdRun = await db.transaction(async (tx) => {
     const existingPeriodRuns = await tx.select({ id: payrollRuns.id, runCode: payrollRuns.runCode, status: payrollRuns.status }).from(payrollRuns).where(
-      and2(
-        eq2(payrollRuns.organizationId, org.id),
-        eq2(payrollRuns.payrollPeriodId, period.id),
-        inArray2(payrollRuns.status, ["DRAFT", "CALCULATED", "HR_REVIEWED", "FINANCE_REVIEWED", "APPROVED", "FINALIZED", "PAID"])
+      and4(
+        eq4(payrollRuns.organizationId, org.id),
+        eq4(payrollRuns.payrollPeriodId, period.id),
+        inArray4(payrollRuns.status, ["DRAFT", "CALCULATED", "HR_REVIEWED", "FINANCE_REVIEWED", "APPROVED", "FINALIZED", "PAID"])
       )
     ).limit(1);
     if (existingPeriodRuns.length > 0) {
@@ -10949,7 +17887,7 @@ async function createAndCalculatePayrollRun(actor, data) {
   return { run: createdRun, idempotentHit: false };
 }
 async function transitionPayrollRunStatus(actor, runId, targetStatus, notes) {
-  const [run] = await db.select().from(payrollRuns).where(eq2(payrollRuns.id, runId)).limit(1);
+  const [run] = await db.select().from(payrollRuns).where(eq4(payrollRuns.id, runId)).limit(1);
   if (!run) throw Object.assign(new Error("Payroll run not found"), { code: "NOT_FOUND" });
   const authz = evaluatePayrollTransitionAuthorization({
     actor,
@@ -11000,18 +17938,18 @@ async function transitionPayrollRunStatus(actor, runId, targetStatus, notes) {
     patch.paidByUserId = actor.id;
     patch.paidAt = now;
   }
-  const [updated] = await db.update(payrollRuns).set({ ...patch, version: sql2`${payrollRuns.version} + 1` }).where(and2(eq2(payrollRuns.id, runId), eq2(payrollRuns.version, run.version))).returning();
+  const [updated] = await db.update(payrollRuns).set({ ...patch, version: sql4`${payrollRuns.version} + 1` }).where(and4(eq4(payrollRuns.id, runId), eq4(payrollRuns.version, run.version))).returning();
   if (!updated) {
     throw Object.assign(new Error("Concurrent payroll update conflict. Reload and retry."), { code: "WORKFLOW_VERSION_CONFLICT" });
   }
   if (targetStatus === "FINALIZED" || targetStatus === "PAID") {
     await Promise.all([
-      db.update(payrollItems).set({ status: targetStatus, updatedBy: actor.id, updatedAt: now }).where(eq2(payrollItems.payrollRunId, runId)),
+      db.update(payrollItems).set({ status: targetStatus, updatedBy: actor.id, updatedAt: now }).where(eq4(payrollItems.payrollRunId, runId)),
       db.update(payrollPeriods).set({
         status: targetStatus === "PAID" ? "CLOSED" : "LOCKED",
         updatedBy: actor.id,
         updatedAt: now
-      }).where(eq2(payrollPeriods.id, updated.payrollPeriodId))
+      }).where(eq4(payrollPeriods.id, updated.payrollPeriodId))
     ]);
   }
   await writeAuditLog({
@@ -11030,7 +17968,7 @@ async function transitionPayrollRunStatus(actor, runId, targetStatus, notes) {
 }
 async function listPayslipsForActor(actor, payrollRunId) {
   const org = await getPrimaryOrganization();
-  const rows = payrollRunId ? await db.select().from(payrollItems).where(and2(eq2(payrollItems.organizationId, org.id), eq2(payrollItems.payrollRunId, payrollRunId))).orderBy(payrollItems.payslipNo) : await db.select().from(payrollItems).where(eq2(payrollItems.organizationId, org.id)).orderBy(desc2(payrollItems.createdAt)).limit(200);
+  const rows = payrollRunId ? await db.select().from(payrollItems).where(and4(eq4(payrollItems.organizationId, org.id), eq4(payrollItems.payrollRunId, payrollRunId))).orderBy(payrollItems.payslipNo) : await db.select().from(payrollItems).where(eq4(payrollItems.organizationId, org.id)).orderBy(desc4(payrollItems.createdAt)).limit(200);
   return rows.filter(
     (item) => canViewPayslipForRunStatus(
       actor,
@@ -11045,7 +17983,7 @@ async function listPayslipsForActor(actor, payrollRunId) {
   );
 }
 async function getPayslipDetails(actor, payrollItemId) {
-  const [item] = await db.select().from(payrollItems).where(eq2(payrollItems.id, payrollItemId)).limit(1);
+  const [item] = await db.select().from(payrollItems).where(eq4(payrollItems.id, payrollItemId)).limit(1);
   if (!item) return null;
   const authz = canViewPayslipForRunStatus(
     actor,
@@ -11060,16 +17998,16 @@ async function getPayslipDetails(actor, payrollItemId) {
   if (!authz.allowed) {
     throw Object.assign(new Error(authz.reason), { code: authz.code, statusCode: 403 });
   }
-  const details = await db.select().from(payrollItemDetails).where(eq2(payrollItemDetails.payrollItemId, item.id));
+  const details = await db.select().from(payrollItemDetails).where(eq4(payrollItemDetails.payrollItemId, item.id));
   return { item, details };
 }
 async function createPayrollAdjustment(actor, runId, data) {
-  const [run] = await db.select().from(payrollRuns).where(eq2(payrollRuns.id, runId)).limit(1);
+  const [run] = await db.select().from(payrollRuns).where(eq4(payrollRuns.id, runId)).limit(1);
   if (!run) throw Object.assign(new Error("Payroll run not found"), { code: "NOT_FOUND" });
   if (!isPayrollRunImmutable(run.status)) {
     throw Object.assign(new Error("Adjustments are recorded for FINALIZED or PAID payroll runs only."), { code: "INVALID_STATE" });
   }
-  const [emp] = await db.select().from(employees).where(eq2(employees.id, data.employeeId)).limit(1);
+  const [emp] = await db.select().from(employees).where(eq4(employees.id, data.employeeId)).limit(1);
   if (!emp) throw Object.assign(new Error("Employee not found"), { code: "NOT_FOUND" });
   const [created] = await db.insert(payrollAdjustments).values({
     organizationId: run.organizationId,
@@ -11105,11 +18043,11 @@ async function createPayrollAdjustment(actor, runId, data) {
 }
 async function listPayrollAdjustments(payrollRunId) {
   const org = await getPrimaryOrganization();
-  return payrollRunId ? db.select().from(payrollAdjustments).where(and2(eq2(payrollAdjustments.organizationId, org.id), eq2(payrollAdjustments.payrollRunId, payrollRunId))).orderBy(desc2(payrollAdjustments.createdAt)) : db.select().from(payrollAdjustments).where(eq2(payrollAdjustments.organizationId, org.id)).orderBy(desc2(payrollAdjustments.createdAt));
+  return payrollRunId ? db.select().from(payrollAdjustments).where(and4(eq4(payrollAdjustments.organizationId, org.id), eq4(payrollAdjustments.payrollRunId, payrollRunId))).orderBy(desc4(payrollAdjustments.createdAt)) : db.select().from(payrollAdjustments).where(eq4(payrollAdjustments.organizationId, org.id)).orderBy(desc4(payrollAdjustments.createdAt));
 }
 async function listPerformanceCycles() {
   const org = await getPrimaryOrganization();
-  return db.select().from(performanceCycles).where(eq2(performanceCycles.organizationId, org.id)).orderBy(desc2(performanceCycles.cycleYear));
+  return db.select().from(performanceCycles).where(eq4(performanceCycles.organizationId, org.id)).orderBy(desc4(performanceCycles.cycleYear));
 }
 async function createPerformanceCycle(actor, data) {
   const [created] = await db.insert(performanceCycles).values({
@@ -11128,11 +18066,11 @@ async function createPerformanceCycle(actor, data) {
 }
 async function listPerformanceEvaluations(actor) {
   const org = await getPrimaryOrganization();
-  const rows = await db.select().from(performanceEvaluations).where(eq2(performanceEvaluations.organizationId, org.id)).orderBy(desc2(performanceEvaluations.createdAt));
+  const rows = await db.select().from(performanceEvaluations).where(eq4(performanceEvaluations.organizationId, org.id)).orderBy(desc4(performanceEvaluations.createdAt));
   return rows.filter((r) => canReadHrmOperationalRecord(actor, r).allowed);
 }
 async function createPerformanceEvaluation(actor, data) {
-  const [emp] = await db.select().from(employees).where(eq2(employees.id, data.employeeId)).limit(1);
+  const [emp] = await db.select().from(employees).where(eq4(employees.id, data.employeeId)).limit(1);
   if (!emp) throw Object.assign(new Error("Employee not found"), { code: "NOT_FOUND" });
   const submitAuthz = canSubmitHrmRequestForTarget(actor, emp);
   if (!submitAuthz.allowed) {
@@ -11157,7 +18095,7 @@ async function createPerformanceEvaluation(actor, data) {
   return created;
 }
 async function updatePerformanceEvaluation(actor, id, data) {
-  const [existing] = await db.select().from(performanceEvaluations).where(eq2(performanceEvaluations.id, id)).limit(1);
+  const [existing] = await db.select().from(performanceEvaluations).where(eq4(performanceEvaluations.id, id)).limit(1);
   if (!existing) return null;
   const readAuthz = canReadHrmOperationalRecord(actor, existing);
   if (!readAuthz.allowed || actor.roleCode === "SUPER_ADMIN" || actor.roleCode === "INTERNAL_AUDITOR") {
@@ -11183,13 +18121,13 @@ async function updatePerformanceEvaluation(actor, id, data) {
     status: data.status ?? existing.status,
     updatedBy: actor.id,
     updatedAt: /* @__PURE__ */ new Date(),
-    version: sql2`${performanceEvaluations.version} + 1`
-  }).where(eq2(performanceEvaluations.id, id)).returning();
+    version: sql4`${performanceEvaluations.version} + 1`
+  }).where(eq4(performanceEvaluations.id, id)).returning();
   return updated;
 }
 async function listTrainingPrograms() {
   const org = await getPrimaryOrganization();
-  return db.select().from(trainingPrograms).where(eq2(trainingPrograms.organizationId, org.id)).orderBy(desc2(trainingPrograms.startDate));
+  return db.select().from(trainingPrograms).where(eq4(trainingPrograms.organizationId, org.id)).orderBy(desc4(trainingPrograms.startDate));
 }
 async function createTrainingProgram(actor, data) {
   const [created] = await db.insert(trainingPrograms).values({
@@ -11212,11 +18150,11 @@ async function createTrainingProgram(actor, data) {
 }
 async function listTrainingRecords(actor) {
   const org = await getPrimaryOrganization();
-  const rows = await db.select().from(trainingRecords).where(eq2(trainingRecords.organizationId, org.id)).orderBy(desc2(trainingRecords.createdAt));
+  const rows = await db.select().from(trainingRecords).where(eq4(trainingRecords.organizationId, org.id)).orderBy(desc4(trainingRecords.createdAt));
   return rows.filter((r) => canReadHrmOperationalRecord(actor, r).allowed);
 }
 async function createTrainingRecord(actor, data) {
-  const [emp] = await db.select().from(employees).where(eq2(employees.id, data.employeeId)).limit(1);
+  const [emp] = await db.select().from(employees).where(eq4(employees.id, data.employeeId)).limit(1);
   if (!emp) throw Object.assign(new Error("Employee not found"), { code: "NOT_FOUND" });
   const [created] = await db.insert(trainingRecords).values({
     organizationId: emp.organizationId,
@@ -11238,15 +18176,15 @@ async function createTrainingRecord(actor, data) {
 }
 async function listWelfareRequests(actor) {
   const org = await getPrimaryOrganization();
-  const rows = await db.select().from(welfareRequests).where(eq2(welfareRequests.organizationId, org.id)).orderBy(desc2(welfareRequests.createdAt));
+  const rows = await db.select().from(welfareRequests).where(eq4(welfareRequests.organizationId, org.id)).orderBy(desc4(welfareRequests.createdAt));
   return rows.filter((r) => canReadHrmOperationalRecord(actor, r).allowed);
 }
 async function getWelfareRequestById(id) {
-  const [row] = await db.select().from(welfareRequests).where(eq2(welfareRequests.id, id)).limit(1);
+  const [row] = await db.select().from(welfareRequests).where(eq4(welfareRequests.id, id)).limit(1);
   return row ?? null;
 }
 async function createWelfareRequest(actor, data) {
-  const [emp] = await db.select().from(employees).where(eq2(employees.id, data.employeeId)).limit(1);
+  const [emp] = await db.select().from(employees).where(eq4(employees.id, data.employeeId)).limit(1);
   if (!emp) throw Object.assign(new Error("Employee not found"), { code: "NOT_FOUND" });
   const submitAuthz = canSubmitHrmRequestForTarget(actor, emp);
   if (!submitAuthz.allowed) {
@@ -11291,8 +18229,8 @@ async function decideWelfareRequest(actor, id, status, reason) {
     decidedAt: /* @__PURE__ */ new Date(),
     updatedBy: actor.id,
     updatedAt: /* @__PURE__ */ new Date(),
-    version: sql2`${welfareRequests.version} + 1`
-  }).where(eq2(welfareRequests.id, id)).returning();
+    version: sql4`${welfareRequests.version} + 1`
+  }).where(eq4(welfareRequests.id, id)).returning();
   if (!updated) return null;
   await syncLinkedCentralWorkflowStatus(updated.workflowRequestId, status, actor.id);
   await writeAuditLog({
@@ -11313,15 +18251,15 @@ async function decideWelfareRequest(actor, id, status, reason) {
 }
 async function listBusinessTripRequests(actor) {
   const org = await getPrimaryOrganization();
-  const rows = await db.select().from(businessTripRequests).where(eq2(businessTripRequests.organizationId, org.id)).orderBy(desc2(businessTripRequests.createdAt));
+  const rows = await db.select().from(businessTripRequests).where(eq4(businessTripRequests.organizationId, org.id)).orderBy(desc4(businessTripRequests.createdAt));
   return rows.filter((r) => canReadHrmOperationalRecord(actor, r).allowed);
 }
 async function getBusinessTripRequestById(id) {
-  const [row] = await db.select().from(businessTripRequests).where(eq2(businessTripRequests.id, id)).limit(1);
+  const [row] = await db.select().from(businessTripRequests).where(eq4(businessTripRequests.id, id)).limit(1);
   return row ?? null;
 }
 async function createBusinessTripRequest(actor, data) {
-  const [emp] = await db.select().from(employees).where(eq2(employees.id, data.employeeId)).limit(1);
+  const [emp] = await db.select().from(employees).where(eq4(employees.id, data.employeeId)).limit(1);
   if (!emp) throw Object.assign(new Error("Employee not found"), { code: "NOT_FOUND" });
   const submitAuthz = canSubmitHrmRequestForTarget(actor, emp);
   if (!submitAuthz.allowed) {
@@ -11370,8 +18308,8 @@ async function decideBusinessTripRequest(actor, id, status, reason, actualExpens
     ...actualExpenseLak !== void 0 ? { actualExpenseLak: formatCentsToDecimal(parseDecimalToCents(actualExpenseLak)) } : {},
     updatedBy: actor.id,
     updatedAt: /* @__PURE__ */ new Date(),
-    version: sql2`${businessTripRequests.version} + 1`
-  }).where(eq2(businessTripRequests.id, id)).returning();
+    version: sql4`${businessTripRequests.version} + 1`
+  }).where(eq4(businessTripRequests.id, id)).returning();
   if (!updated) return null;
   await syncLinkedCentralWorkflowStatus(updated.workflowRequestId, status, actor.id);
   await writeAuditLog({
@@ -11415,9 +18353,9 @@ async function generateHrmReport(actor, reportCode, rawFilters, isExport = false
     });
   }
   const [allOffices, allDepts, allEmps] = await Promise.all([
-    db.select().from(offices).where(eq2(offices.organizationId, org.id)),
-    db.select().from(departments).where(eq2(departments.organizationId, org.id)),
-    db.select().from(employees).where(eq2(employees.organizationId, org.id))
+    db.select().from(offices).where(eq4(offices.organizationId, org.id)),
+    db.select().from(departments).where(eq4(departments.organizationId, org.id)),
+    db.select().from(employees).where(eq4(employees.organizationId, org.id))
   ]);
   const officeMap = new Map(allOffices.map((o) => [o.id, o]));
   const deptMap = new Map(allDepts.map((d) => [d.id, d]));
@@ -11512,7 +18450,7 @@ async function generateHrmReport(actor, reportCode, rawFilters, isExport = false
       };
     }
     case "CONTRACT_EXPIRATION": {
-      const contracts = await db.select().from(employmentContracts).where(eq2(employmentContracts.organizationId, org.id));
+      const contracts = await db.select().from(employmentContracts).where(eq4(employmentContracts.organizationId, org.id));
       const rows = contracts.filter((c) => matchScope(c)).filter((c) => !filters.status || c.status === filters.status).map((c) => ({
         contractNo: c.contractNo,
         employeeCode: empMap.get(c.employeeId)?.employeeCode ?? "\u2014",
@@ -11545,7 +18483,7 @@ async function generateHrmReport(actor, reportCode, rawFilters, isExport = false
     }
     case "DAILY_ATTENDANCE":
     case "LATE_ABSENCE_REPORT": {
-      const att = await db.select().from(attendanceDailyRecords).where(eq2(attendanceDailyRecords.organizationId, org.id)).orderBy(desc2(attendanceDailyRecords.workDate)).limit(500);
+      const att = await db.select().from(attendanceDailyRecords).where(eq4(attendanceDailyRecords.organizationId, org.id)).orderBy(desc4(attendanceDailyRecords.workDate)).limit(500);
       const filtered = att.filter((a) => {
         if (!matchScope(a)) return false;
         if (filters.dateFrom && a.workDate < filters.dateFrom) return false;
@@ -11590,7 +18528,7 @@ async function generateHrmReport(actor, reportCode, rawFilters, isExport = false
       };
     }
     case "MONTHLY_ATTENDANCE_SUMMARY": {
-      const att = await db.select().from(attendanceDailyRecords).where(eq2(attendanceDailyRecords.organizationId, org.id));
+      const att = await db.select().from(attendanceDailyRecords).where(eq4(attendanceDailyRecords.organizationId, org.id));
       const scoped = att.filter((a) => {
         if (!matchScope(a)) return false;
         if (filters.dateFrom && a.workDate < filters.dateFrom) return false;
@@ -11638,8 +18576,8 @@ async function generateHrmReport(actor, reportCode, rawFilters, isExport = false
     }
     case "LEAVE_BALANCE_REPORT": {
       const [balances, types] = await Promise.all([
-        db.select().from(leaveBalances).where(eq2(leaveBalances.organizationId, org.id)),
-        db.select().from(leaveTypes).where(eq2(leaveTypes.organizationId, org.id))
+        db.select().from(leaveBalances).where(eq4(leaveBalances.organizationId, org.id)),
+        db.select().from(leaveTypes).where(eq4(leaveTypes.organizationId, org.id))
       ]);
       const typeMap = new Map(types.map((t) => [t.id, t]));
       const rows = balances.filter((b) => matchScope(b)).map((b) => ({
@@ -11673,8 +18611,8 @@ async function generateHrmReport(actor, reportCode, rawFilters, isExport = false
     }
     case "LEAVE_USAGE_REPORT": {
       const [reqs, types] = await Promise.all([
-        db.select().from(leaveRequests).where(eq2(leaveRequests.organizationId, org.id)).orderBy(desc2(leaveRequests.startDate)),
-        db.select().from(leaveTypes).where(eq2(leaveTypes.organizationId, org.id))
+        db.select().from(leaveRequests).where(eq4(leaveRequests.organizationId, org.id)).orderBy(desc4(leaveRequests.startDate)),
+        db.select().from(leaveTypes).where(eq4(leaveTypes.organizationId, org.id))
       ]);
       const typeMap = new Map(types.map((t) => [t.id, t]));
       const rows = reqs.filter((r) => matchScope(r)).filter((r) => (!filters.status || r.status === filters.status) && (!filters.dateFrom || r.startDate >= filters.dateFrom)).map((r) => ({
@@ -11707,7 +18645,7 @@ async function generateHrmReport(actor, reportCode, rawFilters, isExport = false
       };
     }
     case "OVERTIME_SUMMARY_REPORT": {
-      const recs = await db.select().from(overtimeRecords).where(eq2(overtimeRecords.organizationId, org.id)).orderBy(desc2(overtimeRecords.workDate));
+      const recs = await db.select().from(overtimeRecords).where(eq4(overtimeRecords.organizationId, org.id)).orderBy(desc4(overtimeRecords.workDate));
       const rows = recs.filter((r) => matchScope(r)).filter((r) => (!filters.dateFrom || r.workDate >= filters.dateFrom) && (!filters.dateTo || r.workDate <= filters.dateTo)).map((r) => ({
         workDate: r.workDate,
         employeeCode: empMap.get(r.employeeId)?.employeeCode ?? "\u2014",
@@ -11741,7 +18679,7 @@ async function generateHrmReport(actor, reportCode, rawFilters, isExport = false
     }
     case "MONTHLY_PAYROLL_SUMMARY":
     case "PAYROLL_TAX_SSO_REPORT": {
-      const items = await db.select().from(payrollItems).where(eq2(payrollItems.organizationId, org.id)).orderBy(desc2(payrollItems.createdAt));
+      const items = await db.select().from(payrollItems).where(eq4(payrollItems.organizationId, org.id)).orderBy(desc4(payrollItems.createdAt));
       const scoped = items.filter(
         (i) => canReadCompensationOrPayslip(actor, {
           employeeId: i.employeeId,
@@ -11836,8 +18774,8 @@ async function generateHrmReport(actor, reportCode, rawFilters, isExport = false
     }
     case "TRAINING_PARTICIPATION_REPORT": {
       const [recs, progs] = await Promise.all([
-        db.select().from(trainingRecords).where(eq2(trainingRecords.organizationId, org.id)),
-        db.select().from(trainingPrograms).where(eq2(trainingPrograms.organizationId, org.id))
+        db.select().from(trainingRecords).where(eq4(trainingRecords.organizationId, org.id)),
+        db.select().from(trainingPrograms).where(eq4(trainingPrograms.organizationId, org.id))
       ]);
       const progMap = new Map(progs.map((p) => [p.id, p]));
       const rows = recs.filter((r) => matchScope(r)).map((r) => ({
@@ -11868,7 +18806,7 @@ async function generateHrmReport(actor, reportCode, rawFilters, isExport = false
       };
     }
     case "WELFARE_DISBURSEMENT_REPORT": {
-      const reqs = await db.select().from(welfareRequests).where(eq2(welfareRequests.organizationId, org.id));
+      const reqs = await db.select().from(welfareRequests).where(eq4(welfareRequests.organizationId, org.id));
       const rows = reqs.filter((r) => matchScope(r)).map((r) => ({
         requestCode: r.requestCode,
         employeeCode: empMap.get(r.employeeId)?.employeeCode ?? "\u2014",
@@ -11897,7 +18835,7 @@ async function generateHrmReport(actor, reportCode, rawFilters, isExport = false
       };
     }
     case "BUSINESS_TRIP_EXPENSE_REPORT": {
-      const trips = await db.select().from(businessTripRequests).where(eq2(businessTripRequests.organizationId, org.id));
+      const trips = await db.select().from(businessTripRequests).where(eq4(businessTripRequests.organizationId, org.id));
       const rows = trips.filter((r) => matchScope(r)).map((r) => ({
         requestCode: r.requestCode,
         employeeCode: empMap.get(r.employeeId)?.employeeCode ?? "\u2014",
@@ -11932,122 +18870,16 @@ async function generateHrmReport(actor, reportCode, rawFilters, isExport = false
   }
 }
 
-// src/lib/featureGates.ts
-function parseBoolEnv(raw, defaultValue) {
-  if (raw === void 0 || raw.trim() === "") return defaultValue;
-  const normalized = raw.trim().toLowerCase();
-  if (["true", "1", "yes", "on"].includes(normalized)) return true;
-  if (["false", "0", "no", "off"].includes(normalized)) return false;
-  return defaultValue;
-}
-function resolveAppEnvironment(env = process.env) {
-  return resolveSecurityEnvironment(env).appEnv;
-}
-function evaluateFeatureGate(feature, env = process.env) {
-  const appEnv = resolveAppEnvironment(env);
-  const isProd = appEnv === "production";
-  const phase2UatApproved = parseBoolEnv(env.PHASE2_UAT_APPROVED, false);
-  const phase3UatApproved = parseBoolEnv(env.PHASE3_UAT_APPROVED, false);
-  const envVarMap = {
-    hrm: "HRM_ENABLED",
-    payroll: "PAYROLL_ENABLED",
-    zkteco_agent: "ZKTECO_AGENT_ENABLED"
-  };
-  const flagValue = parseBoolEnv(env[envVarMap[feature]], !isProd);
-  if (!flagValue) {
-    return {
-      feature,
-      appEnv,
-      allowed: false,
-      flagValue,
-      phase2UatApproved,
-      phase3UatApproved,
-      status: "DISABLED",
-      code: "FEATURE_GATE_LOCKED",
-      reason: `Feature "${feature}" is disabled on the server (${envVarMap[feature]}=false in ${appEnv}).`
-    };
-  }
-  if (isProd) {
-    if (!phase2UatApproved) {
-      return {
-        feature,
-        appEnv,
-        allowed: false,
-        flagValue,
-        phase2UatApproved,
-        phase3UatApproved,
-        status: "LOCKED",
-        code: "FEATURE_GATE_LOCKED",
-        reason: `Production access to "${feature}" is blocked until PHASE2_UAT_APPROVED=true.`
-      };
-    }
-    if (!phase3UatApproved) {
-      return {
-        feature,
-        appEnv,
-        allowed: false,
-        flagValue,
-        phase2UatApproved,
-        phase3UatApproved,
-        status: "LOCKED",
-        code: "FEATURE_GATE_LOCKED",
-        reason: `Production access to "${feature}" is blocked until PHASE3_UAT_APPROVED=true.`
-      };
-    }
-  }
-  return {
-    feature,
-    appEnv,
-    allowed: true,
-    flagValue,
-    phase2UatApproved,
-    phase3UatApproved,
-    status: "ENABLED",
-    code: "FEATURE_GATE_ALLOWED",
-    reason: `Feature "${feature}" is active in ${appEnv} environment.`
-  };
-}
-function getFeatureGateSnapshot(env = process.env) {
-  const appEnv = resolveAppEnvironment(env);
-  const phase2UatApproved = parseBoolEnv(env.PHASE2_UAT_APPROVED, false);
-  const phase3UatApproved = parseBoolEnv(env.PHASE3_UAT_APPROVED, false);
-  return {
-    appEnv,
-    phase2UatApproved,
-    phase3UatApproved,
-    gates: {
-      hrm: evaluateFeatureGate("hrm", env),
-      payroll: evaluateFeatureGate("payroll", env),
-      zkteco_agent: evaluateFeatureGate("zkteco_agent", env)
-    }
-  };
-}
-function requireFeatureGate(feature, envProvider = () => process.env) {
-  return (_req, res, next) => {
-    const decision = evaluateFeatureGate(feature, envProvider());
-    if (!decision.allowed) {
-      return res.status(503).json({
-        code: decision.code,
-        feature: decision.feature,
-        environment: decision.appEnv,
-        error: decision.reason,
-        correlationId: res.getHeader("X-Correlation-Id")
-      });
-    }
-    return next();
-  };
-}
-
 // src/routes/hrmRoutes.ts
-import express from "express";
-import { z } from "zod";
+import express2 from "express";
+import { z as z2 } from "zod";
 
 // src/lib/zktecoAgentAuth.ts
-import crypto8 from "crypto";
+import crypto11 from "crypto";
 var DEFAULT_AGENT_MAX_SKEW_SECONDS = 300;
 var DEFAULT_AGENT_MAX_BATCH_SIZE = 500;
 function sha256Hex(body) {
-  return crypto8.createHash("sha256").update(body).digest("hex");
+  return crypto11.createHash("sha256").update(body).digest("hex");
 }
 function buildCanonicalAgentString(params) {
   return [
@@ -12168,9 +19000,9 @@ function verifyAgentRequestSignature(params) {
   });
   const providedSigBuf = Buffer.from(sigHeader.toLowerCase(), "utf8");
   for (const candidate of candidateSecrets) {
-    const expectedSig = crypto8.createHmac("sha256", candidate.secret).update(canonical, "utf8").digest("hex");
+    const expectedSig = crypto11.createHmac("sha256", candidate.secret).update(canonical, "utf8").digest("hex");
     const expectedSigBuf = Buffer.from(expectedSig, "utf8");
-    if (providedSigBuf.length === expectedSigBuf.length && crypto8.timingSafeEqual(providedSigBuf, expectedSigBuf)) {
+    if (providedSigBuf.length === expectedSigBuf.length && crypto11.timingSafeEqual(providedSigBuf, expectedSigBuf)) {
       return {
         allowed: true,
         statusCode: 200,
@@ -12243,13 +19075,13 @@ function validateAgentPushScope(params) {
 }
 
 // src/routes/hrmRoutes.ts
-var hrmRouter = express.Router();
+var hrmRouter = express2.Router();
 hrmRouter.use(requireFeatureGate("hrm"));
 var HR_ADMIN_ROLES = ["EXECUTIVE_MD", "HR_MANAGER", "HR_OFFICER"];
 var COMPENSATION_READ_ROLES = ["EXECUTIVE_MD", "HR_MANAGER", "FINANCE_MANAGER", "FINANCE_OFFICER", "PAYROLL_OFFICER", "INTERNAL_AUDITOR"];
 var COMPENSATION_MUTATE_ROLES = ["EXECUTIVE_MD", "HR_MANAGER", "FINANCE_MANAGER"];
 var zktecoAgentPushLimiter = createRateLimiter({ windowMs: 6e4, maxRequests: 60 });
-var uuidParamSchema = z.string().uuid();
+var uuidParamSchema = z2.string().uuid();
 async function buildHrmActor(req) {
   const u = req.dbUser;
   const linkedEmployeeId = await findLinkedEmployeeIdByEmail(u.email);
@@ -12309,16 +19141,16 @@ hrmRouter.get("/positions", requireAuth, async (req, res) => {
     return handleHrmError(res, error, "Failed to list positions");
   }
 });
-var positionSchema = z.object({
-  officeId: z.string().uuid().nullable().optional(),
-  departmentId: z.string().uuid(),
-  code: z.string().trim().min(2).max(40),
-  titleLo: z.string().trim().min(2).max(200),
-  titleEn: z.string().trim().min(2).max(200),
-  gradeLevel: z.string().trim().min(1).max(30).default("G1"),
-  reportsToPositionId: z.string().uuid().nullable().optional(),
-  headcountBudget: z.coerce.number().int().min(1).max(200).default(1),
-  description: z.string().trim().max(1e3).default("")
+var positionSchema = z2.object({
+  officeId: z2.string().uuid().nullable().optional(),
+  departmentId: z2.string().uuid(),
+  code: z2.string().trim().min(2).max(40),
+  titleLo: z2.string().trim().min(2).max(200),
+  titleEn: z2.string().trim().min(2).max(200),
+  gradeLevel: z2.string().trim().min(1).max(30).default("G1"),
+  reportsToPositionId: z2.string().uuid().nullable().optional(),
+  headcountBudget: z2.coerce.number().int().min(1).max(200).default(1),
+  description: z2.string().trim().max(1e3).default("")
 });
 hrmRouter.post("/positions", requireAuth, requireRoles(HR_ADMIN_ROLES), async (req, res) => {
   const parsed = positionSchema.safeParse(req.body);
@@ -12348,15 +19180,15 @@ hrmRouter.get("/contracts", requireAuth, async (req, res) => {
     return handleHrmError(res, error, "Failed to list employment contracts");
   }
 });
-var contractSchema = z.object({
-  employeeId: z.string().uuid(),
-  positionId: z.string().uuid().nullable().optional(),
-  contractType: z.enum(["PERMANENT", "FIXED_TERM", "PROBATION", "CONSULTANT"]).default("PERMANENT"),
-  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
-  probationEndDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
-  baseSalaryLak: z.string().trim().min(1).max(30),
-  notes: z.string().trim().max(1e3).default("")
+var contractSchema = z2.object({
+  employeeId: z2.string().uuid(),
+  positionId: z2.string().uuid().nullable().optional(),
+  contractType: z2.enum(["PERMANENT", "FIXED_TERM", "PROBATION", "CONSULTANT"]).default("PERMANENT"),
+  startDate: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  endDate: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  probationEndDate: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  baseSalaryLak: z2.string().trim().min(1).max(30),
+  notes: z2.string().trim().max(1e3).default("")
 });
 hrmRouter.post("/contracts", requireAuth, requireRoles(HR_ADMIN_ROLES), async (req, res) => {
   const parsed = contractSchema.safeParse(req.body);
@@ -12402,21 +19234,21 @@ hrmRouter.get("/employees/:id/private-profile", requireAuth, async (req, res) =>
     return handleHrmError(res, error, "Failed to load private employee profile");
   }
 });
-var privateProfileSchema = z.object({
-  dateOfBirth: z.string().max(20).nullable().optional(),
-  gender: z.string().max(20).optional(),
-  nationality: z.string().max(60).optional(),
-  nationalId: z.string().max(60).optional(),
-  passportNo: z.string().max(60).optional(),
-  socialSecurityNo: z.string().max(60).optional(),
-  taxIdentificationNo: z.string().max(60).optional(),
-  bankName: z.string().max(120).optional(),
-  bankAccountNo: z.string().max(60).optional(),
-  residentialAddress: z.string().max(500).optional(),
-  emergencyContactName: z.string().max(160).optional(),
-  emergencyContactRelation: z.string().max(60).optional(),
-  emergencyContactPhone: z.string().max(40).optional(),
-  educationSummary: z.string().max(1e3).optional()
+var privateProfileSchema = z2.object({
+  dateOfBirth: z2.string().max(20).nullable().optional(),
+  gender: z2.string().max(20).optional(),
+  nationality: z2.string().max(60).optional(),
+  nationalId: z2.string().max(60).optional(),
+  passportNo: z2.string().max(60).optional(),
+  socialSecurityNo: z2.string().max(60).optional(),
+  taxIdentificationNo: z2.string().max(60).optional(),
+  bankName: z2.string().max(120).optional(),
+  bankAccountNo: z2.string().max(60).optional(),
+  residentialAddress: z2.string().max(500).optional(),
+  emergencyContactName: z2.string().max(160).optional(),
+  emergencyContactRelation: z2.string().max(60).optional(),
+  emergencyContactPhone: z2.string().max(40).optional(),
+  educationSummary: z2.string().max(1e3).optional()
 });
 hrmRouter.put("/employees/:id/private-profile", requireAuth, async (req, res) => {
   const parsed = privateProfileSchema.safeParse(req.body);
@@ -12444,16 +19276,16 @@ hrmRouter.get("/attendance/devices", requireAuth, async (req, res) => {
     return handleHrmError(res, error, "Failed to list attendance devices");
   }
 });
-var deviceSchema = z.object({
-  officeId: z.string().uuid(),
-  deviceCode: z.string().trim().min(2).max(40),
-  deviceName: z.string().trim().min(2).max(160),
-  model: z.string().trim().max(60).default("ZKTeco K50"),
-  serialNumber: z.string().trim().max(80).default(""),
-  lanIpAddress: z.string().trim().max(64).default(""),
-  lanPort: z.coerce.number().int().min(1).max(65535).default(4370),
-  agentEndpointUrl: z.string().trim().max(300).default(""),
-  syncMode: z.enum(["LOCAL_AGENT_PUSH", "MANUAL_BATCH_IMPORT"]).default("LOCAL_AGENT_PUSH")
+var deviceSchema = z2.object({
+  officeId: z2.string().uuid(),
+  deviceCode: z2.string().trim().min(2).max(40),
+  deviceName: z2.string().trim().min(2).max(160),
+  model: z2.string().trim().max(60).default("ZKTeco K50"),
+  serialNumber: z2.string().trim().max(80).default(""),
+  lanIpAddress: z2.string().trim().max(64).default(""),
+  lanPort: z2.coerce.number().int().min(1).max(65535).default(4370),
+  agentEndpointUrl: z2.string().trim().max(300).default(""),
+  syncMode: z2.enum(["LOCAL_AGENT_PUSH", "MANUAL_BATCH_IMPORT"]).default("LOCAL_AGENT_PUSH")
 });
 hrmRouter.post("/attendance/devices", requireAuth, requireRoles([...HR_ADMIN_ROLES, "SUPER_ADMIN"]), async (req, res) => {
   const parsed = deviceSchema.safeParse(req.body);
@@ -12482,11 +19314,11 @@ hrmRouter.post(
   requireAuth,
   requireRoles([...HR_ADMIN_ROLES, "SUPER_ADMIN"]),
   async (req, res) => {
-    const parsed = z.object({
-      deviceId: z.string().uuid(),
-      employeeId: z.string().uuid(),
-      deviceUserPin: z.string().trim().min(1).max(60),
-      cardNumber: z.string().trim().max(60).default("")
+    const parsed = z2.object({
+      deviceId: z2.string().uuid(),
+      employeeId: z2.string().uuid(),
+      deviceUserPin: z2.string().trim().min(1).max(60),
+      cardNumber: z2.string().trim().max(60).default("")
     }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Invalid mapping payload" });
     try {
@@ -12526,13 +19358,13 @@ hrmRouter.post(
   requireRoles(["EXECUTIVE_MD", "HR_MANAGER", "SUPER_ADMIN"]),
   requireStepUpMfa("registering an office-scoped ZKTeco collector agent"),
   async (req, res) => {
-    const parsed = z.object({
-      officeId: z.string().uuid(),
-      agentCode: z.string().trim().min(3).max(60),
-      agentName: z.string().trim().min(3).max(160),
-      authorizedDeviceIds: z.array(z.string().uuid()).max(50).default([]),
-      allowedCidr: z.string().trim().max(120).optional(),
-      validityDays: z.coerce.number().int().min(7).max(365).default(180)
+    const parsed = z2.object({
+      officeId: z2.string().uuid(),
+      agentCode: z2.string().trim().min(3).max(60),
+      agentName: z2.string().trim().min(3).max(160),
+      authorizedDeviceIds: z2.array(z2.string().uuid()).max(50).default([]),
+      allowedCidr: z2.string().trim().max(120).optional(),
+      validityDays: z2.coerce.number().int().min(7).max(365).default(180)
     }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Invalid ZKTeco agent registration payload", details: parsed.error.flatten() });
     try {
@@ -12555,7 +19387,7 @@ hrmRouter.post(
     if (!uuidParamSchema.safeParse(req.params.id).success) {
       return res.status(400).json({ code: "INVALID_UUID", error: "Invalid agent identifier." });
     }
-    const parsed = z.object({ graceHours: z.coerce.number().int().min(1).max(168).default(24) }).safeParse(req.body ?? {});
+    const parsed = z2.object({ graceHours: z2.coerce.number().int().min(1).max(168).default(24) }).safeParse(req.body ?? {});
     if (!parsed.success) return res.status(400).json({ error: "Invalid rotation payload" });
     try {
       const actor = await buildHrmActor(req);
@@ -12577,7 +19409,7 @@ hrmRouter.post(
     if (!uuidParamSchema.safeParse(req.params.id).success) {
       return res.status(400).json({ code: "INVALID_UUID", error: "Invalid agent identifier." });
     }
-    const parsed = z.object({ reason: z.string().trim().min(5).max(300) }).safeParse(req.body);
+    const parsed = z2.object({ reason: z2.string().trim().min(5).max(300) }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Revocation reason (>= 5 chars) is required." });
     try {
       const actor = await buildHrmActor(req);
@@ -12647,16 +19479,16 @@ hrmRouter.post(
           error: sigResult.reason
         });
       }
-      const parsed = z.object({
-        officeId: z.string().uuid(),
-        deviceId: z.string().uuid().optional(),
-        events: z.array(
-          z.object({
-            deviceCode: z.string().min(1).max(60),
-            deviceUserPin: z.string().min(1).max(60),
-            punchTimestampIso: z.string().min(10).max(40),
-            punchType: z.enum(["CHECK_IN", "CHECK_OUT", "BREAK_OUT", "BREAK_IN", "OT_IN", "OT_OUT"]).optional(),
-            verifyMethod: z.enum(["FINGERPRINT", "FACE", "CARD", "PIN", "WEB_PORTAL"]).optional()
+      const parsed = z2.object({
+        officeId: z2.string().uuid(),
+        deviceId: z2.string().uuid().optional(),
+        events: z2.array(
+          z2.object({
+            deviceCode: z2.string().min(1).max(60),
+            deviceUserPin: z2.string().min(1).max(60),
+            punchTimestampIso: z2.string().min(10).max(40),
+            punchType: z2.enum(["CHECK_IN", "CHECK_OUT", "BREAK_OUT", "BREAK_IN", "OT_IN", "OT_OUT"]).optional(),
+            verifyMethod: z2.enum(["FINGERPRINT", "FACE", "CARD", "PIN", "WEB_PORTAL"]).optional()
           })
         )
       }).safeParse(req.body);
@@ -12745,11 +19577,11 @@ hrmRouter.post(
   }
 );
 hrmRouter.post("/attendance/import", requireAuth, requireRoles(HR_ADMIN_ROLES), async (req, res) => {
-  const parsed = z.object({
-    officeId: z.string().uuid(),
-    deviceId: z.string().uuid().nullable().optional(),
-    sourceType: z.enum(["CSV_UPLOAD", "SYNTHETIC_TEST"]).default("CSV_UPLOAD"),
-    csvText: z.string().min(5).max(5e5)
+  const parsed = z2.object({
+    officeId: z2.string().uuid(),
+    deviceId: z2.string().uuid().nullable().optional(),
+    sourceType: z2.enum(["CSV_UPLOAD", "SYNTHETIC_TEST"]).default("CSV_UPLOAD"),
+    csvText: z2.string().min(5).max(5e5)
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid attendance batch CSV payload" });
   try {
@@ -12788,11 +19620,11 @@ hrmRouter.post(
   requireAuth,
   requireRoles(["EXECUTIVE_MD", "HR_MANAGER", "HR_OFFICER", "DEPT_MANAGER"]),
   async (req, res) => {
-    const parsed = z.object({
-      adjustedCheckInAt: z.string().nullable().optional(),
-      adjustedCheckOutAt: z.string().nullable().optional(),
-      adjustedState: z.enum(["PRESENT", "LATE", "EARLY_LEAVE", "ABSENT", "ON_LEAVE", "HOLIDAY", "BUSINESS_TRIP"]),
-      reason: z.string().trim().min(5).max(500)
+    const parsed = z2.object({
+      adjustedCheckInAt: z2.string().nullable().optional(),
+      adjustedCheckOutAt: z2.string().nullable().optional(),
+      adjustedState: z2.enum(["PRESENT", "LATE", "EARLY_LEAVE", "ABSENT", "ON_LEAVE", "HOLIDAY", "BUSINESS_TRIP"]),
+      reason: z2.string().trim().min(5).max(500)
     }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Adjustment reason (>=5 chars) and valid state are required." });
     try {
@@ -12811,19 +19643,19 @@ hrmRouter.get("/shifts", requireAuth, async (_req, res) => {
   }
 });
 hrmRouter.post("/shifts", requireAuth, requireRoles(HR_ADMIN_ROLES), async (req, res) => {
-  const parsed = z.object({
-    officeId: z.string().uuid().nullable().optional(),
-    departmentId: z.string().uuid().nullable().optional(),
-    code: z.string().trim().min(2).max(30),
-    nameLo: z.string().trim().min(2).max(160),
-    nameEn: z.string().trim().min(2).max(160),
-    startTime: z.string().regex(/^\d{2}:\d{2}$/),
-    endTime: z.string().regex(/^\d{2}:\d{2}$/),
-    isOvernight: z.boolean().default(false),
-    breakMinutes: z.coerce.number().int().min(0).max(240).default(60),
-    graceLateMinutes: z.coerce.number().int().min(0).max(120).default(15),
-    graceEarlyLeaveMinutes: z.coerce.number().int().min(0).max(120).default(10),
-    standardWorkMinutes: z.coerce.number().int().min(60).max(960).default(480)
+  const parsed = z2.object({
+    officeId: z2.string().uuid().nullable().optional(),
+    departmentId: z2.string().uuid().nullable().optional(),
+    code: z2.string().trim().min(2).max(30),
+    nameLo: z2.string().trim().min(2).max(160),
+    nameEn: z2.string().trim().min(2).max(160),
+    startTime: z2.string().regex(/^\d{2}:\d{2}$/),
+    endTime: z2.string().regex(/^\d{2}:\d{2}$/),
+    isOvernight: z2.boolean().default(false),
+    breakMinutes: z2.coerce.number().int().min(0).max(240).default(60),
+    graceLateMinutes: z2.coerce.number().int().min(0).max(120).default(15),
+    graceEarlyLeaveMinutes: z2.coerce.number().int().min(0).max(120).default(10),
+    standardWorkMinutes: z2.coerce.number().int().min(60).max(960).default(480)
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid shift payload" });
   try {
@@ -12842,12 +19674,12 @@ hrmRouter.get("/shift-assignments", requireAuth, async (req, res) => {
   }
 });
 hrmRouter.post("/shift-assignments", requireAuth, requireRoles(HR_ADMIN_ROLES), async (req, res) => {
-  const parsed = z.object({
-    employeeId: z.string().uuid(),
-    shiftId: z.string().uuid(),
-    effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    effectiveTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
-    workDaysMask: z.string().trim().min(3).max(30).default("MON,TUE,WED,THU,FRI")
+  const parsed = z2.object({
+    employeeId: z2.string().uuid(),
+    shiftId: z2.string().uuid(),
+    effectiveFrom: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    effectiveTo: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    workDaysMask: z2.string().trim().min(3).max(30).default("MON,TUE,WED,THU,FRI")
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid shift assignment payload" });
   try {
@@ -12865,13 +19697,13 @@ hrmRouter.get("/holidays", requireAuth, async (_req, res) => {
   }
 });
 hrmRouter.post("/holidays", requireAuth, requireRoles(HR_ADMIN_ROLES), async (req, res) => {
-  const parsed = z.object({
-    officeId: z.string().uuid().nullable().optional(),
-    holidayDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    nameLo: z.string().trim().min(2).max(200),
-    nameEn: z.string().trim().min(2).max(200),
-    isPaidHoliday: z.boolean().default(true),
-    isNational: z.boolean().default(true)
+  const parsed = z2.object({
+    officeId: z2.string().uuid().nullable().optional(),
+    holidayDate: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    nameLo: z2.string().trim().min(2).max(200),
+    nameEn: z2.string().trim().min(2).max(200),
+    isPaidHoliday: z2.boolean().default(true),
+    isNational: z2.boolean().default(true)
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid holiday payload" });
   try {
@@ -12889,13 +19721,13 @@ hrmRouter.get("/leave/types", requireAuth, async (_req, res) => {
   }
 });
 hrmRouter.post("/leave/types", requireAuth, requireRoles(HR_ADMIN_ROLES), async (req, res) => {
-  const parsed = z.object({
-    code: z.string().trim().min(2).max(30),
-    nameLo: z.string().trim().min(2).max(160),
-    nameEn: z.string().trim().min(2).max(160),
-    isPaid: z.boolean().default(true),
-    requiresAttachment: z.boolean().default(false),
-    allowHalfDay: z.boolean().default(true)
+  const parsed = z2.object({
+    code: z2.string().trim().min(2).max(30),
+    nameLo: z2.string().trim().min(2).max(160),
+    nameEn: z2.string().trim().min(2).max(160),
+    isPaid: z2.boolean().default(true),
+    requiresAttachment: z2.boolean().default(false),
+    allowHalfDay: z2.boolean().default(true)
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid leave type payload" });
   try {
@@ -12913,18 +19745,18 @@ hrmRouter.get("/leave/policies", requireAuth, async (_req, res) => {
   }
 });
 hrmRouter.post("/leave/policies", requireAuth, requireRoles(HR_ADMIN_ROLES), async (req, res) => {
-  const parsed = z.object({
-    leaveTypeId: z.string().uuid(),
-    officeId: z.string().uuid().nullable().optional(),
-    departmentId: z.string().uuid().nullable().optional(),
-    policyNameLo: z.string().trim().min(2).max(200),
-    policyNameEn: z.string().trim().min(2).max(200),
-    effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    effectiveTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
-    annualEntitlementDays: z.coerce.number().min(0).max(365),
-    accrualMethod: z.enum(["ANNUAL_UPFRONT", "MONTHLY_ACCRUAL", "PER_EVENT"]).default("ANNUAL_UPFRONT"),
-    maxCarryForwardDays: z.coerce.number().min(0).max(60).default(0),
-    minNoticeDays: z.coerce.number().int().min(0).max(60).default(0)
+  const parsed = z2.object({
+    leaveTypeId: z2.string().uuid(),
+    officeId: z2.string().uuid().nullable().optional(),
+    departmentId: z2.string().uuid().nullable().optional(),
+    policyNameLo: z2.string().trim().min(2).max(200),
+    policyNameEn: z2.string().trim().min(2).max(200),
+    effectiveFrom: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    effectiveTo: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    annualEntitlementDays: z2.coerce.number().min(0).max(365),
+    accrualMethod: z2.enum(["ANNUAL_UPFRONT", "MONTHLY_ACCRUAL", "PER_EVENT"]).default("ANNUAL_UPFRONT"),
+    maxCarryForwardDays: z2.coerce.number().min(0).max(60).default(0),
+    minNoticeDays: z2.coerce.number().int().min(0).max(60).default(0)
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid leave policy payload" });
   try {
@@ -12952,13 +19784,13 @@ hrmRouter.get("/leave/requests", requireAuth, async (req, res) => {
   }
 });
 hrmRouter.post("/leave/requests", requireAuth, async (req, res) => {
-  const parsed = z.object({
-    employeeId: z.string().uuid(),
-    leaveTypeId: z.string().uuid(),
-    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    isHalfDay: z.boolean().default(false),
-    reason: z.string().trim().min(3).max(600)
+  const parsed = z2.object({
+    employeeId: z2.string().uuid(),
+    leaveTypeId: z2.string().uuid(),
+    startDate: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    endDate: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    isHalfDay: z2.boolean().default(false),
+    reason: z2.string().trim().min(3).max(600)
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid leave request payload" });
   try {
@@ -12975,10 +19807,10 @@ hrmRouter.post("/leave/requests", requireAuth, async (req, res) => {
   }
 });
 hrmRouter.post("/leave/requests/:id/decide", requireAuth, async (req, res) => {
-  const parsed = z.object({
-    decision: z.enum(["APPROVED", "REJECTED", "CANCELLED"]),
-    reason: z.string().trim().min(3).max(500),
-    expectedVersion: z.coerce.number().int().min(1).optional()
+  const parsed = z2.object({
+    decision: z2.enum(["APPROVED", "REJECTED", "CANCELLED"]),
+    reason: z2.string().trim().min(3).max(500),
+    expectedVersion: z2.coerce.number().int().min(1).optional()
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Decision and reason (>= 3 chars) are required." });
   try {
@@ -13013,15 +19845,15 @@ hrmRouter.get("/overtime/records", requireAuth, async (req, res) => {
   }
 });
 hrmRouter.post("/overtime/requests", requireAuth, async (req, res) => {
-  const parsed = z.object({
-    employeeId: z.string().uuid(),
-    workDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    startTime: z.string().regex(/^\d{2}:\d{2}$/),
-    endTime: z.string().regex(/^\d{2}:\d{2}$/),
-    requestedHours: z.coerce.number().min(0.5).max(16),
-    rateCategory: z.string().trim().min(2).max(40).default("WEEKDAY_OT"),
-    rateMultiplier: z.coerce.number().min(1).max(4).default(1.5),
-    reason: z.string().trim().min(3).max(500)
+  const parsed = z2.object({
+    employeeId: z2.string().uuid(),
+    workDate: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    startTime: z2.string().regex(/^\d{2}:\d{2}$/),
+    endTime: z2.string().regex(/^\d{2}:\d{2}$/),
+    requestedHours: z2.coerce.number().min(0.5).max(16),
+    rateCategory: z2.string().trim().min(2).max(40).default("WEEKDAY_OT"),
+    rateMultiplier: z2.coerce.number().min(1).max(4).default(1.5),
+    reason: z2.string().trim().min(3).max(500)
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid overtime request payload" });
   try {
@@ -13038,10 +19870,10 @@ hrmRouter.post("/overtime/requests", requireAuth, async (req, res) => {
   }
 });
 hrmRouter.post("/overtime/requests/:id/decide", requireAuth, async (req, res) => {
-  const parsed = z.object({
-    decision: z.enum(["APPROVED", "REJECTED"]),
-    reason: z.string().trim().min(3).max(500),
-    allowAttendanceCapOverride: z.boolean().default(false)
+  const parsed = z2.object({
+    decision: z2.enum(["APPROVED", "REJECTED"]),
+    reason: z2.string().trim().min(3).max(500),
+    allowAttendanceCapOverride: z2.boolean().default(false)
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Decision and reason are required." });
   try {
@@ -13076,24 +19908,24 @@ hrmRouter.post(
   requireAuth,
   requireRoles(COMPENSATION_MUTATE_ROLES),
   async (req, res) => {
-    const parsed = z.object({
-      employeeId: z.string().uuid(),
-      effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-      baseSalaryLak: z.string().trim().min(1).max(30),
-      workingDaysPerMonth: z.coerce.number().int().min(1).max(31).default(22),
-      workingHoursPerDay: z.coerce.number().min(4).max(16).default(8),
-      ssoCapLak: z.string().trim().default("4500000.00"),
-      ssoEmployeeRatePercent: z.coerce.number().min(0).max(30).default(5.5),
-      ssoEmployerRatePercent: z.coerce.number().min(0).max(30).default(6),
-      components: z.array(
-        z.object({
-          componentCode: z.string().trim().min(2).max(40),
-          nameLo: z.string().trim().min(1).max(160),
-          nameEn: z.string().trim().min(1).max(160),
-          componentType: z.enum(["ALLOWANCE", "BONUS", "DEDUCTION"]),
-          amountLak: z.string().trim().min(1).max(30),
-          isTaxable: z.boolean().default(true),
-          isSsoEligible: z.boolean().default(false)
+    const parsed = z2.object({
+      employeeId: z2.string().uuid(),
+      effectiveFrom: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      baseSalaryLak: z2.string().trim().min(1).max(30),
+      workingDaysPerMonth: z2.coerce.number().int().min(1).max(31).default(22),
+      workingHoursPerDay: z2.coerce.number().min(4).max(16).default(8),
+      ssoCapLak: z2.string().trim().default("4500000.00"),
+      ssoEmployeeRatePercent: z2.coerce.number().min(0).max(30).default(5.5),
+      ssoEmployerRatePercent: z2.coerce.number().min(0).max(30).default(6),
+      components: z2.array(
+        z2.object({
+          componentCode: z2.string().trim().min(2).max(40),
+          nameLo: z2.string().trim().min(1).max(160),
+          nameEn: z2.string().trim().min(1).max(160),
+          componentType: z2.enum(["ALLOWANCE", "BONUS", "DEDUCTION"]),
+          amountLak: z2.string().trim().min(1).max(30),
+          isTaxable: z2.boolean().default(true),
+          isSsoEligible: z2.boolean().default(false)
         })
       ).default([])
     }).safeParse(req.body);
@@ -13123,13 +19955,13 @@ hrmRouter.post(
   requireAuth,
   requireRoles(COMPENSATION_MUTATE_ROLES),
   async (req, res) => {
-    const parsed = z.object({
-      periodYear: z.coerce.number().int().min(2020).max(2099),
-      periodMonth: z.coerce.number().int().min(1).max(12),
-      startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-      endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-      cutoffDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-      payDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+    const parsed = z2.object({
+      periodYear: z2.coerce.number().int().min(2020).max(2099),
+      periodMonth: z2.coerce.number().int().min(1).max(12),
+      startDate: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      endDate: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      cutoffDate: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      payDate: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/)
     }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Invalid payroll period payload" });
     try {
@@ -13157,10 +19989,10 @@ hrmRouter.post(
   requireAuth,
   requireRoles(COMPENSATION_MUTATE_ROLES),
   async (req, res) => {
-    const parsed = z.object({
-      payrollPeriodId: z.string().uuid(),
-      idempotencyKey: z.string().trim().max(120).optional(),
-      notes: z.string().trim().max(1e3).optional()
+    const parsed = z2.object({
+      payrollPeriodId: z2.string().uuid(),
+      idempotencyKey: z2.string().trim().max(120).optional(),
+      notes: z2.string().trim().max(1e3).optional()
     }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Invalid payroll run payload" });
     try {
@@ -13172,9 +20004,9 @@ hrmRouter.post(
   }
 );
 hrmRouter.post("/payroll/runs/:id/transition", requireAuth, async (req, res) => {
-  const parsed = z.object({
-    targetStatus: z.enum(["CALCULATED", "HR_REVIEWED", "FINANCE_REVIEWED", "APPROVED", "FINALIZED", "PAID"]),
-    notes: z.string().trim().max(500).optional()
+  const parsed = z2.object({
+    targetStatus: z2.enum(["CALCULATED", "HR_REVIEWED", "FINANCE_REVIEWED", "APPROVED", "FINALIZED", "PAID"]),
+    notes: z2.string().trim().max(500).optional()
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid payroll transition payload" });
   try {
@@ -13202,12 +20034,12 @@ hrmRouter.post(
   requireRoles(["EXECUTIVE_MD", "FINANCE_MANAGER"]),
   requireStepUpMfa("recording a finalized payroll adjustment"),
   async (req, res) => {
-    const parsed = z.object({
-      employeeId: z.string().uuid(),
-      payrollItemId: z.string().uuid().nullable().optional(),
-      adjustmentType: z.enum(["RETRO_EARNING", "RETRO_DEDUCTION", "TAX_CORRECTION", "BONUS_CORRECTION"]),
-      deltaAmountLak: z.string().trim().min(1).max(30),
-      reason: z.string().trim().min(5).max(500)
+    const parsed = z2.object({
+      employeeId: z2.string().uuid(),
+      payrollItemId: z2.string().uuid().nullable().optional(),
+      adjustmentType: z2.enum(["RETRO_EARNING", "RETRO_DEDUCTION", "TAX_CORRECTION", "BONUS_CORRECTION"]),
+      deltaAmountLak: z2.string().trim().min(1).max(30),
+      reason: z2.string().trim().min(5).max(500)
     }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Invalid payroll adjustment payload" });
     try {
@@ -13251,13 +20083,13 @@ hrmRouter.get("/performance/cycles", requireAuth, async (_req, res) => {
   }
 });
 hrmRouter.post("/performance/cycles", requireAuth, requireRoles(HR_ADMIN_ROLES), async (req, res) => {
-  const parsed = z.object({
-    cycleCode: z.string().trim().min(2).max(40),
-    nameLo: z.string().trim().min(2).max(200),
-    nameEn: z.string().trim().min(2).max(200),
-    cycleYear: z.coerce.number().int().min(2020).max(2099),
-    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+  const parsed = z2.object({
+    cycleCode: z2.string().trim().min(2).max(40),
+    nameLo: z2.string().trim().min(2).max(200),
+    nameEn: z2.string().trim().min(2).max(200),
+    cycleYear: z2.coerce.number().int().min(2020).max(2099),
+    startDate: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    endDate: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/)
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid performance cycle payload" });
   try {
@@ -13276,18 +20108,18 @@ hrmRouter.get("/performance/evaluations", requireAuth, async (req, res) => {
   }
 });
 hrmRouter.post("/performance/evaluations", requireAuth, async (req, res) => {
-  const parsed = z.object({
-    cycleId: z.string().uuid(),
-    employeeId: z.string().uuid(),
-    kpiGoalsJson: z.array(
-      z.object({
-        title: z.string().min(2).max(200),
-        weightPercent: z.coerce.number().min(1).max(100),
-        selfScore: z.coerce.number().min(0).max(100),
-        managerScore: z.coerce.number().min(0).max(100).default(0)
+  const parsed = z2.object({
+    cycleId: z2.string().uuid(),
+    employeeId: z2.string().uuid(),
+    kpiGoalsJson: z2.array(
+      z2.object({
+        title: z2.string().min(2).max(200),
+        weightPercent: z2.coerce.number().min(1).max(100),
+        selfScore: z2.coerce.number().min(0).max(100),
+        managerScore: z2.coerce.number().min(0).max(100).default(0)
       })
     ).min(1),
-    selfAssessmentNotes: z.string().trim().max(2e3).default("")
+    selfAssessmentNotes: z2.string().trim().max(2e3).default("")
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid performance evaluation payload" });
   try {
@@ -13304,13 +20136,13 @@ hrmRouter.post("/performance/evaluations", requireAuth, async (req, res) => {
   }
 });
 hrmRouter.patch("/performance/evaluations/:id", requireAuth, async (req, res) => {
-  const parsed = z.object({
-    supervisorScore: z.coerce.number().min(0).max(100).optional(),
-    finalScore: z.coerce.number().min(0).max(100).optional(),
-    ratingBand: z.string().trim().max(30).optional(),
-    supervisorComments: z.string().trim().max(2e3).optional(),
-    hrReviewComments: z.string().trim().max(2e3).optional(),
-    status: z.enum(["SELF_ASSESSMENT", "SUPERVISOR_REVIEW", "HR_REVIEW", "ACKNOWLEDGED", "COMPLETED"]).optional()
+  const parsed = z2.object({
+    supervisorScore: z2.coerce.number().min(0).max(100).optional(),
+    finalScore: z2.coerce.number().min(0).max(100).optional(),
+    ratingBand: z2.string().trim().max(30).optional(),
+    supervisorComments: z2.string().trim().max(2e3).optional(),
+    hrReviewComments: z2.string().trim().max(2e3).optional(),
+    status: z2.enum(["SELF_ASSESSMENT", "SUPERVISOR_REVIEW", "HR_REVIEW", "ACKNOWLEDGED", "COMPLETED"]).optional()
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid evaluation update payload" });
   try {
@@ -13333,16 +20165,16 @@ hrmRouter.get("/training/programs", requireAuth, async (_req, res) => {
   }
 });
 hrmRouter.post("/training/programs", requireAuth, requireRoles(HR_ADMIN_ROLES), async (req, res) => {
-  const parsed = z.object({
-    titleLo: z.string().trim().min(2).max(200),
-    titleEn: z.string().trim().min(2).max(200),
-    provider: z.string().trim().min(2).max(200),
-    category: z.enum(["TECHNICAL", "SAFETY", "COMPLIANCE", "LEADERSHIP", "FINANCE"]).default("TECHNICAL"),
-    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    durationHours: z.coerce.number().min(1).max(1e3).default(8),
-    costPerSeatLak: z.string().trim().default("0.00"),
-    location: z.string().trim().max(200).default("VTE-HQ")
+  const parsed = z2.object({
+    titleLo: z2.string().trim().min(2).max(200),
+    titleEn: z2.string().trim().min(2).max(200),
+    provider: z2.string().trim().min(2).max(200),
+    category: z2.enum(["TECHNICAL", "SAFETY", "COMPLIANCE", "LEADERSHIP", "FINANCE"]).default("TECHNICAL"),
+    startDate: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    endDate: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    durationHours: z2.coerce.number().min(1).max(1e3).default(8),
+    costPerSeatLak: z2.string().trim().default("0.00"),
+    location: z2.string().trim().max(200).default("VTE-HQ")
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid training program payload" });
   try {
@@ -13361,15 +20193,15 @@ hrmRouter.get("/training/records", requireAuth, async (req, res) => {
   }
 });
 hrmRouter.post("/training/records", requireAuth, requireRoles(HR_ADMIN_ROLES), async (req, res) => {
-  const parsed = z.object({
-    programId: z.string().uuid(),
-    employeeId: z.string().uuid(),
-    completionStatus: z.enum(["ENROLLED", "IN_PROGRESS", "COMPLETED", "FAILED", "CANCELLED"]).default("ENROLLED"),
-    scorePercent: z.coerce.number().min(0).max(100).nullable().optional(),
-    certificateNo: z.string().trim().max(80).default(""),
-    completedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
-    expiryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
-    costLak: z.string().trim().default("0.00")
+  const parsed = z2.object({
+    programId: z2.string().uuid(),
+    employeeId: z2.string().uuid(),
+    completionStatus: z2.enum(["ENROLLED", "IN_PROGRESS", "COMPLETED", "FAILED", "CANCELLED"]).default("ENROLLED"),
+    scorePercent: z2.coerce.number().min(0).max(100).nullable().optional(),
+    certificateNo: z2.string().trim().max(80).default(""),
+    completedDate: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    expiryDate: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    costLak: z2.string().trim().default("0.00")
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid training record payload" });
   try {
@@ -13388,12 +20220,12 @@ hrmRouter.get("/welfare", requireAuth, async (req, res) => {
   }
 });
 hrmRouter.post("/welfare", requireAuth, async (req, res) => {
-  const parsed = z.object({
-    employeeId: z.string().uuid(),
-    benefitType: z.enum(["MEDICAL", "HOUSING", "EDUCATION", "EMERGENCY_GRANT", "UNIFORM", "BEREAVEMENT"]),
-    amountLak: z.string().trim().min(1).max(30),
-    requestDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    description: z.string().trim().min(3).max(1e3)
+  const parsed = z2.object({
+    employeeId: z2.string().uuid(),
+    benefitType: z2.enum(["MEDICAL", "HOUSING", "EDUCATION", "EMERGENCY_GRANT", "UNIFORM", "BEREAVEMENT"]),
+    amountLak: z2.string().trim().min(1).max(30),
+    requestDate: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    description: z2.string().trim().min(3).max(1e3)
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid welfare request payload" });
   try {
@@ -13410,9 +20242,9 @@ hrmRouter.post("/welfare", requireAuth, async (req, res) => {
   }
 });
 hrmRouter.post("/welfare/:id/decide", requireAuth, async (req, res) => {
-  const parsed = z.object({
-    status: z.enum(["APPROVED", "REJECTED", "DISBURSED"]),
-    reason: z.string().trim().min(3).max(500)
+  const parsed = z2.object({
+    status: z2.enum(["APPROVED", "REJECTED", "DISBURSED"]),
+    reason: z2.string().trim().min(3).max(500)
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Decision status and reason are required." });
   try {
@@ -13435,15 +20267,15 @@ hrmRouter.get("/business-trips", requireAuth, async (req, res) => {
   }
 });
 hrmRouter.post("/business-trips", requireAuth, async (req, res) => {
-  const parsed = z.object({
-    employeeId: z.string().uuid(),
-    destination: z.string().trim().min(2).max(200),
-    purpose: z.string().trim().min(3).max(1e3),
-    departureDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    returnDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    estimatedExpenseLak: z.string().trim().default("0.00"),
-    perDiemLak: z.string().trim().default("0.00"),
-    transportMode: z.enum(["COMPANY_VEHICLE", "AIR", "TRAIN", "PERSONAL_VEHICLE", "BUS"]).default("COMPANY_VEHICLE")
+  const parsed = z2.object({
+    employeeId: z2.string().uuid(),
+    destination: z2.string().trim().min(2).max(200),
+    purpose: z2.string().trim().min(3).max(1e3),
+    departureDate: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    returnDate: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    estimatedExpenseLak: z2.string().trim().default("0.00"),
+    perDiemLak: z2.string().trim().default("0.00"),
+    transportMode: z2.enum(["COMPANY_VEHICLE", "AIR", "TRAIN", "PERSONAL_VEHICLE", "BUS"]).default("COMPANY_VEHICLE")
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid business trip payload" });
   try {
@@ -13460,10 +20292,10 @@ hrmRouter.post("/business-trips", requireAuth, async (req, res) => {
   }
 });
 hrmRouter.post("/business-trips/:id/decide", requireAuth, async (req, res) => {
-  const parsed = z.object({
-    status: z.enum(["APPROVED", "REJECTED", "COMPLETED"]),
-    reason: z.string().trim().min(3).max(500),
-    actualExpenseLak: z.string().trim().optional()
+  const parsed = z2.object({
+    status: z2.enum(["APPROVED", "REJECTED", "COMPLETED"]),
+    reason: z2.string().trim().min(3).max(500),
+    actualExpenseLak: z2.string().trim().optional()
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Decision status and reason are required." });
   try {
@@ -13496,7 +20328,7 @@ var VALID_REPORTS = [
   "BUSINESS_TRIP_EXPENSE_REPORT"
 ];
 hrmRouter.get("/reports/:reportCode", requireAuth, async (req, res) => {
-  const parsedCode = z.enum(VALID_REPORTS).safeParse(req.params.reportCode);
+  const parsedCode = z2.enum(VALID_REPORTS).safeParse(req.params.reportCode);
   if (!parsedCode.success) {
     return res.status(400).json({ code: "INVALID_REPORT_CODE", error: "Unknown HRM report code." });
   }
@@ -13543,7 +20375,7 @@ hrmRouter.get("/reports/:reportCode", requireAuth, async (req, res) => {
 var __filename2 = fileURLToPath2(import.meta.url);
 var __dirname2 = path4.dirname(__filename2);
 var VALID_ROLE_CODES = ROLE_DEFINITIONS.map((r) => r.code);
-var uuidSchema = z2.string().uuid();
+var uuidSchema2 = z3.string().uuid();
 var AUDIT_READ_ROLES = [
   "EXECUTIVE_MD",
   "INTERNAL_AUDITOR",
@@ -13603,215 +20435,215 @@ function sendSafeServerError(res, error, fallbackMessage) {
 function validateUuidParam(paramName = "id") {
   return (req, res, next) => {
     const raw = req.params[paramName];
-    if (!uuidSchema.safeParse(raw).success) {
+    if (!uuidSchema2.safeParse(raw).success) {
       return res.status(400).json({ code: "INVALID_UUID", error: `Invalid identifier format for ${paramName}` });
     }
     return next();
   };
 }
-var officeCreateSchema = z2.object({
-  code: z2.string().trim().min(2).max(30),
-  nameLo: z2.string().trim().min(2).max(200),
-  nameEn: z2.string().trim().min(2).max(200),
-  provinceLo: z2.string().trim().min(2).max(120),
-  provinceEn: z2.string().trim().min(2).max(120),
-  addressLo: z2.string().trim().max(300).default(""),
-  addressEn: z2.string().trim().max(300).default(""),
-  roleSummaryLo: z2.string().trim().max(400).default(""),
-  roleSummaryEn: z2.string().trim().max(400).default("")
+var officeCreateSchema = z3.object({
+  code: z3.string().trim().min(2).max(30),
+  nameLo: z3.string().trim().min(2).max(200),
+  nameEn: z3.string().trim().min(2).max(200),
+  provinceLo: z3.string().trim().min(2).max(120),
+  provinceEn: z3.string().trim().min(2).max(120),
+  addressLo: z3.string().trim().max(300).default(""),
+  addressEn: z3.string().trim().max(300).default(""),
+  roleSummaryLo: z3.string().trim().max(400).default(""),
+  roleSummaryEn: z3.string().trim().max(400).default("")
 });
-var departmentCreateSchema = z2.object({
-  code: z2.string().trim().min(2).max(30),
-  nameLo: z2.string().trim().min(2).max(200),
-  nameEn: z2.string().trim().min(2).max(200),
-  focusLo: z2.string().trim().max(400).default(""),
-  focusEn: z2.string().trim().max(400).default(""),
-  headcountTarget: z2.coerce.number().int().min(1).max(500),
-  officeId: z2.string().uuid().nullable().optional()
+var departmentCreateSchema = z3.object({
+  code: z3.string().trim().min(2).max(30),
+  nameLo: z3.string().trim().min(2).max(200),
+  nameEn: z3.string().trim().min(2).max(200),
+  focusLo: z3.string().trim().max(400).default(""),
+  focusEn: z3.string().trim().max(400).default(""),
+  headcountTarget: z3.coerce.number().int().min(1).max(500),
+  officeId: z3.string().uuid().nullable().optional()
 });
-var employeeCreateSchema = z2.object({
-  employeeCode: z2.string().trim().min(3).max(30),
-  fullNameLo: z2.string().trim().min(2).max(160),
-  fullNameEn: z2.string().trim().min(2).max(160),
-  email: z2.string().trim().email(),
-  phone: z2.string().trim().max(40).default(""),
-  officeId: z2.string().uuid(),
-  departmentId: z2.string().uuid(),
-  positionLo: z2.string().trim().min(2).max(160),
-  positionEn: z2.string().trim().min(2).max(160),
-  employmentType: z2.enum(["FULL_TIME", "CONTRACT", "PROBATION"]).default("FULL_TIME"),
-  reportingManagerId: z2.string().uuid().nullable().optional(),
-  hireDate: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+var employeeCreateSchema = z3.object({
+  employeeCode: z3.string().trim().min(3).max(30),
+  fullNameLo: z3.string().trim().min(2).max(160),
+  fullNameEn: z3.string().trim().min(2).max(160),
+  email: z3.string().trim().email(),
+  phone: z3.string().trim().max(40).default(""),
+  officeId: z3.string().uuid(),
+  departmentId: z3.string().uuid(),
+  positionLo: z3.string().trim().min(2).max(160),
+  positionEn: z3.string().trim().min(2).max(160),
+  employmentType: z3.enum(["FULL_TIME", "CONTRACT", "PROBATION"]).default("FULL_TIME"),
+  reportingManagerId: z3.string().uuid().nullable().optional(),
+  hireDate: z3.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 });
-var employeeTransferSchema = z2.object({
-  officeId: z2.string().uuid(),
-  departmentId: z2.string().uuid(),
-  positionLo: z2.string().trim().min(2).max(160),
-  positionEn: z2.string().trim().min(2).max(160),
-  reportingManagerId: z2.string().uuid().nullable().optional(),
-  effectiveDate: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  reason: z2.string().trim().min(5).max(500)
+var employeeTransferSchema = z3.object({
+  officeId: z3.string().uuid(),
+  departmentId: z3.string().uuid(),
+  positionLo: z3.string().trim().min(2).max(160),
+  positionEn: z3.string().trim().min(2).max(160),
+  reportingManagerId: z3.string().uuid().nullable().optional(),
+  effectiveDate: z3.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  reason: z3.string().trim().min(5).max(500)
 });
-var workflowCreateSchema = z2.object({
-  officeId: z2.string().uuid(),
-  departmentId: z2.string().uuid(),
-  moduleCode: z2.enum(["HR_LEAVE", "PROCUREMENT_PR", "EXPENSE_CLAIM", "EMPLOYEE_TRANSFER", "FLY_ASH_DISPATCH"]),
-  titleLo: z2.string().trim().min(3).max(220),
-  titleEn: z2.string().trim().min(3).max(220),
-  description: z2.string().trim().max(1e3).default(""),
-  amountLak: z2.string().trim().nullable().optional(),
-  currentApproverRole: z2.enum(VALID_ROLE_CODES).default("DEPT_MANAGER")
+var workflowCreateSchema = z3.object({
+  officeId: z3.string().uuid(),
+  departmentId: z3.string().uuid(),
+  moduleCode: z3.enum(["HR_LEAVE", "PROCUREMENT_PR", "EXPENSE_CLAIM", "EMPLOYEE_TRANSFER", "FLY_ASH_DISPATCH"]),
+  titleLo: z3.string().trim().min(3).max(220),
+  titleEn: z3.string().trim().min(3).max(220),
+  description: z3.string().trim().max(1e3).default(""),
+  amountLak: z3.string().trim().nullable().optional(),
+  currentApproverRole: z3.enum(VALID_ROLE_CODES).default("DEPT_MANAGER")
 });
-var workflowTransitionSchema = z2.object({
-  action: z2.enum(["SUBMIT", "CLAIM_REVIEW", "APPROVE", "RETURN", "REJECT", "RESUBMIT", "CANCEL", "COMPLETE"]),
-  reason: z2.string().trim().max(500).optional()
+var workflowTransitionSchema = z3.object({
+  action: z3.enum(["SUBMIT", "CLAIM_REVIEW", "APPROVE", "RETURN", "REJECT", "RESUBMIT", "CANCEL", "COMPLETE"]),
+  reason: z3.string().trim().max(500).optional()
 });
-var userPreRegisterSchema = z2.object({
-  email: z2.string().trim().email().max(200),
-  displayName: z2.string().trim().min(2).max(160),
-  roleCode: z2.enum(VALID_ROLE_CODES),
-  officeId: z2.string().uuid().nullable(),
-  departmentId: z2.string().uuid().nullable()
+var userPreRegisterSchema = z3.object({
+  email: z3.string().trim().email().max(200),
+  displayName: z3.string().trim().min(2).max(160),
+  roleCode: z3.enum(VALID_ROLE_CODES),
+  officeId: z3.string().uuid().nullable(),
+  departmentId: z3.string().uuid().nullable()
 });
-var userRoleUpdateSchema = z2.object({
-  roleCode: z2.enum(VALID_ROLE_CODES),
-  officeId: z2.string().uuid().nullable(),
-  departmentId: z2.string().uuid().nullable(),
-  status: z2.enum(["ACTIVE", "INACTIVE"]).optional()
+var userRoleUpdateSchema = z3.object({
+  roleCode: z3.enum(VALID_ROLE_CODES),
+  officeId: z3.string().uuid().nullable(),
+  departmentId: z3.string().uuid().nullable(),
+  status: z3.enum(["ACTIVE", "INACTIVE"]).optional()
 });
-var mfaSetupSchema = z2.object({
-  currentTotpCode: z2.string().trim().regex(/^\d{6}$/).optional()
+var mfaSetupSchema = z3.object({
+  currentTotpCode: z3.string().trim().regex(/^\d{6}$/).optional()
 });
-var mfaVerifySchema = z2.object({
-  code: z2.string().trim().regex(/^\d{6}$/, "MFA code must be a 6-digit number")
+var mfaVerifySchema = z3.object({
+  code: z3.string().trim().regex(/^\d{6}$/, "MFA code must be a 6-digit number")
 });
-var mfaRecoverySchema = z2.object({
-  recoveryCode: z2.string().trim().min(10).max(40)
+var mfaRecoverySchema = z3.object({
+  recoveryCode: z3.string().trim().min(10).max(40)
 });
-var adminMfaResetSchema = z2.object({
-  reason: z2.string().trim().min(5).max(300).default("Administrator security reset")
+var adminMfaResetSchema = z3.object({
+  reason: z3.string().trim().min(5).max(300).default("Administrator security reset")
 });
-var orgSettingsSchema = z2.object({
-  nameLo: z2.string().trim().min(2).max(200),
-  nameEn: z2.string().trim().min(2).max(200),
-  defaultLanguage: z2.enum(["lo", "en"]),
-  secondaryLanguage: z2.enum(["lo", "en"]),
-  timezone: z2.string().trim().min(3).max(64),
-  currency: z2.enum(["LAK", "USD", "THB"]),
-  targetHeadcount: z2.coerce.number().int().min(1).max(1e4),
-  taxConfigJson: z2.object({
-    vatRatePercent: z2.coerce.number().min(0).max(50),
-    ssoEmployeePercent: z2.coerce.number().min(0).max(30),
-    ssoEmployerPercent: z2.coerce.number().min(0).max(30),
-    payrollCutoffDay: z2.coerce.number().int().min(1).max(31),
-    dateFormat: z2.string().trim().min(6).max(20),
-    workingHoursPerDay: z2.coerce.number().min(4).max(16),
-    pitBracketsLak: z2.array(
-      z2.object({
-        upToLak: z2.number().nullable(),
-        ratePercent: z2.number().min(0).max(60)
+var orgSettingsSchema = z3.object({
+  nameLo: z3.string().trim().min(2).max(200),
+  nameEn: z3.string().trim().min(2).max(200),
+  defaultLanguage: z3.enum(["lo", "en"]),
+  secondaryLanguage: z3.enum(["lo", "en"]),
+  timezone: z3.string().trim().min(3).max(64),
+  currency: z3.enum(["LAK", "USD", "THB"]),
+  targetHeadcount: z3.coerce.number().int().min(1).max(1e4),
+  taxConfigJson: z3.object({
+    vatRatePercent: z3.coerce.number().min(0).max(50),
+    ssoEmployeePercent: z3.coerce.number().min(0).max(30),
+    ssoEmployerPercent: z3.coerce.number().min(0).max(30),
+    payrollCutoffDay: z3.coerce.number().int().min(1).max(31),
+    dateFormat: z3.string().trim().min(6).max(20),
+    workingHoursPerDay: z3.coerce.number().min(4).max(16),
+    pitBracketsLak: z3.array(
+      z3.object({
+        upToLak: z3.number().nullable(),
+        ratePercent: z3.number().min(0).max(60)
       })
     )
   })
 });
-var correspondenceCreateSchema = z2.object({
-  officeId: z2.string().uuid(),
-  departmentId: z2.string().uuid(),
-  direction: z2.enum(["INCOMING", "OUTGOING"]),
-  subjectLo: z2.string().trim().min(3).max(260),
-  subjectEn: z2.string().trim().min(3).max(260),
-  senderOrg: z2.string().trim().min(2).max(200),
-  recipientOrg: z2.string().trim().min(2).max(200),
-  referenceNo: z2.string().trim().max(80).default(""),
-  priority: z2.enum(["NORMAL", "URGENT", "CONFIDENTIAL"]).default("NORMAL"),
-  documentDate: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  dueDate: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
-  assignedToName: z2.string().trim().max(160).default(""),
-  summary: z2.string().trim().max(1500).default("")
+var correspondenceCreateSchema = z3.object({
+  officeId: z3.string().uuid(),
+  departmentId: z3.string().uuid(),
+  direction: z3.enum(["INCOMING", "OUTGOING"]),
+  subjectLo: z3.string().trim().min(3).max(260),
+  subjectEn: z3.string().trim().min(3).max(260),
+  senderOrg: z3.string().trim().min(2).max(200),
+  recipientOrg: z3.string().trim().min(2).max(200),
+  referenceNo: z3.string().trim().max(80).default(""),
+  priority: z3.enum(["NORMAL", "URGENT", "CONFIDENTIAL"]).default("NORMAL"),
+  documentDate: z3.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  dueDate: z3.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  assignedToName: z3.string().trim().max(160).default(""),
+  summary: z3.string().trim().max(1500).default("")
 });
-var correspondenceStatusSchema = z2.object({
-  status: z2.enum(["REGISTERED", "IN_REVIEW", "DISPATCHED", "ARCHIVED"])
+var correspondenceStatusSchema = z3.object({
+  status: z3.enum(["REGISTERED", "IN_REVIEW", "DISPATCHED", "ARCHIVED"])
 });
-var vaultDocCreateSchema = z2.object({
-  officeId: z2.string().uuid(),
-  departmentId: z2.string().uuid(),
-  titleLo: z2.string().trim().min(3).max(240),
-  titleEn: z2.string().trim().min(3).max(240),
-  category: z2.enum(["POLICY", "CONTRACT", "FINANCE", "HR", "OPERATIONS", "AUDIT"]).default("POLICY"),
-  classification: z2.enum(["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"]).default("INTERNAL"),
-  fileName: z2.string().trim().min(3).max(220),
-  mimeType: z2.string().trim().min(3).max(120).default("application/pdf"),
-  fileSizeBytes: z2.coerce.number().int().min(0).max(2e8).default(0),
-  description: z2.string().trim().max(1500).default(""),
-  retentionUntil: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional()
+var vaultDocCreateSchema = z3.object({
+  officeId: z3.string().uuid(),
+  departmentId: z3.string().uuid(),
+  titleLo: z3.string().trim().min(3).max(240),
+  titleEn: z3.string().trim().min(3).max(240),
+  category: z3.enum(["POLICY", "CONTRACT", "FINANCE", "HR", "OPERATIONS", "AUDIT"]).default("POLICY"),
+  classification: z3.enum(["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"]).default("INTERNAL"),
+  fileName: z3.string().trim().min(3).max(220),
+  mimeType: z3.string().trim().min(3).max(120).default("application/pdf"),
+  fileSizeBytes: z3.coerce.number().int().min(0).max(2e8).default(0),
+  description: z3.string().trim().max(1500).default(""),
+  retentionUntil: z3.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional()
 });
-var vaultUploadMetaSchema = z2.object({
-  officeId: z2.string().uuid(),
-  departmentId: z2.string().uuid(),
-  titleLo: z2.string().trim().min(3).max(240),
-  titleEn: z2.string().trim().min(3).max(240),
-  category: z2.enum(["POLICY", "CONTRACT", "FINANCE", "HR", "OPERATIONS", "AUDIT"]).default("POLICY"),
-  classification: z2.enum(["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"]).default("INTERNAL"),
-  description: z2.string().trim().max(1500).default(""),
-  retentionUntil: z2.string().trim().optional().transform((v) => v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null)
+var vaultUploadMetaSchema = z3.object({
+  officeId: z3.string().uuid(),
+  departmentId: z3.string().uuid(),
+  titleLo: z3.string().trim().min(3).max(240),
+  titleEn: z3.string().trim().min(3).max(240),
+  category: z3.enum(["POLICY", "CONTRACT", "FINANCE", "HR", "OPERATIONS", "AUDIT"]).default("POLICY"),
+  classification: z3.enum(["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"]).default("INTERNAL"),
+  description: z3.string().trim().max(1500).default(""),
+  retentionUntil: z3.string().trim().optional().transform((v) => v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null)
 });
-var vaultDocUpdateSchema = z2.object({
-  classification: z2.enum(["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"]).optional(),
-  description: z2.string().trim().max(1500).optional(),
-  retentionUntil: z2.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
-  status: z2.enum(["ACTIVE", "ARCHIVED"]).optional()
+var vaultDocUpdateSchema = z3.object({
+  classification: z3.enum(["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"]).optional(),
+  description: z3.string().trim().max(1500).optional(),
+  retentionUntil: z3.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  status: z3.enum(["ACTIVE", "ARCHIVED"]).optional()
 });
-var vaultDownloadTokenSchema = z2.object({
-  disposition: z2.enum(["attachment", "inline"]).default("attachment"),
-  versionNumber: z2.coerce.number().int().min(1).optional()
+var vaultDownloadTokenSchema = z3.object({
+  disposition: z3.enum(["attachment", "inline"]).default("attachment"),
+  versionNumber: z3.coerce.number().int().min(1).optional()
 });
-var vaultQuarantineSchema = z2.object({
-  quarantine: z2.boolean(),
-  reason: z2.string().trim().min(3).max(400).default("Security review quarantine")
+var vaultQuarantineSchema = z3.object({
+  quarantine: z3.boolean(),
+  reason: z3.string().trim().min(3).max(400).default("Security review quarantine")
 });
-var safeUrlSchema = z2.string().trim().max(400).refine(
+var safeUrlSchema = z3.string().trim().max(400).refine(
   (val) => val === "" || /^https:\/\//i.test(val),
   "Meeting URL must be empty or use https://"
 );
-var meetingActionItemSchema = z2.object({
-  id: z2.string().trim().min(1).max(80),
-  task: z2.string().trim().min(2).max(300),
-  owner: z2.string().trim().min(1).max(140),
-  dueDate: z2.string().trim().max(20).default(""),
-  done: z2.boolean().default(false)
+var meetingActionItemSchema = z3.object({
+  id: z3.string().trim().min(1).max(80),
+  task: z3.string().trim().min(2).max(300),
+  owner: z3.string().trim().min(1).max(140),
+  dueDate: z3.string().trim().max(20).default(""),
+  done: z3.boolean().default(false)
 });
-var meetingCreateSchema = z2.object({
-  officeId: z2.string().uuid(),
-  departmentId: z2.string().uuid(),
-  titleLo: z2.string().trim().min(3).max(240),
-  titleEn: z2.string().trim().min(3).max(240),
-  meetingType: z2.enum(["EXECUTIVE", "DEPARTMENT", "PROJECT", "AUDIT", "OPERATIONS"]).default("DEPARTMENT"),
-  scheduledStart: z2.string().trim().min(10).max(40),
-  scheduledEnd: z2.string().trim().min(10).max(40),
-  location: z2.string().trim().min(2).max(200),
+var meetingCreateSchema = z3.object({
+  officeId: z3.string().uuid(),
+  departmentId: z3.string().uuid(),
+  titleLo: z3.string().trim().min(3).max(240),
+  titleEn: z3.string().trim().min(3).max(240),
+  meetingType: z3.enum(["EXECUTIVE", "DEPARTMENT", "PROJECT", "AUDIT", "OPERATIONS"]).default("DEPARTMENT"),
+  scheduledStart: z3.string().trim().min(10).max(40),
+  scheduledEnd: z3.string().trim().min(10).max(40),
+  location: z3.string().trim().min(2).max(200),
   meetingUrl: safeUrlSchema.default(""),
-  chairpersonName: z2.string().trim().min(2).max(160),
-  attendeesText: z2.string().trim().max(600).default(""),
-  agenda: z2.string().trim().max(2e3).default(""),
-  minutes: z2.string().trim().max(4e3).default(""),
-  actionItemsJson: z2.array(meetingActionItemSchema).max(50).default([])
+  chairpersonName: z3.string().trim().min(2).max(160),
+  attendeesText: z3.string().trim().max(600).default(""),
+  agenda: z3.string().trim().max(2e3).default(""),
+  minutes: z3.string().trim().max(4e3).default(""),
+  actionItemsJson: z3.array(meetingActionItemSchema).max(50).default([])
 });
-var meetingUpdateSchema = z2.object({
-  status: z2.enum(["SCHEDULED", "IN_PROGRESS", "COMPLETED", "CANCELLED"]).optional(),
-  agenda: z2.string().trim().max(2e3).optional(),
-  minutes: z2.string().trim().max(4e3).optional(),
-  actionItemsJson: z2.array(meetingActionItemSchema).max(50).optional()
+var meetingUpdateSchema = z3.object({
+  status: z3.enum(["SCHEDULED", "IN_PROGRESS", "COMPLETED", "CANCELLED"]).optional(),
+  agenda: z3.string().trim().max(2e3).optional(),
+  minutes: z3.string().trim().max(4e3).optional(),
+  actionItemsJson: z3.array(meetingActionItemSchema).max(50).optional()
 });
-var notificationCreateSchema = z2.object({
-  departmentId: z2.string().uuid().nullable().optional(),
-  officeId: z2.string().uuid().nullable().optional(),
-  category: z2.enum(["WORKFLOW", "CORRESPONDENCE", "DOCUMENT", "MEETING", "SECURITY", "SYSTEM"]).default("SYSTEM"),
-  severity: z2.enum(["INFO", "WARNING", "URGENT"]).default("INFO"),
-  titleLo: z2.string().trim().min(3).max(200),
-  titleEn: z2.string().trim().min(3).max(200),
-  messageLo: z2.string().trim().min(3).max(1e3),
-  messageEn: z2.string().trim().min(3).max(1e3),
-  targetRoute: z2.string().trim().min(2).max(60).default("notifications")
+var notificationCreateSchema = z3.object({
+  departmentId: z3.string().uuid().nullable().optional(),
+  officeId: z3.string().uuid().nullable().optional(),
+  category: z3.enum(["WORKFLOW", "CORRESPONDENCE", "DOCUMENT", "MEETING", "SECURITY", "SYSTEM"]).default("SYSTEM"),
+  severity: z3.enum(["INFO", "WARNING", "URGENT"]).default("INFO"),
+  titleLo: z3.string().trim().min(3).max(200),
+  titleEn: z3.string().trim().min(3).max(200),
+  messageLo: z3.string().trim().min(3).max(1e3),
+  messageEn: z3.string().trim().min(3).max(1e3),
+  targetRoute: z3.string().trim().min(2).max(60).default("notifications")
 });
 async function startServer() {
   const startupSecurity = assertStartupSecurityConfig();
@@ -13821,13 +20653,13 @@ async function startServer() {
       `[LHSE V3.2 Security] Non-production startup (${startupSecurity.environment}): ${startupSecurity.warnings.length} production readiness warning(s).`
     );
   }
-  const app = express2();
+  const app = express3();
   const port = Number(process.env.PORT) || 3e3;
   app.set("trust proxy", 1);
   app.disable("x-powered-by");
   app.use(attachCorrelationId);
   app.use(
-    express2.json({
+    express3.json({
       limit: "1mb",
       verify: (req, _res, buf) => {
         req.rawBody = Buffer.from(buf);
@@ -13876,29 +20708,80 @@ async function startServer() {
     return next();
   });
   app.get("/api/health", (_req, res) => {
-    const featureGates = getFeatureGateSnapshot();
-    const dbTransport = getDatabaseTransportStatus();
     res.json({
       ok: true,
       service: "lhse-smart-e-office",
-      phase: "3.2",
-      environment: featureGates.appEnv,
-      startupConfigValid: startupSecurity.valid,
-      featureGates,
-      security: {
-        revocation: getFirebaseRevocationPolicySummary(),
-        encryption: getEncryptionKeyConfigurationStatus(),
-        vault: getVaultInfrastructureStatus(),
-        databaseTransport: {
-          mode: dbTransport.mode,
-          approvedForProduction: dbTransport.approvedForProduction,
-          tlsEnabled: dbTransport.tlsEnabled,
-          certificateVerificationEnforced: dbTransport.certificateVerificationEnforced,
-          status: dbTransport.status
-        }
-      }
+      version: "4.0.0-staging",
+      phase: "4.0",
+      status: "LIVE",
+      timestamp: (/* @__PURE__ */ new Date()).toISOString()
     });
   });
+  app.get("/api/ready", async (_req, res) => {
+    const featureGates = getFeatureGateSnapshot();
+    const dbTransport = getDatabaseTransportStatus();
+    const dbConnectivity = await probeDatabaseConnectivity();
+    const ready = startupSecurity.valid && dbConnectivity.connected;
+    res.status(ready ? 200 : 503).json({
+      ok: ready,
+      ready,
+      status: ready ? "READY" : "NOT_READY",
+      service: "lhse-smart-e-office",
+      version: "4.0.0-staging",
+      phase: "4.0",
+      environment: featureGates.appEnv,
+      startupConfigValid: startupSecurity.valid,
+      databaseConnectivity: {
+        connected: dbConnectivity.connected,
+        latencyMs: dbConnectivity.latencyMs,
+        status: dbConnectivity.status
+      },
+      databaseTransport: {
+        mode: dbTransport.mode,
+        approvedForProduction: dbTransport.approvedForProduction,
+        status: dbTransport.status
+      },
+      checkedAt: dbConnectivity.checkedAt
+    });
+  });
+  app.get(
+    "/api/security/release-approvals",
+    requireAuth,
+    requireRoles(AUDIT_READ_ROLES, { allowAuditorRead: true }),
+    async (_req, res) => {
+      try {
+        return res.json(await listReleaseApprovals(50));
+      } catch (error) {
+        return sendSafeServerError(res, error, "Failed to load release approvals");
+      }
+    }
+  );
+  app.post(
+    "/api/security/release-approvals",
+    requireAuth,
+    requireRoles(["EXECUTIVE_MD", "SUPER_ADMIN"]),
+    requireStepUpMfa("recording a formal versioned release approval sign-off"),
+    async (req, res) => {
+      const schema = z3.object({
+        phaseCode: z3.enum(["PHASE2_UAT", "PHASE3_PART_A", "PHASE3_UAT", "PHASE4_STAGING_UAT"]),
+        appVersion: z3.string().trim().min(3).max(40),
+        environment: z3.enum(["development", "staging", "production"]),
+        approvalType: z3.string().trim().min(3).max(40).default("OWNER_SIGN_OFF"),
+        notes: z3.string().trim().min(5).max(800),
+        evidenceHash: z3.string().trim().max(128).optional()
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: "Invalid release approval payload", details: parsed.error.flatten() });
+      }
+      try {
+        const created = await createReleaseApproval(req.dbUser, parsed.data);
+        return res.status(201).json(created);
+      } catch (error) {
+        return sendSafeServerError(res, error, "Failed to record release approval");
+      }
+    }
+  );
   app.get(
     "/api/security/status",
     requireAuth,
@@ -13906,13 +20789,24 @@ async function startServer() {
     async (_req, res) => {
       try {
         const checkedAt = (/* @__PURE__ */ new Date()).toISOString();
-        const [vaultLive, kmsLive, auditRoleLive, revocationLive, zktecoDevices, zktecoAgentsList] = await Promise.all([
+        const [
+          vaultLive,
+          kmsLive,
+          auditRoleLive,
+          revocationLive,
+          dbLive,
+          zktecoDevices,
+          zktecoAgentsList,
+          releaseApprovalRows
+        ] = await Promise.all([
           checkVaultInfrastructureLive(),
           verifyKmsConnectivity(),
           inspectAuditDbRoleSeparation(),
           verifyFirebaseRevocationCapability(),
+          probeDatabaseConnectivity(),
           listAttendanceDevices().catch(() => []),
-          listZktecoAgents().catch(() => [])
+          listZktecoAgents().catch(() => []),
+          listReleaseApprovals(20).catch(() => [])
         ]);
         const encCfg = getEncryptionKeyConfigurationStatus();
         const revocation = getFirebaseRevocationPolicySummary();
@@ -13956,7 +20850,7 @@ async function startServer() {
             titleLo: "Cloud KMS & \u0E81\u0EB2\u0E99\u0EC1\u0E8D\u0E81\u0E81\u0EB0\u0EC1\u0E88 7 \u0EC2\u0E94\u0EC0\u0EA1\u0E99 (MFA \xB7 HR Private \xB7 ZKTeco \xB7 Vault \xB7 Download \xB7 Session \xB7 Audit)",
             titleEn: "Google Cloud KMS Envelope Wrapping & 7-Domain Key Separation",
             status: kmsItemStatus,
-            detail: `${kmsLive.detail} | Call-sites wired: MFA, HR Private Profile (hr_private), ZKTeco Agent Secret (zkteco_agent), Vault Binary. Domain keys configured: ${encCfg.domains.filter((d) => d.configured).length}/${encCfg.domains.length}.`,
+            detail: `${kmsLive.detail} | Call-sites wired: MFA, HR Private, Supplier Bank, ZKTeco Agent Secret, Vault Binary. Domain keys configured: ${encCfg.domains.filter((d) => d.configured).length}/${encCfg.domains.length}.`,
             checkedAt,
             evidence: {
               kmsConfigured: kmsLive.configured,
@@ -13986,16 +20880,18 @@ async function startServer() {
           {
             id: "database-transport-security",
             category: "DB_TRANSPORT",
-            titleLo: "\u0E84\u0EA7\u0EB2\u0EA1\u0E9B\u0EAD\u0E94\u0EC4\u0E9E\u0E81\u0EB2\u0E99\u0EC0\u0E8A\u0EB7\u0EC8\u0EAD\u0EA1\u0E95\u0ECD\u0EC8 PostgreSQL (Cloud SQL Socket / Auth Proxy / Verified TLS)",
-            titleEn: "PostgreSQL Transport Security (Cloud SQL Socket / Auth Proxy / Verified TLS)",
-            status: dbTransportStatus,
-            detail: dbTransport.detail,
+            titleLo: "\u0E84\u0EA7\u0EB2\u0EA1\u0E9B\u0EAD\u0E94\u0EC4\u0E9E\u0E81\u0EB2\u0E99\u0EC0\u0E8A\u0EB7\u0EC8\u0EAD\u0EA1\u0E95\u0ECD\u0EC8 PostgreSQL (Config Transport vs Live SELECT 1)",
+            titleEn: "PostgreSQL Transport Security & Live Connectivity Probe",
+            status: dbLive.connected ? dbTransportStatus : "FAILED",
+            detail: `Config transport: ${dbTransport.detail} | Live probe: ${dbLive.detail}`,
             checkedAt,
             evidence: {
               mode: dbTransport.mode,
               tlsEnabled: dbTransport.tlsEnabled,
               rejectUnauthorized: dbTransport.certificateVerificationEnforced,
-              approvedForProduction: dbTransport.approvedForProduction
+              approvedForProduction: dbTransport.approvedForProduction,
+              liveConnected: dbLive.connected,
+              liveLatencyMs: dbLive.latencyMs
             }
           },
           {
@@ -14042,47 +20938,42 @@ async function startServer() {
             checkedAt
           },
           {
-            id: "phase3-feature-gates",
+            id: "phase4-feature-gates",
             category: "FEATURE_GATE",
-            titleLo: "Server-Side Phase 3 Feature Gates (HRM \xB7 Payroll \xB7 ZKTeco)",
-            titleEn: "Server-Side Phase 3 Feature Gates & Fail-Closed Production Guard",
+            titleLo: "Server-Side Phase 3 & Phase 4 ERP Feature Gates",
+            titleEn: "Server-Side Phase 3 & Phase 4 ERP Fail-Closed Feature Gates",
             status: "VERIFIED",
-            detail: `APP_ENV=${featureGates.appEnv} \xB7 HRM=${featureGates.gates.hrm.status} \xB7 PAYROLL=${featureGates.gates.payroll.status} \xB7 ZKTECO_AGENT=${featureGates.gates.zkteco_agent.status}. Production fails closed until PHASE2_UAT_APPROVED=true & PHASE3_UAT_APPROVED=true.`,
+            detail: `APP_ENV=${featureGates.appEnv} \xB7 ACCOUNTING=${featureGates.gates.accounting.status} \xB7 FINANCE=${featureGates.gates.finance.status} \xB7 BUDGET=${featureGates.gates.budget.status} \xB7 CRM=${featureGates.gates.crm.status} \xB7 PROCUREMENT=${featureGates.gates.procurement.status} \xB7 INVENTORY=${featureGates.gates.inventory.status}. Production fails closed until PHASE4_UAT_APPROVED=true.`,
             checkedAt,
             evidence: {
               appEnv: featureGates.appEnv,
-              hrm: featureGates.gates.hrm.status,
-              payroll: featureGates.gates.payroll.status,
-              zktecoAgent: featureGates.gates.zkteco_agent.status
+              accounting: featureGates.gates.accounting.status,
+              finance: featureGates.gates.finance.status,
+              budget: featureGates.gates.budget.status,
+              crm: featureGates.gates.crm.status,
+              procurement: featureGates.gates.procurement.status,
+              inventory: featureGates.gates.inventory.status
             }
           },
           {
-            id: "phase2-owner-uat",
+            id: "phase4-staging-uat",
             category: "UAT_GATE",
-            titleLo: "\u0E81\u0EB2\u0E99\u0EA2\u0EB7\u0E99\u0EA2\u0EB1\u0E99 UAT \u0EC4\u0EA5\u0E8D\u0EB0 2 \u0EC2\u0E94\u0E8D\u0EC0\u0E88\u0EBB\u0EC9\u0EB2\u0E82\u0EAD\u0E87\u0EA5\u0EB0\u0E9A\u0EBB\u0E9A (Live Google OAuth)",
-            titleEn: "Phase 2 Owner Live Google OAuth UAT Gate",
-            status: featureGates.phase2UatApproved ? "VERIFIED" : "PARTIAL",
-            detail: featureGates.phase2UatApproved ? "APPROVED \u2014 Phase 2 Owner Live Google OAuth UAT sign-off enabled." : "PENDING \u2014 Requires human sign-in verification with real Google OAuth account and MFA authenticator.",
-            checkedAt
-          },
-          {
-            id: "phase3-staging-uat",
-            category: "UAT_GATE",
-            titleLo: "\u0E81\u0EB2\u0E99\u0E97\u0EBB\u0E94\u0EAA\u0EAD\u0E9A UAT \u0EC4\u0EA5\u0E8D\u0EB0 3 HRM & Payroll (Staging)",
-            titleEn: "Phase 3 HRM, Attendance & Payroll Final UAT Gate",
-            status: featureGates.phase3UatApproved ? "VERIFIED" : "IMPLEMENTED",
-            detail: featureGates.phase3UatApproved ? "APPROVED \u2014 Phase 3 Final UAT sign-off enabled." : "PENDING \u2014 V3.2 release security hardening complete in staging; awaiting Owner Part A review and Phase 3 UAT sign-off before Phase 4.",
+            titleLo: "\u0E81\u0EB2\u0E99\u0E97\u0EBB\u0E94\u0EAA\u0EAD\u0E9A UAT \u0EC4\u0EA5\u0E8D\u0EB0 4 Enterprise ERP (Staging Gate)",
+            titleEn: "Phase 4 Enterprise ERP Staging UAT Gate",
+            status: featureGates.phase4UatApproved ? "VERIFIED" : "IMPLEMENTED",
+            detail: featureGates.phase4UatApproved ? "APPROVED \u2014 Phase 4 ERP UAT sign-off enabled." : "PENDING \u2014 Phase 4 Enterprise ERP complete in staging; awaiting Owner Phase 4 Staging UAT sign-off (production remains blocked).",
             checkedAt
           }
         ];
-        const overallProductionReady = vaultLive.gcsConnected && vaultLive.externalAvConnected && kmsLive.roundTripVerified && encCfg.allProductionDomainsConfigured && revocationLive.iamRevocationVerified && dbTransport.approvedForProduction && auditRoleLive.trueDbImmutabilityEnforced && featureGates.phase2UatApproved && featureGates.phase3UatApproved;
+        const overallProductionReady = dbLive.connected && vaultLive.gcsConnected && vaultLive.externalAvConnected && kmsLive.roundTripVerified && encCfg.allProductionDomainsConfigured && revocationLive.iamRevocationVerified && dbTransport.approvedForProduction && auditRoleLive.trueDbImmutabilityEnforced && featureGates.phase2UatApproved && featureGates.phase3UatApproved && featureGates.phase4UatApproved;
         const snapshot = {
-          version: "3.2.0-staging",
+          version: "4.0.0-staging",
           environment: featureGates.appEnv,
           checkedAt,
           overallProductionReady,
           phase2OwnerUatStatus: featureGates.phase2UatApproved ? "APPROVED" : "PENDING",
           phase3StagingUatStatus: featureGates.phase3UatApproved ? "APPROVED" : "PENDING",
+          phase4StagingUatStatus: featureGates.phase4UatApproved ? "APPROVED" : "PENDING",
           items,
           featureGates,
           databaseTransport: {
@@ -14093,6 +20984,24 @@ async function startServer() {
             status: dbTransportStatus,
             detail: dbTransport.detail
           },
+          databaseConnectivity: {
+            connected: dbLive.connected,
+            latencyMs: dbLive.latencyMs,
+            checkedAt: dbLive.checkedAt,
+            status: dbLive.status,
+            detail: dbLive.detail
+          },
+          releaseApprovals: releaseApprovalRows.map((r) => ({
+            id: r.id,
+            phaseCode: r.phaseCode,
+            appVersion: r.appVersion,
+            environment: r.environment,
+            approvalType: r.approvalType,
+            approvedByEmail: r.approvedByEmail,
+            approvedAt: r.approvedAt instanceof Date ? r.approvedAt.toISOString() : String(r.approvedAt),
+            notes: r.notes,
+            status: r.status
+          })),
           auditDbRole: {
             runtimeRole: auditRoleLive.runtimeRole,
             expectedRuntimeRole: auditRoleLive.expectedRuntimeRole,
@@ -14996,7 +21905,7 @@ async function startServer() {
         });
       }
       try {
-        const docId = crypto9.randomUUID();
+        const docId = crypto12.randomUUID();
         const stored = await storeEncryptedPrivateBlob({
           organizationId: actor.organizationId,
           documentId: docId,
@@ -15617,6 +22526,7 @@ async function startServer() {
     }
   );
   app.use("/api/hrm", hrmRouter);
+  app.use("/api/erp", erpRouter);
   app.use("/api", (_req, res) => {
     res.status(404).json({ code: "API_NOT_FOUND", error: "API endpoint not found" });
   });
@@ -15634,13 +22544,13 @@ async function startServer() {
       path4.resolve(process.cwd(), "dist")
     ];
     const distPath = candidateDistPaths.find((candidate) => fs4.existsSync(candidate)) ?? candidateDistPaths[0];
-    app.use(express2.static(distPath));
+    app.use(express3.static(distPath));
     app.get("*", (_req, res) => {
       res.sendFile(path4.join(distPath, "index.html"));
     });
   }
   app.listen(port, "0.0.0.0", () => {
-    console.log(`LHSE Smart E-Office V3.2 server listening on http://0.0.0.0:${port} (env=${startupSecurity.environment})`);
+    console.log(`LHSE Smart E-Office V4.0 server listening on http://0.0.0.0:${port} (env=${startupSecurity.environment})`);
   });
 }
 startServer().catch((err) => {

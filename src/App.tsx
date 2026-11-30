@@ -19,7 +19,9 @@ import { DashboardPayload } from './phase1/types';
 import {
   ENTERPRISE_SIDEBAR_GROUPS,
   EnterpriseRoute,
+  ROUTE_PATH_MAP,
   findRouteMeta,
+  resolvePathToRoute,
 } from './config/navigation';
 import { LoginPortal } from './components/phase1/LoginPortal';
 import { DashboardPage } from './components/phase1/DashboardPage';
@@ -46,6 +48,14 @@ import { HrmLeaveOtPage } from './components/phase3/HrmLeaveOtPage';
 import { HrmPayrollPage } from './components/phase3/HrmPayrollPage';
 import { HrmTalentWelfarePage } from './components/phase3/HrmTalentWelfarePage';
 import { HrmReportsPage } from './components/phase3/HrmReportsPage';
+import { FinanceDashboardPage } from './components/phase4/FinanceDashboardPage';
+import { AccountingLedgerPage } from './components/phase4/AccountingLedgerPage';
+import { TreasuryBudgetPage } from './components/phase4/TreasuryBudgetPage';
+import { ArApPage } from './components/phase4/ArApPage';
+import { CrmSalesPage } from './components/phase4/CrmSalesPage';
+import { ProcurementSuppliersPage } from './components/phase4/ProcurementSuppliersPage';
+import { InventoryWarehousePage } from './components/phase4/InventoryWarehousePage';
+import { FinancialReportsPage } from './components/phase4/FinancialReportsPage';
 
 const MOBILE_SHORTCUT_ITEMS: Array<{
   route: EnterpriseRoute;
@@ -75,14 +85,20 @@ function EnterpriseShell() {
     refreshProfile,
   } = useAuth();
 
+  const initialResolved = useMemo(() => resolvePathToRoute(window.location.pathname), []);
   const [lang, setLang] = useState<Language>('lo');
   const [darkMode, setDarkMode] = useState(false);
-  const [activeRoute, setActiveRoute] = useState<EnterpriseRoute>('dashboard');
+  const [activeRoute, setActiveRoute] = useState<EnterpriseRoute>(initialResolved.route);
+  const [selectedJournalId, setSelectedJournalId] = useState<string | null>(initialResolved.journalId ?? null);
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(initialResolved.customerId ?? null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [sidebarFilter, setSidebarFilter] = useState('');
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({
     g01: true,
     g02: true,
+    g03: true,
+    g04: true,
+    g06: true,
     g09: true,
     g10: true,
     g11: true,
@@ -147,8 +163,25 @@ function EnterpriseShell() {
     }
   }, [mode, refreshWorkspaceData]);
 
+  useEffect(() => {
+    const onPopState = () => {
+      const resolved = resolvePathToRoute(window.location.pathname);
+      setActiveRoute(resolved.route);
+      setSelectedJournalId(resolved.journalId ?? null);
+      setSelectedCustomerId(resolved.customerId ?? null);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
   const navigateTo = useCallback((route: EnterpriseRoute) => {
     setActiveRoute(route);
+    setSelectedJournalId(null);
+    setSelectedCustomerId(null);
+    const mappedPath = ROUTE_PATH_MAP[route];
+    if (mappedPath && window.location.pathname !== mappedPath) {
+      window.history.pushState({}, '', mappedPath);
+    }
     const meta = findRouteMeta(route);
     setExpandedGroups((prev) => ({ ...prev, [meta.group.id]: true }));
     setMobileMenuOpen(false);
@@ -768,6 +801,144 @@ function EnterpriseShell() {
               initialDocId={archDocId}
               initialModulesQuery={archModulesQuery}
               initialSchemaQuery={archSchemaQuery}
+            />
+          )}
+          {/* PHASE 4 ENTERPRISE ERP WORKSPACES */}
+          {activeRoute === 'erp-finance-dashboard' && (
+            <FinanceDashboardPage lang={lang} api={api} onNavigate={navigateTo} />
+          )}
+          {(activeRoute === 'erp-accounts' ||
+            activeRoute === 'erp-journals' ||
+            activeRoute === 'erp-general-ledger' ||
+            activeRoute === 'erp-periods') && (
+            <AccountingLedgerPage
+              lang={lang}
+              initialTab={
+                activeRoute === 'erp-accounts'
+                  ? 'accounts'
+                  : activeRoute === 'erp-general-ledger'
+                    ? 'general-ledger'
+                    : activeRoute === 'erp-periods'
+                      ? 'periods'
+                      : 'journals'
+              }
+              selectedJournalId={selectedJournalId}
+              api={api}
+              onOpenMfa={() => setMfaModalOpen(true)}
+              onSelectJournal={(id) => {
+                setSelectedJournalId(id);
+                if (id) window.history.pushState({}, '', `/finance/journals/${id}`);
+              }}
+            />
+          )}
+          {(activeRoute === 'erp-banks' ||
+            activeRoute === 'erp-payments' ||
+            activeRoute === 'erp-budgets') && (
+            <TreasuryBudgetPage
+              lang={lang}
+              initialTab={
+                activeRoute === 'erp-payments'
+                  ? 'payments'
+                  : activeRoute === 'erp-budgets'
+                    ? 'budgets'
+                    : 'banks'
+              }
+              offices={offices}
+              departments={departments}
+              api={api}
+              onOpenMfa={() => setMfaModalOpen(true)}
+            />
+          )}
+          {(activeRoute === 'erp-receivables' ||
+            activeRoute === 'erp-payables' ||
+            activeRoute === 'erp-sales-invoices') && (
+            <ArApPage
+              lang={lang}
+              initialTab={activeRoute === 'erp-payables' ? 'payables' : 'receivables'}
+              api={api}
+            />
+          )}
+          {(activeRoute === 'erp-customers' ||
+            activeRoute === 'erp-prospects' ||
+            activeRoute === 'erp-opportunities' ||
+            activeRoute === 'erp-activities' ||
+            activeRoute === 'erp-quotations' ||
+            activeRoute === 'erp-sales-orders') && (
+            <CrmSalesPage
+              lang={lang}
+              initialTab={
+                activeRoute === 'erp-prospects'
+                  ? 'prospects'
+                  : activeRoute === 'erp-opportunities'
+                    ? 'opportunities'
+                    : activeRoute === 'erp-activities'
+                      ? 'activities'
+                      : activeRoute === 'erp-quotations'
+                        ? 'quotations'
+                        : activeRoute === 'erp-sales-orders'
+                          ? 'orders'
+                          : 'customers'
+              }
+              selectedCustomerId={selectedCustomerId}
+              api={api}
+              onSelectCustomer={(id) => {
+                setSelectedCustomerId(id);
+                if (id) window.history.pushState({}, '', `/crm/customers/${id}`);
+              }}
+            />
+          )}
+          {(activeRoute === 'erp-pr' ||
+            activeRoute === 'erp-rfq' ||
+            activeRoute === 'erp-po' ||
+            activeRoute === 'erp-grn' ||
+            activeRoute === 'erp-suppliers') && (
+            <ProcurementSuppliersPage
+              lang={lang}
+              initialTab={
+                activeRoute === 'erp-rfq'
+                  ? 'rfq'
+                  : activeRoute === 'erp-po'
+                    ? 'orders'
+                    : activeRoute === 'erp-grn'
+                      ? 'receipts'
+                      : activeRoute === 'erp-suppliers'
+                        ? 'suppliers'
+                        : 'requests'
+              }
+              api={api}
+              onOpenMfa={() => setMfaModalOpen(true)}
+            />
+          )}
+          {(activeRoute === 'erp-products' ||
+            activeRoute === 'erp-warehouses' ||
+            activeRoute === 'erp-movements' ||
+            activeRoute === 'erp-transfers' ||
+            activeRoute === 'erp-counts') && (
+            <InventoryWarehousePage
+              lang={lang}
+              initialTab={
+                activeRoute === 'erp-products'
+                  ? 'products'
+                  : activeRoute === 'erp-movements'
+                    ? 'movements'
+                    : activeRoute === 'erp-transfers'
+                      ? 'transfers'
+                      : activeRoute === 'erp-counts'
+                        ? 'counts'
+                        : 'warehouses'
+              }
+              offices={offices}
+              api={api}
+              onOpenMfa={() => setMfaModalOpen(true)}
+            />
+          )}
+          {(activeRoute === 'erp-reports' || activeRoute === 'erp-inventory-reports') && (
+            <FinancialReportsPage
+              lang={lang}
+              initialReport={activeRoute === 'erp-inventory-reports' ? 'INVENTORY_VALUATION' : 'TRIAL_BALANCE'}
+              offices={offices}
+              departments={departments}
+              api={api}
             />
           )}
           {(activeRoute === 'mod-finance' ||

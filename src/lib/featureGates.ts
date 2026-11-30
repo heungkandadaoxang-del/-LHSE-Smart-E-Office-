@@ -18,14 +18,26 @@ import { resolveSecurityEnvironment, ValidatedAppEnvironment } from './securityC
 
 export type AppEnvironment = ValidatedAppEnvironment;
 export type Phase3FeatureKey = 'hrm' | 'payroll' | 'zkteco_agent';
+export type Phase4FeatureKey = 'accounting' | 'finance' | 'budget' | 'crm' | 'procurement' | 'inventory';
+export type EnterpriseFeatureKey = Phase3FeatureKey | Phase4FeatureKey;
+
+const PHASE4_FEATURES = new Set<EnterpriseFeatureKey>([
+  'accounting',
+  'finance',
+  'budget',
+  'crm',
+  'procurement',
+  'inventory',
+]);
 
 export interface FeatureGateEvaluation {
-  feature: Phase3FeatureKey;
+  feature: EnterpriseFeatureKey;
   appEnv: AppEnvironment;
   allowed: boolean;
   flagValue: boolean;
   phase2UatApproved: boolean;
   phase3UatApproved: boolean;
+  phase4UatApproved: boolean;
   status: 'ENABLED' | 'LOCKED' | 'DISABLED';
   code: string;
   reason: string;
@@ -35,7 +47,8 @@ export interface FeatureGateSnapshot {
   appEnv: AppEnvironment;
   phase2UatApproved: boolean;
   phase3UatApproved: boolean;
-  gates: Record<Phase3FeatureKey, FeatureGateEvaluation>;
+  phase4UatApproved: boolean;
+  gates: Record<EnterpriseFeatureKey, FeatureGateEvaluation>;
 }
 
 function parseBoolEnv(raw: string | undefined, defaultValue: boolean): boolean {
@@ -51,7 +64,7 @@ export function resolveAppEnvironment(env: NodeJS.ProcessEnv = process.env): App
 }
 
 export function evaluateFeatureGate(
-  feature: Phase3FeatureKey,
+  feature: EnterpriseFeatureKey,
   env: NodeJS.ProcessEnv = process.env,
 ): FeatureGateEvaluation {
   const appEnv = resolveAppEnvironment(env);
@@ -59,11 +72,18 @@ export function evaluateFeatureGate(
 
   const phase2UatApproved = parseBoolEnv(env.PHASE2_UAT_APPROVED, false);
   const phase3UatApproved = parseBoolEnv(env.PHASE3_UAT_APPROVED, false);
+  const phase4UatApproved = parseBoolEnv(env.PHASE4_UAT_APPROVED, false);
 
-  const envVarMap: Record<Phase3FeatureKey, string> = {
+  const envVarMap: Record<EnterpriseFeatureKey, string> = {
     hrm: 'HRM_ENABLED',
     payroll: 'PAYROLL_ENABLED',
     zkteco_agent: 'ZKTECO_AGENT_ENABLED',
+    accounting: 'ACCOUNTING_ENABLED',
+    finance: 'FINANCE_ENABLED',
+    budget: 'BUDGET_ENABLED',
+    crm: 'CRM_ENABLED',
+    procurement: 'PROCUREMENT_ENABLED',
+    inventory: 'INVENTORY_ENABLED',
   };
 
   // Production defaults to FALSE (fail-closed); development/staging default to TRUE unless explicitly disabled
@@ -77,6 +97,7 @@ export function evaluateFeatureGate(
       flagValue,
       phase2UatApproved,
       phase3UatApproved,
+      phase4UatApproved,
       status: 'DISABLED',
       code: 'FEATURE_GATE_LOCKED',
       reason: `Feature "${feature}" is disabled on the server (${envVarMap[feature]}=false in ${appEnv}).`,
@@ -92,6 +113,7 @@ export function evaluateFeatureGate(
         flagValue,
         phase2UatApproved,
         phase3UatApproved,
+        phase4UatApproved,
         status: 'LOCKED',
         code: 'FEATURE_GATE_LOCKED',
         reason: `Production access to "${feature}" is blocked until PHASE2_UAT_APPROVED=true.`,
@@ -105,9 +127,24 @@ export function evaluateFeatureGate(
         flagValue,
         phase2UatApproved,
         phase3UatApproved,
+        phase4UatApproved,
         status: 'LOCKED',
         code: 'FEATURE_GATE_LOCKED',
         reason: `Production access to "${feature}" is blocked until PHASE3_UAT_APPROVED=true.`,
+      };
+    }
+    if (PHASE4_FEATURES.has(feature) && !phase4UatApproved) {
+      return {
+        feature,
+        appEnv,
+        allowed: false,
+        flagValue,
+        phase2UatApproved,
+        phase3UatApproved,
+        phase4UatApproved,
+        status: 'LOCKED',
+        code: 'FEATURE_GATE_LOCKED',
+        reason: `Production access to Phase 4 ERP module "${feature}" is blocked until PHASE4_UAT_APPROVED=true.`,
       };
     }
   }
@@ -119,6 +156,7 @@ export function evaluateFeatureGate(
     flagValue,
     phase2UatApproved,
     phase3UatApproved,
+    phase4UatApproved,
     status: 'ENABLED',
     code: 'FEATURE_GATE_ALLOWED',
     reason: `Feature "${feature}" is active in ${appEnv} environment.`,
@@ -129,20 +167,31 @@ export function getFeatureGateSnapshot(env: NodeJS.ProcessEnv = process.env): Fe
   const appEnv = resolveAppEnvironment(env);
   const phase2UatApproved = parseBoolEnv(env.PHASE2_UAT_APPROVED, false);
   const phase3UatApproved = parseBoolEnv(env.PHASE3_UAT_APPROVED, false);
+  const phase4UatApproved = parseBoolEnv(env.PHASE4_UAT_APPROVED, false);
 
   return {
     appEnv,
     phase2UatApproved,
     phase3UatApproved,
+    phase4UatApproved,
     gates: {
       hrm: evaluateFeatureGate('hrm', env),
       payroll: evaluateFeatureGate('payroll', env),
       zkteco_agent: evaluateFeatureGate('zkteco_agent', env),
+      accounting: evaluateFeatureGate('accounting', env),
+      finance: evaluateFeatureGate('finance', env),
+      budget: evaluateFeatureGate('budget', env),
+      crm: evaluateFeatureGate('crm', env),
+      procurement: evaluateFeatureGate('procurement', env),
+      inventory: evaluateFeatureGate('inventory', env),
     },
   };
 }
 
-export function requireFeatureGate(feature: Phase3FeatureKey, envProvider: () => NodeJS.ProcessEnv = () => process.env) {
+export function requireFeatureGate(
+  feature: EnterpriseFeatureKey,
+  envProvider: () => NodeJS.ProcessEnv = () => process.env,
+) {
   return (_req: Request, res: Response, next: NextFunction) => {
     const decision = evaluateFeatureGate(feature, envProvider());
     if (!decision.allowed) {

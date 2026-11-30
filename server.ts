@@ -22,7 +22,9 @@ import {
   getEncryptionKeyConfigurationStatus,
   verifyKmsConnectivity,
 } from './src/lib/cryptoEnvelope.ts';
-import { getDatabaseTransportStatus } from './src/db/index.ts';
+import { getDatabaseTransportStatus, probeDatabaseConnectivity } from './src/db/index.ts';
+import { createReleaseApproval, listReleaseApprovals } from './src/db/erpAccountingRepository.ts';
+import { erpRouter } from './src/routes/erpRoutes.ts';
 import { assertStartupSecurityConfig } from './src/lib/securityConfig.ts';
 import { isScanStatusDownloadable } from './src/lib/malwareScanner.ts';
 import {
@@ -555,33 +557,89 @@ async function startServer() {
     return next();
   });
 
-  // Liveness endpoint (sanitized infrastructure summary, zero secrets or DB error exposure)
+  // Minimal public liveness endpoint (Section 04: no detailed infra/security internals exposed publicly)
   app.get('/api/health', (_req, res) => {
-    const featureGates = getFeatureGateSnapshot();
-    const dbTransport = getDatabaseTransportStatus();
     res.json({
       ok: true,
       service: 'lhse-smart-e-office',
-      phase: '3.2',
-      environment: featureGates.appEnv,
-      startupConfigValid: startupSecurity.valid,
-      featureGates,
-      security: {
-        revocation: getFirebaseRevocationPolicySummary(),
-        encryption: getEncryptionKeyConfigurationStatus(),
-        vault: getVaultInfrastructureStatus(),
-        databaseTransport: {
-          mode: dbTransport.mode,
-          approvedForProduction: dbTransport.approvedForProduction,
-          tlsEnabled: dbTransport.tlsEnabled,
-          certificateVerificationEnforced: dbTransport.certificateVerificationEnforced,
-          status: dbTransport.status,
-        },
-      },
+      version: '4.0.0-staging',
+      phase: '4.0',
+      status: 'LIVE',
+      timestamp: new Date().toISOString(),
     });
   });
 
-  // V3.2 Honest Live Production Security Readiness & Infrastructure Status Probe
+  // Dedicated readiness endpoint separating static transport security from actual live DB SELECT 1 connectivity
+  app.get('/api/ready', async (_req, res) => {
+    const featureGates = getFeatureGateSnapshot();
+    const dbTransport = getDatabaseTransportStatus();
+    const dbConnectivity = await probeDatabaseConnectivity();
+    const ready = startupSecurity.valid && dbConnectivity.connected;
+    res.status(ready ? 200 : 503).json({
+      ok: ready,
+      ready,
+      status: ready ? 'READY' : 'NOT_READY',
+      service: 'lhse-smart-e-office',
+      version: '4.0.0-staging',
+      phase: '4.0',
+      environment: featureGates.appEnv,
+      startupConfigValid: startupSecurity.valid,
+      databaseConnectivity: {
+        connected: dbConnectivity.connected,
+        latencyMs: dbConnectivity.latencyMs,
+        status: dbConnectivity.status,
+      },
+      databaseTransport: {
+        mode: dbTransport.mode,
+        approvedForProduction: dbTransport.approvedForProduction,
+        status: dbTransport.status,
+      },
+      checkedAt: dbConnectivity.checkedAt,
+    });
+  });
+
+  // Versioned auditable release approvals (Section 04)
+  app.get(
+    '/api/security/release-approvals',
+    requireAuth,
+    requireRoles(AUDIT_READ_ROLES, { allowAuditorRead: true }),
+    async (_req: AuthRequest, res) => {
+      try {
+        return res.json(await listReleaseApprovals(50));
+      } catch (error: unknown) {
+        return sendSafeServerError(res, error, 'Failed to load release approvals');
+      }
+    },
+  );
+
+  app.post(
+    '/api/security/release-approvals',
+    requireAuth,
+    requireRoles(['EXECUTIVE_MD', 'SUPER_ADMIN']),
+    requireStepUpMfa('recording a formal versioned release approval sign-off'),
+    async (req: AuthRequest, res) => {
+      const schema = z.object({
+        phaseCode: z.enum(['PHASE2_UAT', 'PHASE3_PART_A', 'PHASE3_UAT', 'PHASE4_STAGING_UAT']),
+        appVersion: z.string().trim().min(3).max(40),
+        environment: z.enum(['development', 'staging', 'production']),
+        approvalType: z.string().trim().min(3).max(40).default('OWNER_SIGN_OFF'),
+        notes: z.string().trim().min(5).max(800),
+        evidenceHash: z.string().trim().max(128).optional(),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: 'Invalid release approval payload', details: parsed.error.flatten() });
+      }
+      try {
+        const created = await createReleaseApproval(req.dbUser!, parsed.data);
+        return res.status(201).json(created);
+      } catch (error: unknown) {
+        return sendSafeServerError(res, error, 'Failed to record release approval');
+      }
+    },
+  );
+
+  // V4.0 Honest Live Production Security Readiness & Infrastructure Status Probe (restricted to authorized roles)
   app.get(
     '/api/security/status',
     requireAuth,
@@ -589,13 +647,24 @@ async function startServer() {
     async (_req: AuthRequest, res) => {
       try {
         const checkedAt = new Date().toISOString();
-        const [vaultLive, kmsLive, auditRoleLive, revocationLive, zktecoDevices, zktecoAgentsList] = await Promise.all([
+        const [
+          vaultLive,
+          kmsLive,
+          auditRoleLive,
+          revocationLive,
+          dbLive,
+          zktecoDevices,
+          zktecoAgentsList,
+          releaseApprovalRows,
+        ] = await Promise.all([
           checkVaultInfrastructureLive(),
           verifyKmsConnectivity(),
           inspectAuditDbRoleSeparation(),
           verifyFirebaseRevocationCapability(),
+          probeDatabaseConnectivity(),
           listAttendanceDevices().catch(() => []),
           listZktecoAgents().catch(() => []),
+          listReleaseApprovals(20).catch(() => []),
         ]);
 
         const encCfg = getEncryptionKeyConfigurationStatus();
@@ -652,7 +721,7 @@ async function startServer() {
             titleLo: 'Cloud KMS & ການແຍກກະແຈ 7 ໂດເມນ (MFA · HR Private · ZKTeco · Vault · Download · Session · Audit)',
             titleEn: 'Google Cloud KMS Envelope Wrapping & 7-Domain Key Separation',
             status: kmsItemStatus,
-            detail: `${kmsLive.detail} | Call-sites wired: MFA, HR Private Profile (hr_private), ZKTeco Agent Secret (zkteco_agent), Vault Binary. Domain keys configured: ${encCfg.domains.filter((d) => d.configured).length}/${encCfg.domains.length}.`,
+            detail: `${kmsLive.detail} | Call-sites wired: MFA, HR Private, Supplier Bank, ZKTeco Agent Secret, Vault Binary. Domain keys configured: ${encCfg.domains.filter((d) => d.configured).length}/${encCfg.domains.length}.`,
             checkedAt,
             evidence: {
               kmsConfigured: kmsLive.configured,
@@ -682,16 +751,18 @@ async function startServer() {
           {
             id: 'database-transport-security',
             category: 'DB_TRANSPORT',
-            titleLo: 'ຄວາມປອດໄພການເຊື່ອມຕໍ່ PostgreSQL (Cloud SQL Socket / Auth Proxy / Verified TLS)',
-            titleEn: 'PostgreSQL Transport Security (Cloud SQL Socket / Auth Proxy / Verified TLS)',
-            status: dbTransportStatus,
-            detail: dbTransport.detail,
+            titleLo: 'ຄວາມປອດໄພການເຊື່ອມຕໍ່ PostgreSQL (Config Transport vs Live SELECT 1)',
+            titleEn: 'PostgreSQL Transport Security & Live Connectivity Probe',
+            status: dbLive.connected ? dbTransportStatus : 'FAILED',
+            detail: `Config transport: ${dbTransport.detail} | Live probe: ${dbLive.detail}`,
             checkedAt,
             evidence: {
               mode: dbTransport.mode,
               tlsEnabled: dbTransport.tlsEnabled,
               rejectUnauthorized: dbTransport.certificateVerificationEnforced,
               approvedForProduction: dbTransport.approvedForProduction,
+              liveConnected: dbLive.connected,
+              liveLatencyMs: dbLive.latencyMs,
             },
           },
           {
@@ -742,45 +813,38 @@ async function startServer() {
             checkedAt,
           },
           {
-            id: 'phase3-feature-gates',
+            id: 'phase4-feature-gates',
             category: 'FEATURE_GATE',
-            titleLo: 'Server-Side Phase 3 Feature Gates (HRM · Payroll · ZKTeco)',
-            titleEn: 'Server-Side Phase 3 Feature Gates & Fail-Closed Production Guard',
+            titleLo: 'Server-Side Phase 3 & Phase 4 ERP Feature Gates',
+            titleEn: 'Server-Side Phase 3 & Phase 4 ERP Fail-Closed Feature Gates',
             status: 'VERIFIED',
-            detail: `APP_ENV=${featureGates.appEnv} · HRM=${featureGates.gates.hrm.status} · PAYROLL=${featureGates.gates.payroll.status} · ZKTECO_AGENT=${featureGates.gates.zkteco_agent.status}. Production fails closed until PHASE2_UAT_APPROVED=true & PHASE3_UAT_APPROVED=true.`,
+            detail: `APP_ENV=${featureGates.appEnv} · ACCOUNTING=${featureGates.gates.accounting.status} · FINANCE=${featureGates.gates.finance.status} · BUDGET=${featureGates.gates.budget.status} · CRM=${featureGates.gates.crm.status} · PROCUREMENT=${featureGates.gates.procurement.status} · INVENTORY=${featureGates.gates.inventory.status}. Production fails closed until PHASE4_UAT_APPROVED=true.`,
             checkedAt,
             evidence: {
               appEnv: featureGates.appEnv,
-              hrm: featureGates.gates.hrm.status,
-              payroll: featureGates.gates.payroll.status,
-              zktecoAgent: featureGates.gates.zkteco_agent.status,
+              accounting: featureGates.gates.accounting.status,
+              finance: featureGates.gates.finance.status,
+              budget: featureGates.gates.budget.status,
+              crm: featureGates.gates.crm.status,
+              procurement: featureGates.gates.procurement.status,
+              inventory: featureGates.gates.inventory.status,
             },
           },
           {
-            id: 'phase2-owner-uat',
+            id: 'phase4-staging-uat',
             category: 'UAT_GATE',
-            titleLo: 'ການຢືນຢັນ UAT ໄລຍະ 2 ໂດຍເຈົ້າຂອງລະບົບ (Live Google OAuth)',
-            titleEn: 'Phase 2 Owner Live Google OAuth UAT Gate',
-            status: featureGates.phase2UatApproved ? 'VERIFIED' : 'PARTIAL',
-            detail: featureGates.phase2UatApproved
-              ? 'APPROVED — Phase 2 Owner Live Google OAuth UAT sign-off enabled.'
-              : 'PENDING — Requires human sign-in verification with real Google OAuth account and MFA authenticator.',
-            checkedAt,
-          },
-          {
-            id: 'phase3-staging-uat',
-            category: 'UAT_GATE',
-            titleLo: 'ການທົດສອບ UAT ໄລຍະ 3 HRM & Payroll (Staging)',
-            titleEn: 'Phase 3 HRM, Attendance & Payroll Final UAT Gate',
-            status: featureGates.phase3UatApproved ? 'VERIFIED' : 'IMPLEMENTED',
-            detail: featureGates.phase3UatApproved
-              ? 'APPROVED — Phase 3 Final UAT sign-off enabled.'
-              : 'PENDING — V3.2 release security hardening complete in staging; awaiting Owner Part A review and Phase 3 UAT sign-off before Phase 4.',
+            titleLo: 'ການທົດສອບ UAT ໄລຍະ 4 Enterprise ERP (Staging Gate)',
+            titleEn: 'Phase 4 Enterprise ERP Staging UAT Gate',
+            status: featureGates.phase4UatApproved ? 'VERIFIED' : 'IMPLEMENTED',
+            detail: featureGates.phase4UatApproved
+              ? 'APPROVED — Phase 4 ERP UAT sign-off enabled.'
+              : 'PENDING — Phase 4 Enterprise ERP complete in staging; awaiting Owner Phase 4 Staging UAT sign-off (production remains blocked).',
             checkedAt,
           },
         ];
 
         const overallProductionReady =
+          dbLive.connected &&
           vaultLive.gcsConnected &&
           vaultLive.externalAvConnected &&
           kmsLive.roundTripVerified &&
@@ -789,15 +853,17 @@ async function startServer() {
           dbTransport.approvedForProduction &&
           auditRoleLive.trueDbImmutabilityEnforced &&
           featureGates.phase2UatApproved &&
-          featureGates.phase3UatApproved;
+          featureGates.phase3UatApproved &&
+          featureGates.phase4UatApproved;
 
         const snapshot: SecurityStatusSnapshot = {
-          version: '3.2.0-staging',
+          version: '4.0.0-staging',
           environment: featureGates.appEnv,
           checkedAt,
           overallProductionReady,
           phase2OwnerUatStatus: featureGates.phase2UatApproved ? 'APPROVED' : 'PENDING',
           phase3StagingUatStatus: featureGates.phase3UatApproved ? 'APPROVED' : 'PENDING',
+          phase4StagingUatStatus: featureGates.phase4UatApproved ? 'APPROVED' : 'PENDING',
           items,
           featureGates,
           databaseTransport: {
@@ -808,6 +874,24 @@ async function startServer() {
             status: dbTransportStatus,
             detail: dbTransport.detail,
           },
+          databaseConnectivity: {
+            connected: dbLive.connected,
+            latencyMs: dbLive.latencyMs,
+            checkedAt: dbLive.checkedAt,
+            status: dbLive.status,
+            detail: dbLive.detail,
+          },
+          releaseApprovals: releaseApprovalRows.map((r) => ({
+            id: r.id,
+            phaseCode: r.phaseCode,
+            appVersion: r.appVersion,
+            environment: r.environment,
+            approvalType: r.approvalType,
+            approvedByEmail: r.approvedByEmail,
+            approvedAt: r.approvedAt instanceof Date ? r.approvedAt.toISOString() : String(r.approvedAt),
+            notes: r.notes,
+            status: r.status,
+          })),
           auditDbRole: {
             runtimeRole: auditRoleLive.runtimeRole,
             expectedRuntimeRole: auditRoleLive.expectedRuntimeRole,
@@ -2477,6 +2561,9 @@ async function startServer() {
   // Phase 3 HRM, Attendance, ZKTeco K50, Leave, Overtime, Payroll, Talent, Welfare & 14 Reports
   app.use('/api/hrm', hrmRouter);
 
+  // Phase 4 Enterprise ERP (Accounting, Treasury, Budget, CRM, Sales, AR, AP, Procurement, Inventory, 19 Reports)
+  app.use('/api/erp', erpRouter);
+
   // Explicit 404 JSON fallback for unknown /api/* paths
   app.use('/api', (_req, res) => {
     res.status(404).json({ code: 'API_NOT_FOUND', error: 'API endpoint not found' });
@@ -2504,7 +2591,7 @@ async function startServer() {
   }
 
   app.listen(port, '0.0.0.0', () => {
-    console.log(`LHSE Smart E-Office V3.2 server listening on http://0.0.0.0:${port} (env=${startupSecurity.environment})`);
+    console.log(`LHSE Smart E-Office V4.0 server listening on http://0.0.0.0:${port} (env=${startupSecurity.environment})`);
   });
 }
 

@@ -57,7 +57,7 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
       setSnapshot(statusRes);
       setCheckpoints(checkpointRes);
     } catch (err) {
-      setChainError(err instanceof Error ? err.message : 'Unable to load V3.2 security status.');
+      setChainError(err instanceof Error ? err.message : 'Unable to load V4.0 security status.');
     } finally {
       setLoading(false);
     }
@@ -124,18 +124,18 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
       <PageHeader
         kicker={
           lang === 'lo'
-            ? 'ກຸ່ມ 10 · ຄວາມປອດໄພ V3.2 Release Hardening & Phase 3 UAT Gate'
-            : 'GROUP 10 · V3.2 RELEASE SECURITY HARDENING & PHASE 3 UAT GATE'
+            ? 'ກຸ່ມ 10 · ຄວາມປອດໄພ V4.0 Release Hardening & Phase 4 Staging UAT Gate'
+            : 'GROUP 10 · V4.0 RELEASE SECURITY HARDENING & PHASE 4 STAGING UAT GATE'
         }
         title={
           lang === 'lo'
-            ? 'ສູນກວດສອບຄວາມປອດໄພ V3.2 (7-Domain Keys · DB Transport · Live Probes · Audit Checkpoints)'
-            : 'V3.2 Release Security & Live Infrastructure Probe Center'
+            ? 'ສູນກວດສອບຄວາມປອດໄພ V4.0 (7-Domain Keys · Live Readiness · Phase 4 Gates · Release Approvals)'
+            : 'V4.0 Release Security, Readiness Probes & Governance Center'
         }
         description={
           lang === 'lo'
-            ? 'ລາຍງານຕາມຄວາມຈິງ 7 ສະຖານະ (CONFIGURED · CONNECTED · IMPLEMENTED · VERIFIED · PARTIAL · BLOCKED · FAILED). ບໍ່ມີການປອມສະຖານະ CONNECTED/VERIFIED ສຳລັບບໍລິການພາຍນອກທີ່ຍັງບໍ່ໄດ້ Provision ຫຼື Owner UAT ທີ່ຍັງ PENDING.'
-            : 'Honest 7-state live readiness telemetry (CONFIGURED · CONNECTED · IMPLEMENTED · VERIFIED · PARTIAL · BLOCKED · FAILED). Unprovisioned GCP services, physical ZKTeco terminals, backup drills, and owner UAT gates are never falsified.'
+            ? 'ລາຍງານຕາມຄວາມຈິງ 7 ສະຖານະ (CONFIGURED · CONNECTED · IMPLEMENTED · VERIFIED · PARTIAL · BLOCKED · FAILED). ບໍ່ມີການປອມສະຖານະ CONNECTED/VERIFIED ສຳລັບບໍລິການພາຍນອກ 7 ລາຍການທີ່ຍັງ BLOCKED.'
+            : 'Honest 7-state live readiness telemetry. All 7 unprovisioned external GCP/hardware dependencies and staging UAT gates are reported truthfully.'
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -175,7 +175,7 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
           label={lang === 'lo' ? 'ກົນໄກລະດັບໂຄ້ດ/API ພ້ອມໃຊ້' : 'Implemented / Verified Controls'}
           value={verifiedOrImplementedCount}
           subValue={`/ ${items.length}`}
-          caption={lang === 'lo' ? `V3.2 (${snapshot?.environment ?? 'staging'})` : `V3.2 (${snapshot?.environment ?? 'staging'})`}
+          caption={lang === 'lo' ? `V4.0 (${snapshot?.environment ?? 'staging'})` : `V4.0 (${snapshot?.environment ?? 'staging'})`}
           icon={CheckCircle2}
           tone="success"
         />
@@ -200,7 +200,7 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
         <KpiCard
           label={lang === 'lo' ? 'ສະຖານະ Production Publish' : 'Production Publish Gate'}
           value={snapshot?.overallProductionReady ? 'READY' : 'STAGING ONLY'}
-          caption={lang === 'lo' ? 'ຢຸດທີ່ Phase 3 Staging UAT Gate' : 'Stopped at Phase 3 Staging UAT Gate'}
+          caption={lang === 'lo' ? 'ຢຸດທີ່ Phase 4 Staging UAT Gate' : 'Stopped at Phase 4 Staging UAT Gate'}
           icon={ShieldCheck}
           tone="primary"
         />
@@ -239,7 +239,7 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
 
       {/* Live Infrastructure & Security Probe Table */}
       <SectionCard
-        title={lang === 'lo' ? 'ຕາຕະລາງ Live Security & Infrastructure Probes (V3.2)' : 'Live V3.2 Security & Infrastructure Readiness Probes'}
+        title={lang === 'lo' ? 'ຕາຕະລາງ Live Security & Infrastructure Probes (V4.0)' : 'Live V4.0 Security & Infrastructure Readiness Probes'}
         subtitle={
           snapshot
             ? `${lang === 'lo' ? 'ກວດສອບລ່າສຸດ:' : 'Last probed:'} ${new Date(snapshot.checkedAt).toLocaleString()}`
@@ -305,7 +305,7 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
       {/* Two-column: 7-Domain Crypto Key Matrix & PostgreSQL Audit DB Role + Transport Security */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <SectionCard
-          title={lang === 'lo' ? 'ການແຍກກະແຈ 7 ໂດເມນ (V3.2 Cryptographic Key Separation)' : '7-Domain Cryptographic Key Separation (V3.2)'}
+          title={lang === 'lo' ? 'ການແຍກກະແຈ 7 ໂດເມນ (V4.0 Cryptographic Key Separation)' : '7-Domain Cryptographic Key Separation (V4.0)'}
           subtitle={lang === 'lo' ? 'ແຍກ HR Private & ZKTeco Agent ພ້ອມຮອງຮັບ Key Rotation (*_PREVIOUS) ແລະ Fail-Closed' : 'Dedicated MFA, HR Private, ZKTeco Agent, Vault, Download, Session & Audit domains'}
         >
           <div className="space-y-2.5">
@@ -377,7 +377,7 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
               {snapshot.databaseTransport && (
                 <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 font-mono text-[11px]">
                   <div className="flex items-center justify-between gap-2 mb-1">
-                    <span className="text-slate-500">PostgreSQL Transport Security (V3.2)</span>
+                    <span className="text-slate-500">PostgreSQL Transport Security (V4.0)</span>
                     <StatusText status={snapshot.databaseTransport.status} />
                   </div>
                   <div className="text-slate-800 dark:text-slate-200">
@@ -388,13 +388,30 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
                 </div>
               )}
 
+              {snapshot.databaseConnectivity && (
+                <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 font-mono text-[11px]">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className="text-slate-500">Live PostgreSQL Readiness Probe (SELECT 1)</span>
+                    <StatusText status={snapshot.databaseConnectivity.connected ? 'CONNECTED' : 'FAILED'} />
+                  </div>
+                  <div className="text-slate-800 dark:text-slate-200">
+                    latency: <strong>{snapshot.databaseConnectivity.latencyMs}ms</strong> · {snapshot.databaseConnectivity.detail}
+                  </div>
+                </div>
+              )}
+
               {snapshot.featureGates && (
                 <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 font-mono text-[11px]">
-                  <div className="text-slate-500 mb-1">Server-Side Phase 3 Feature Gates ({snapshot.featureGates.appEnv})</div>
-                  <div className="flex flex-wrap gap-3 text-slate-800 dark:text-slate-200">
+                  <div className="text-slate-500 mb-1">Server-Side Phase 3 & Phase 4 Feature Gates ({snapshot.featureGates.appEnv})</div>
+                  <div className="flex flex-wrap gap-2.5 text-slate-800 dark:text-slate-200">
                     <span>HRM: <strong>{snapshot.featureGates.gates.hrm.status}</strong></span>
                     <span>PAYROLL: <strong>{snapshot.featureGates.gates.payroll.status}</strong></span>
-                    <span>ZKTECO_AGENT: <strong>{snapshot.featureGates.gates.zkteco_agent.status}</strong></span>
+                    <span>ACCOUNTING: <strong>{snapshot.featureGates.gates.accounting?.status ?? '—'}</strong></span>
+                    <span>FINANCE: <strong>{snapshot.featureGates.gates.finance?.status ?? '—'}</strong></span>
+                    <span>BUDGET: <strong>{snapshot.featureGates.gates.budget?.status ?? '—'}</strong></span>
+                    <span>CRM: <strong>{snapshot.featureGates.gates.crm?.status ?? '—'}</strong></span>
+                    <span>PROCUREMENT: <strong>{snapshot.featureGates.gates.procurement?.status ?? '—'}</strong></span>
+                    <span>INVENTORY: <strong>{snapshot.featureGates.gates.inventory?.status ?? '—'}</strong></span>
                   </div>
                 </div>
               )}

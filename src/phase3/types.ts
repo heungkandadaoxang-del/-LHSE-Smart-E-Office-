@@ -34,16 +34,40 @@ export interface SecurityStatusItem {
   evidence?: Record<string, unknown>;
 }
 
+export type EnterpriseFeatureKeyView =
+  | 'hrm'
+  | 'payroll'
+  | 'zkteco_agent'
+  | 'accounting'
+  | 'finance'
+  | 'budget'
+  | 'crm'
+  | 'procurement'
+  | 'inventory';
+
 export interface FeatureGateStatusView {
-  feature: 'hrm' | 'payroll' | 'zkteco_agent';
+  feature: EnterpriseFeatureKeyView;
   appEnv: 'development' | 'staging' | 'production';
   allowed: boolean;
   flagValue: boolean;
   phase2UatApproved: boolean;
   phase3UatApproved: boolean;
+  phase4UatApproved?: boolean;
   status: 'ENABLED' | 'LOCKED' | 'DISABLED';
   code: string;
   reason: string;
+}
+
+export interface ReleaseApprovalSummaryView {
+  id: string;
+  phaseCode: string;
+  appVersion: string;
+  environment: string;
+  approvalType: string;
+  approvedByEmail: string;
+  approvedAt: string;
+  notes: string;
+  status: string;
 }
 
 export interface SecurityStatusSnapshot {
@@ -53,12 +77,14 @@ export interface SecurityStatusSnapshot {
   overallProductionReady: boolean;
   phase2OwnerUatStatus: 'PENDING' | 'APPROVED';
   phase3StagingUatStatus: 'PENDING' | 'APPROVED';
+  phase4StagingUatStatus?: 'PENDING' | 'APPROVED';
   items: SecurityStatusItem[];
   featureGates?: {
     appEnv: 'development' | 'staging' | 'production';
     phase2UatApproved: boolean;
     phase3UatApproved: boolean;
-    gates: Record<'hrm' | 'payroll' | 'zkteco_agent', FeatureGateStatusView>;
+    phase4UatApproved?: boolean;
+    gates: Record<EnterpriseFeatureKeyView, FeatureGateStatusView>;
   };
   databaseTransport?: {
     mode: string;
@@ -68,6 +94,14 @@ export interface SecurityStatusSnapshot {
     status: SecurityCheckState;
     detail: string;
   };
+  databaseConnectivity?: {
+    connected: boolean;
+    latencyMs: number | null;
+    checkedAt: string;
+    status: SecurityCheckState;
+    detail: string;
+  };
+  releaseApprovals?: ReleaseApprovalSummaryView[];
   auditDbRole: {
     runtimeRole: string;
     expectedRuntimeRole: string;

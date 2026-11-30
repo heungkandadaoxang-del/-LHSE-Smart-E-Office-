@@ -1,15 +1,22 @@
 import {
+  ArrowDownLeft,
+  ArrowLeftRight,
+  ArrowUpRight,
   Award,
   BarChart3,
   Bell,
+  BookOpen,
   Briefcase,
   Building2,
   Calendar,
+  CalendarClock,
   CalendarDays,
   CheckSquare,
   ClipboardCheck,
+  ClipboardList,
   Clock,
   Clock4,
+  CreditCard,
   Factory,
   FileCheck2,
   FileSpreadsheet,
@@ -20,23 +27,31 @@ import {
   GanttChartSquare,
   GraduationCap,
   HeartHandshake,
+  Kanban,
   Landmark,
+  Layers,
   LayoutDashboard,
   LucideIcon,
   Mail,
   MessageSquare,
   Network,
   Package,
+  PackageCheck,
+  PhoneCall,
   Plane,
   Receipt,
   Settings,
   ShieldAlert,
   ShieldCheck,
+  ShoppingBag,
+  ShoppingCart,
   Target,
   Truck,
   UserCheck,
+  UserPlus,
   Users,
   Wallet,
+  Warehouse,
 } from 'lucide-react';
 
 export type EnterpriseRoute =
@@ -62,6 +77,38 @@ export type EnterpriseRoute =
   | 'hrm-welfare'
   | 'hrm-business-trips'
   | 'hrm-reports'
+  // Phase 4 — Accounting, Finance, Treasury & Budget (Group 03)
+  | 'erp-finance-dashboard'
+  | 'erp-accounts'
+  | 'erp-journals'
+  | 'erp-general-ledger'
+  | 'erp-periods'
+  | 'erp-budgets'
+  | 'erp-receivables'
+  | 'erp-payables'
+  | 'erp-banks'
+  | 'erp-payments'
+  | 'erp-reports'
+  // Phase 4 — CRM & Sales (Group 04)
+  | 'erp-customers'
+  | 'erp-prospects'
+  | 'erp-opportunities'
+  | 'erp-activities'
+  | 'erp-quotations'
+  | 'erp-sales-orders'
+  | 'erp-sales-invoices'
+  // Phase 4 — Procurement & Inventory (Group 06)
+  | 'erp-pr'
+  | 'erp-rfq'
+  | 'erp-po'
+  | 'erp-grn'
+  | 'erp-suppliers'
+  | 'erp-products'
+  | 'erp-warehouses'
+  | 'erp-movements'
+  | 'erp-transfers'
+  | 'erp-counts'
+  | 'erp-inventory-reports'
   | 'correspondence'
   | 'document-vault'
   | 'meetings'
@@ -162,9 +209,19 @@ export const ENTERPRISE_SIDEBAR_GROUPS: SidebarGroupConfig[] = [
     shortLo: 'ການເງິນ',
     shortEn: 'Finance',
     icon: Landmark,
-    defaultRoute: 'mod-finance',
+    defaultRoute: 'erp-finance-dashboard',
     children: [
-      { route: 'mod-finance', labelLo: 'ບັນຊີຄູ່, ງົບປະມານ & ຂໍເບີກຈ່າຍ', labelEn: 'Finance & Expense Queue', icon: Landmark, phaseBadge: 'PHASE 4+' },
+      { route: 'erp-finance-dashboard', labelLo: 'ແດຊບອດບັນຊີ & ການເງິນ', labelEn: 'Finance Dashboard', icon: LayoutDashboard, phaseBadge: 'LIVE' },
+      { route: 'erp-accounts', labelLo: 'ຜັງບັນຊີ (COA)', labelEn: 'Chart of Accounts', icon: Layers, phaseBadge: 'LIVE' },
+      { route: 'erp-journals', labelLo: 'ບັນທຶກບັນຊີຄູ່ (JV)', labelEn: 'Journal Entries', icon: BookOpen, phaseBadge: 'LIVE' },
+      { route: 'erp-general-ledger', labelLo: 'ບັນຊີແຍກປະເພດ (GL)', labelEn: 'General Ledger', icon: FileText, phaseBadge: 'LIVE' },
+      { route: 'erp-periods', labelLo: 'ສົກປີ & ປິດງວດບັນຊີ', labelEn: 'Fiscal Years & Periods', icon: CalendarClock, phaseBadge: 'LIVE' },
+      { route: 'erp-budgets', labelLo: 'ງົບປະມານ & ການຈອງງົບ', labelEn: 'Budgets & Reservations', icon: Wallet, phaseBadge: 'LIVE' },
+      { route: 'erp-receivables', labelLo: 'ລູກໜີ້ຄ້າງຮັບ (AR)', labelEn: 'Accounts Receivable', icon: ArrowDownLeft, phaseBadge: 'LIVE' },
+      { route: 'erp-payables', labelLo: 'ເຈົ້າໜີ້ຄ້າງຈ່າຍ (AP)', labelEn: 'Accounts Payable', icon: ArrowUpRight, phaseBadge: 'LIVE' },
+      { route: 'erp-banks', labelLo: 'ທະນາຄານ & ຄັງເງິນສົດ', labelEn: 'Banks & Cashbook', icon: Landmark, phaseBadge: 'LIVE' },
+      { route: 'erp-payments', labelLo: 'ຄຳຂໍຈ່າຍ & ຢືນຢັນໂອນ', labelEn: 'Payment Governance', icon: CreditCard, phaseBadge: 'LIVE' },
+      { route: 'erp-reports', labelLo: 'ລາຍງານການເງິນ (19)', labelEn: '19 ERP Financial Reports', icon: FileSpreadsheet, phaseBadge: 'LIVE' },
     ],
   },
   {
@@ -176,9 +233,15 @@ export const ENTERPRISE_SIDEBAR_GROUPS: SidebarGroupConfig[] = [
     shortLo: 'ທຸລະກິດ',
     shortEn: 'CRM',
     icon: Briefcase,
-    defaultRoute: 'mod-business',
+    defaultRoute: 'erp-customers',
     children: [
-      { route: 'mod-business', labelLo: 'ລູກຄ້າ, ໃບສະເໜີລາຄາ & ການຂາຍ', labelEn: 'CRM & Sales Workspace', icon: Briefcase, phaseBadge: 'PHASE 5+' },
+      { route: 'erp-customers', labelLo: 'ທະບຽນລູກຄ້າ (CRM 360°)', labelEn: 'Customers (360°)', icon: Building2, phaseBadge: 'LIVE' },
+      { route: 'erp-prospects', labelLo: 'ລູກຄ້າມຸ່ງຫວັງ (Prospects)', labelEn: 'Prospects & Leads', icon: UserPlus, phaseBadge: 'LIVE' },
+      { route: 'erp-opportunities', labelLo: 'ກະດານ Kanban ໂອກາດຂາຍ', labelEn: 'Kanban Opportunities', icon: Kanban, phaseBadge: 'LIVE' },
+      { route: 'erp-activities', labelLo: 'ກິດຈະກຳຕິດຕໍ່ລູກຄ້າ', labelEn: 'Sales Activities', icon: PhoneCall, phaseBadge: 'LIVE' },
+      { route: 'erp-quotations', labelLo: 'ໃບສະເໜີລາຄາ (Quotations)', labelEn: 'Quotations', icon: FileText, phaseBadge: 'LIVE' },
+      { route: 'erp-sales-orders', labelLo: 'ໃບສັ່ງຂາຍ (Sales Orders)', labelEn: 'Sales Orders', icon: ShoppingCart, phaseBadge: 'LIVE' },
+      { route: 'erp-sales-invoices', labelLo: 'ໃບແຈ້ງໜີ້ການຂາຍ', labelEn: 'Sales Invoices (AR)', icon: Receipt, phaseBadge: 'LIVE' },
     ],
   },
   {
@@ -204,9 +267,19 @@ export const ENTERPRISE_SIDEBAR_GROUPS: SidebarGroupConfig[] = [
     shortLo: 'ຈັດຊື້',
     shortEn: 'Procure',
     icon: Package,
-    defaultRoute: 'mod-procurement',
+    defaultRoute: 'erp-pr',
     children: [
-      { route: 'mod-procurement', labelLo: 'ໃບຂໍຈັດຊື້ (PR/PO) & ສາງສິນຄ້າ', labelEn: 'Procurement & Stock Hub', icon: Package, phaseBadge: 'PHASE 6+' },
+      { route: 'erp-pr', labelLo: 'ໃບຂໍຈັດຊື້ (PR)', labelEn: 'Purchase Requests', icon: ClipboardList, phaseBadge: 'LIVE' },
+      { route: 'erp-rfq', labelLo: 'ໃບສອບຖາມລາຄາ (RFQ)', labelEn: 'RFQs', icon: FileText, phaseBadge: 'LIVE' },
+      { route: 'erp-po', labelLo: 'ໃບສັ່ງຊື້ (PO)', labelEn: 'Purchase Orders', icon: ShoppingBag, phaseBadge: 'LIVE' },
+      { route: 'erp-grn', labelLo: 'ໃບຮັບສິນຄ້າ (GRN)', labelEn: 'Goods Receipts', icon: PackageCheck, phaseBadge: 'LIVE' },
+      { route: 'erp-suppliers', labelLo: 'ທະບຽນຜູ້ສະໜອງ', labelEn: 'Suppliers', icon: Truck, phaseBadge: 'LIVE' },
+      { route: 'erp-products', labelLo: 'ສິນຄ້າ & ວັດສະດຸ', labelEn: 'Products & UOMs', icon: Package, phaseBadge: 'LIVE' },
+      { route: 'erp-warehouses', labelLo: 'ສາງສິນຄ້າ & ຍອດຄົງເຫຼືອ', labelEn: 'Warehouses & Stock', icon: Warehouse, phaseBadge: 'LIVE' },
+      { route: 'erp-movements', labelLo: 'ບັນຊີເຄື່ອນໄຫວສາງ', labelEn: 'Stock Movements', icon: Layers, phaseBadge: 'LIVE' },
+      { route: 'erp-transfers', labelLo: 'ໂອນສິນຄ້າຂ້າມສາງ', labelEn: 'Stock Transfers', icon: ArrowLeftRight, phaseBadge: 'LIVE' },
+      { route: 'erp-counts', labelLo: 'ກວດນັບສາງ & ປັບຍອດ', labelEn: 'Stock Counts', icon: ClipboardCheck, phaseBadge: 'LIVE' },
+      { route: 'erp-inventory-reports', labelLo: 'ລາຍງານສາງ & ມູນຄ່າ', labelEn: 'Inventory Reports', icon: FileSpreadsheet, phaseBadge: 'LIVE' },
     ],
   },
   {
@@ -265,7 +338,7 @@ export const ENTERPRISE_SIDEBAR_GROUPS: SidebarGroupConfig[] = [
     defaultRoute: 'audit',
     children: [
       { route: 'audit', labelLo: 'ບັນທຶກກວດສອບ & Hash Chain', labelEn: 'Immutable Audit Trail', icon: FileCheck2, phaseBadge: 'LIVE' },
-      { route: 'security-verification', labelLo: 'ຄວາມປອດໄພ & ສະຖານະ V3.2', labelEn: 'V3.2 Security & Infra Status', icon: ShieldAlert, phaseBadge: 'LIVE' },
+      { route: 'security-verification', labelLo: 'ຄວາມປອດໄພ & ສະຖານະ V4.0', labelEn: 'V4.0 Security & Infra Status', icon: ShieldAlert, phaseBadge: 'LIVE' },
     ],
   },
   {
@@ -327,4 +400,55 @@ export function findRouteMeta(route: EnterpriseRoute): {
     group: ENTERPRISE_SIDEBAR_GROUPS[0],
     item: ENTERPRISE_SIDEBAR_GROUPS[0].children[0],
   };
+}
+
+export const ROUTE_PATH_MAP: Partial<Record<EnterpriseRoute, string>> = {
+  dashboard: '/',
+  'erp-finance-dashboard': '/finance/dashboard',
+  'erp-accounts': '/finance/accounts',
+  'erp-journals': '/finance/journals',
+  'erp-general-ledger': '/finance/general-ledger',
+  'erp-periods': '/finance/periods',
+  'erp-budgets': '/finance/budgets',
+  'erp-receivables': '/finance/receivables',
+  'erp-payables': '/finance/payables',
+  'erp-banks': '/finance/banks',
+  'erp-payments': '/finance/payments',
+  'erp-reports': '/finance/reports',
+  'erp-customers': '/crm/customers',
+  'erp-prospects': '/crm/prospects',
+  'erp-opportunities': '/crm/opportunities',
+  'erp-activities': '/crm/activities',
+  'erp-quotations': '/sales/quotations',
+  'erp-sales-orders': '/sales/orders',
+  'erp-sales-invoices': '/sales/invoices',
+  'erp-pr': '/procurement/requests',
+  'erp-rfq': '/procurement/rfq',
+  'erp-po': '/procurement/orders',
+  'erp-grn': '/procurement/receipts',
+  'erp-suppliers': '/procurement/suppliers',
+  'erp-products': '/inventory/products',
+  'erp-warehouses': '/inventory/warehouses',
+  'erp-movements': '/inventory/movements',
+  'erp-transfers': '/inventory/transfers',
+  'erp-counts': '/inventory/counts',
+  'erp-inventory-reports': '/inventory/reports',
+};
+
+export function resolvePathToRoute(pathname: string): {
+  route: EnterpriseRoute;
+  journalId?: string;
+  customerId?: string;
+} {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean === '/finance' || clean === '/finance/dashboard') return { route: 'erp-finance-dashboard' };
+  const journalMatch = /^\/finance\/journals\/([^/]+)$/.exec(clean);
+  if (journalMatch) return { route: 'erp-journals', journalId: journalMatch[1] };
+  const customerMatch = /^\/crm\/customers\/([^/]+)$/.exec(clean);
+  if (customerMatch) return { route: 'erp-customers', customerId: customerMatch[1] };
+
+  for (const [route, path] of Object.entries(ROUTE_PATH_MAP)) {
+    if (path === clean) return { route: route as EnterpriseRoute };
+  }
+  return { route: 'dashboard' };
 }

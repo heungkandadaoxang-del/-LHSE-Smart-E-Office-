@@ -75,6 +75,51 @@ export function getDatabaseTransportStatus(env: NodeJS.ProcessEnv = process.env)
   return evaluateDatabaseTransportSecurity(env);
 }
 
+export interface DatabaseConnectivityProbe {
+  connected: boolean;
+  latencyMs: number | null;
+  checkedAt: string;
+  serverTimeIso: string | null;
+  status: 'VERIFIED' | 'FAILED';
+  detail: string;
+}
+
+/**
+ * Performs an actual live `SELECT 1` connectivity probe against PostgreSQL,
+ * strictly separate from static transport configuration inspection.
+ */
+export async function probeDatabaseConnectivity(targetPool?: Pool): Promise<DatabaseConnectivityProbe> {
+  const checkedAt = new Date().toISOString();
+  const started = Date.now();
+  const activePool = targetPool ?? createPool();
+  try {
+    const res = await activePool.query<{ ok: number; now_iso: string }>(
+      `SELECT 1 AS ok, NOW()::text AS now_iso`,
+    );
+    const latencyMs = Date.now() - started;
+    const row = res.rows[0];
+    return {
+      connected: row?.ok === 1,
+      latencyMs,
+      checkedAt,
+      serverTimeIso: row?.now_iso ?? null,
+      status: row?.ok === 1 ? 'VERIFIED' : 'FAILED',
+      detail: row?.ok === 1 ? `Live PostgreSQL SELECT 1 verified in ${latencyMs}ms.` : 'Unexpected SELECT 1 response.',
+    };
+  } catch (err: unknown) {
+    const latencyMs = Date.now() - started;
+    const message = err instanceof Error ? err.message : 'Database connectivity probe failed';
+    return {
+      connected: false,
+      latencyMs,
+      checkedAt,
+      serverTimeIso: null,
+      status: 'FAILED',
+      detail: `PostgreSQL connectivity probe failed (${latencyMs}ms): ${message}`,
+    };
+  }
+}
+
 export const createPool = () => {
   if (!global._postgresPool) {
     const { poolConfig } = buildSecurePgPoolConfig(process.env);
@@ -87,6 +132,7 @@ export const createPool = () => {
   return global._postgresPool;
 };
 
-const pool = createPool();
+export const pool = createPool();
 
 export const db = drizzle(pool, { schema });
+

@@ -84,8 +84,8 @@ export function LoginPortal({
             <div>
               <p className="text-xs font-medium text-[#2879C5] dark:text-sky-400">
                 {lang === 'lo'
-                  ? 'LHSE Enterprise · ລະບົບບໍລິຫານອົງກອນ V3.2'
-                  : 'LHSE Enterprise · Smart E-Office Platform V3.2'}
+                  ? 'LHSE Enterprise · ລະບົບບໍລິຫານອົງກອນ V4.0'
+                  : 'LHSE Enterprise · Smart E-Office Platform V4.0'}
               </p>
               <h1 className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-[#12365B] dark:text-white text-balance">
                 {lang === 'lo'

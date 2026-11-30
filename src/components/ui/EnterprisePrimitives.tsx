@@ -156,13 +156,22 @@ export function StatusText({ status }: StatusTextProps) {
     upper === 'COMPLETED' ||
     upper === 'ACTIVE' ||
     upper === 'PASS' ||
+    upper === 'PASSED' ||
     upper === 'VERIFIED' ||
     upper === 'CONNECTED' ||
     upper === 'CLEAN' ||
     upper === 'FINALIZED' ||
     upper === 'PAID' ||
     upper === 'DISBURSED' ||
-    upper === 'PRESENT'
+    upper === 'PRESENT' ||
+    upper === 'POSTED' ||
+    upper === 'OPEN' ||
+    upper === 'MATCHED' ||
+    upper === 'CONFIRMED' ||
+    upper === 'WON' ||
+    upper === 'RECONCILED' ||
+    upper === 'QUALIFIED' ||
+    upper === 'CONVERTED'
       ? 'text-[#16A34A] dark:text-emerald-400'
       : upper === 'CONFIGURED' ||
           upper === 'IMPLEMENTED' ||
@@ -171,7 +180,13 @@ export function StatusText({ status }: StatusTextProps) {
           upper === 'FINANCE_REVIEWED' ||
           upper === 'HOLIDAY' ||
           upper === 'BUSINESS_TRIP' ||
-          upper === 'ON_LEAVE'
+          upper === 'ON_LEAVE' ||
+          upper === 'ISSUED' ||
+          upper === 'RECORDED' ||
+          upper === 'RESERVED' ||
+          upper === 'COMMITTED' ||
+          upper === 'APPROVED_STAGING' ||
+          upper === 'APPROVED_BASELINE'
         ? 'text-[#2879C5] dark:text-sky-400'
         : upper === 'REJECTED' ||
             upper === 'RETURNED' ||
@@ -183,12 +198,21 @@ export function StatusText({ status }: StatusTextProps) {
             upper === 'INFECTED' ||
             upper === 'SCAN_FAILED' ||
             upper === 'ABSENT' ||
-            upper === 'OFFLINE'
+            upper === 'OFFLINE' ||
+            upper === 'MISMATCH' ||
+            upper === 'OVERDUE' ||
+            upper === 'LOCKED' ||
+            upper === 'LOST' ||
+            upper === 'REVERSED'
           ? 'text-[#DC2626] dark:text-red-400'
           : upper === 'PARTIAL' ||
+              upper === 'PARTIALLY_PAID' ||
+              upper === 'PARTIAL_REJECT' ||
               upper === 'SUBMITTED' ||
               upper === 'UNDER_REVIEW' ||
               upper === 'PENDING' ||
+              upper === 'PENDING_APPROVAL' ||
+              upper === 'CLOSED' ||
               upper === 'SCANNING' ||
               upper === 'UPLOADING' ||
               upper === 'LATE' ||
