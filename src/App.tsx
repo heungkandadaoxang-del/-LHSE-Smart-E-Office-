@@ -1,0 +1,650 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronRight,
+  LogOut,
+  Menu,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
+  Sun,
+  X,
+} from 'lucide-react';
+import { Language, LHSE_ORGANIZATION } from './phase0/blueprintData';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { DashboardPayload } from './phase1/types';
+import {
+  ENTERPRISE_SIDEBAR_GROUPS,
+  EnterpriseRoute,
+  findRouteMeta,
+} from './config/navigation';
+import { LoginPortal } from './components/phase1/LoginPortal';
+import { DashboardPage } from './components/phase1/DashboardPage';
+import { OrganizationPage } from './components/phase1/OrganizationPage';
+import { EmployeesPage } from './components/phase1/EmployeesPage';
+import { WorkflowsPage } from './components/phase1/WorkflowsPage';
+import { IamPage } from './components/phase1/IamPage';
+import { AuditLogsPage } from './components/phase1/AuditLogsPage';
+import { SettingsPage } from './components/phase1/SettingsPage';
+import { ArchitectureDocsPage, Phase0SubTab } from './components/phase1/ArchitectureDocsPage';
+import { SecurityVerificationPage } from './components/phase2/SecurityVerificationPage';
+import { ReportingPage } from './components/phase2/ReportingPage';
+import { ModuleWorkspacePage } from './components/phase2/ModuleWorkspacePage';
+import { GlobalSearchModal, SearchJumpTarget } from './components/phase0/GlobalSearchModal';
+
+const MOBILE_SHORTCUT_ITEMS: Array<{
+  route: EnterpriseRoute;
+  labelLo: string;
+  labelEn: string;
+}> = [
+  { route: 'dashboard', labelLo: 'ໜ້າຫຼັກ', labelEn: 'Home' },
+  { route: 'workflows', labelLo: 'ອະນຸມັດ', labelEn: 'Approve' },
+  { route: 'employees', labelLo: 'ພະນັກງານ', labelEn: 'Staff' },
+  { route: 'reporting', labelLo: 'ລາຍງານ', labelEn: 'Reports' },
+  { route: 'security-verification', labelLo: 'ກວດສອບ', labelEn: 'Security' },
+];
+
+function EnterpriseShell() {
+  const {
+    mode,
+    currentUser,
+    organization,
+    loading: authLoading,
+    authError,
+    api,
+    signInWithGoogle,
+    enterDemoPreview,
+    exitWorkspace,
+    refreshProfile,
+  } = useAuth();
+
+  const [lang, setLang] = useState<Language>('lo');
+  const [darkMode, setDarkMode] = useState(false);
+  const [activeRoute, setActiveRoute] = useState<EnterpriseRoute>('dashboard');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarFilter, setSidebarFilter] = useState('');
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({
+    g01: true,
+    g02: true,
+    g10: true,
+    g12: true,
+    g13: true,
+  });
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+
+  const [archInitialSubTab, setArchInitialSubTab] = useState<Phase0SubTab>('overview');
+  const [archDocId, setArchDocId] = useState('master-requirements');
+  const [archModulesQuery, setArchModulesQuery] = useState('');
+  const [archSchemaQuery, setArchSchemaQuery] = useState('');
+  const [archSeedKey, setArchSeedKey] = useState(0);
+
+  const [dashboardData, setDashboardData] = useState<DashboardPayload | null>(null);
+  const [dataLoading, setDataLoading] = useState(false);
+  const [dataError, setDataError] = useState<string | null>(null);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', darkMode);
+  }, [darkMode]);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      } else if (e.key === 'Escape') {
+        setSearchOpen(false);
+        setMobileMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const refreshWorkspaceData = useCallback(async () => {
+    if (mode === 'unauthenticated') return;
+    setDataLoading(true);
+    setDataError(null);
+    try {
+      const payload = await api.getDashboard();
+      setDashboardData(payload);
+    } catch (err) {
+      setDataError(err instanceof Error ? err.message : 'Unable to load workspace data.');
+    } finally {
+      setDataLoading(false);
+    }
+  }, [api, mode]);
+
+  useEffect(() => {
+    if (mode !== 'unauthenticated') {
+      refreshWorkspaceData();
+    } else {
+      setDashboardData(null);
+    }
+  }, [mode, refreshWorkspaceData]);
+
+  const navigateTo = useCallback((route: EnterpriseRoute) => {
+    setActiveRoute(route);
+    const meta = findRouteMeta(route);
+    setExpandedGroups((prev) => ({ ...prev, [meta.group.id]: true }));
+    setMobileMenuOpen(false);
+  }, []);
+
+  const handleGlobalJump = (target: SearchJumpTarget) => {
+    navigateTo('architecture');
+    setArchInitialSubTab(target.tab as Phase0SubTab);
+    if (target.docId) setArchDocId(target.docId);
+    if (target.tab === 'modules' && target.query) setArchModulesQuery(target.query);
+    if (target.tab === 'schema' && target.query) setArchSchemaQuery(target.query);
+    setArchSeedKey((k) => k + 1);
+  };
+
+  const filteredSidebarGroups = useMemo(() => {
+    const q = sidebarFilter.trim().toLowerCase();
+    if (!q) return ENTERPRISE_SIDEBAR_GROUPS;
+    return ENTERPRISE_SIDEBAR_GROUPS.filter(
+      (g) =>
+        g.number.includes(q) ||
+        g.labelLo.toLowerCase().includes(q) ||
+        g.labelEn.toLowerCase().includes(q) ||
+        g.children.some(
+          (c) =>
+            c.labelLo.toLowerCase().includes(q) ||
+            c.labelEn.toLowerCase().includes(q),
+        ),
+    );
+  }, [sidebarFilter]);
+
+  const toggleGroup = (groupId: string) => {
+    setExpandedGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
+  };
+
+  if (mode === 'unauthenticated') {
+    return (
+      <LoginPortal
+        lang={lang}
+        darkMode={darkMode}
+        loading={authLoading}
+        authError={authError}
+        onChangeLang={setLang}
+        onToggleDark={() => setDarkMode((d) => !d)}
+        onSignInWithGoogle={signInWithGoogle}
+        onEnterDemoPreview={enterDemoPreview}
+      />
+    );
+  }
+
+  const routeMeta = findRouteMeta(activeRoute);
+  const offices = dashboardData?.offices ?? [];
+  const departments = dashboardData?.departments ?? [];
+  const employees = dashboardData?.employees ?? [];
+  const workflows = dashboardData?.workflows ?? [];
+  const pendingApprovalCount = workflows.filter(
+    (w) => w.status === 'SUBMITTED' || w.status === 'UNDER_REVIEW',
+  ).length;
+
+  const renderSidebarNav = (isMobileDrawer: boolean) => (
+    <div className="flex-1 flex flex-col min-h-0">
+      {(!sidebarCollapsed || isMobileDrawer) && (
+        <div className="px-3 pt-3 pb-2">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={sidebarFilter}
+              onChange={(e) => setSidebarFilter(e.target.value)}
+              placeholder={lang === 'lo' ? 'ກັ່ນຕອງ 13 ກຸ່ມ...' : 'Filter 13 groups...'}
+              aria-label={lang === 'lo' ? 'ກັ່ນຕອງເມນູ 13 ກຸ່ມ' : 'Filter 13 sidebar groups'}
+              className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-lg bg-slate-800/80 border border-slate-700/80 text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#2879C5]"
+            />
+          </div>
+        </div>
+      )}
+
+      <nav
+        aria-label={lang === 'lo' ? 'ເມນູຫຼັກ 13 ກຸ່ມ LHSE' : 'LHSE 13-Group Enterprise Navigation'}
+        className="flex-1 px-2.5 py-2 space-y-1 overflow-y-auto sidebar-scroll"
+      >
+        {filteredSidebarGroups.map((group) => {
+          const GroupIcon = group.icon;
+          const groupHasActive = group.children.some((c) => c.route === activeRoute);
+          const isSingleChild = group.children.length === 1;
+          const isExpanded =
+            sidebarFilter.trim().length > 0 ||
+            Boolean(expandedGroups[group.id]) ||
+            groupHasActive;
+
+          if (sidebarCollapsed && !isMobileDrawer) {
+            return (
+              <button
+                key={group.id}
+                type="button"
+                onClick={() => navigateTo(group.defaultRoute)}
+                title={`${group.number}. ${lang === 'lo' ? group.labelLo : group.labelEn}`}
+                className={`w-full flex items-center justify-center p-2.5 rounded-lg transition-colors ${
+                  groupHasActive
+                    ? 'bg-[#12365B] text-white border border-[#2879C5]/50'
+                    : 'text-slate-400 hover:bg-slate-800/80 hover:text-white'
+                }`}
+              >
+                <GroupIcon className="w-4 h-4 shrink-0" />
+              </button>
+            );
+          }
+
+          if (isSingleChild) {
+            const child = group.children[0];
+            const active = activeRoute === child.route;
+            return (
+              <button
+                key={group.id}
+                type="button"
+                onClick={() => navigateTo(child.route)}
+                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors ${
+                  active
+                    ? 'bg-[#12365B] text-white'
+                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <GroupIcon className="w-4 h-4 shrink-0 text-sky-400/90" />
+                  <span className="font-mono text-[10px] text-slate-400 shrink-0">{group.number}</span>
+                  <span className="truncate">{lang === 'lo' ? group.labelLo : group.labelEn}</span>
+                </span>
+              </button>
+            );
+          }
+
+          return (
+            <div key={group.id} className="space-y-0.5">
+              <button
+                type="button"
+                onClick={() => toggleGroup(group.id)}
+                aria-expanded={isExpanded}
+                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors ${
+                  groupHasActive
+                    ? 'text-white bg-slate-800/70'
+                    : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <GroupIcon className="w-4 h-4 shrink-0 text-sky-400/90" />
+                  <span className="font-mono text-[10px] text-slate-400 shrink-0">{group.number}</span>
+                  <span className="truncate">{lang === 'lo' ? group.labelLo : group.labelEn}</span>
+                </span>
+                {isExpanded ? (
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                ) : (
+                  <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                )}
+              </button>
+
+              {isExpanded && (
+                <div className="pl-5 space-y-0.5 py-0.5">
+                  {group.children.map((child) => {
+                    const ChildIcon = child.icon;
+                    const active = activeRoute === child.route;
+                    return (
+                      <button
+                        key={child.route}
+                        type="button"
+                        onClick={() => navigateTo(child.route)}
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors ${
+                          active
+                            ? 'bg-[#12365B] text-white font-medium'
+                            : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-100'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <ChildIcon className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">{lang === 'lo' ? child.labelLo : child.labelEn}</span>
+                        </span>
+                        {child.route === 'workflows' && pendingApprovalCount > 0 && (
+                          <span className="font-mono text-[10px] font-semibold text-amber-300 tabular-nums shrink-0">
+                            {pendingApprovalCount}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </nav>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen flex bg-[#F5F7FB] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100">
+      {/* Desktop 13-Group Enterprise Sidebar */}
+      <aside
+        aria-label={lang === 'lo' ? 'ແຖບນຳທາງ LHSE' : 'LHSE Enterprise Sidebar'}
+        className={`hidden md:flex flex-col shrink-0 bg-[#0F172A] text-slate-200 border-r border-slate-800 sticky top-0 h-screen transition-all duration-200 ${
+          sidebarCollapsed ? 'w-[70px]' : 'w-[280px]'
+        }`}
+      >
+        <div className="h-14 px-3.5 flex items-center justify-between border-b border-slate-800 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-[#12365B] border border-[#2879C5]/50 flex items-center justify-center font-mono text-xs font-bold text-white shrink-0">
+              LH
+            </div>
+            {!sidebarCollapsed && (
+              <div className="min-w-0">
+                <div className="font-semibold text-sm text-white truncate whitespace-nowrap leading-tight">
+                  {LHSE_ORGANIZATION.appNameEn}
+                </div>
+                <div className="font-mono text-[10px] text-sky-400/90 truncate">
+                  13-Group Enterprise
+                </div>
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed((c) => !c)}
+            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className="p-1.5 text-slate-400 hover:text-white rounded-md hover:bg-slate-800 transition-colors shrink-0"
+          >
+            {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+          </button>
+        </div>
+
+        {renderSidebarNav(false)}
+
+        {!sidebarCollapsed && currentUser && (
+          <div className="p-3.5 border-t border-slate-800 text-xs text-slate-400 space-y-1 shrink-0">
+            <div className="font-medium text-slate-100 truncate">{currentUser.displayName}</div>
+            <div className="font-mono text-[11px] text-sky-400 truncate">{currentUser.roleCode}</div>
+            <button
+              type="button"
+              onClick={exitWorkspace}
+              className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-slate-300 hover:text-white transition-colors"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>{lang === 'lo' ? 'ອອກຈາກລະບົບ' : 'Sign out'}</span>
+            </button>
+          </div>
+        )}
+      </aside>
+
+      {/* Mobile Drawer (All 13 Groups) */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-50 md:hidden bg-slate-950/60"
+          onClick={() => setMobileMenuOpen(false)}
+        >
+          <div
+            className="w-[290px] max-w-[85vw] h-full bg-[#0F172A] text-slate-100 flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="h-14 px-4 flex items-center justify-between border-b border-slate-800 shrink-0">
+              <div className="flex items-center gap-2.5">
+                <div className="w-7 h-7 rounded-lg bg-[#12365B] border border-[#2879C5]/50 flex items-center justify-center font-mono text-[11px] font-bold text-white">
+                  LH
+                </div>
+                <span className="font-semibold text-sm text-white">{LHSE_ORGANIZATION.appNameEn}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Close navigation menu"
+                className="p-1.5 text-slate-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            {renderSidebarNav(true)}
+            <div className="p-3.5 border-t border-slate-800 shrink-0">
+              <button
+                type="button"
+                onClick={exitWorkspace}
+                className="flex items-center gap-2 text-xs text-slate-300 hover:text-white"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>{lang === 'lo' ? 'ອອກຈາກລະບົບ' : 'Sign out'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Main Workspace */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Isolated Demo Banner — strictly shown only in Demo Preview mode */}
+        {mode === 'demo' && (
+          <div className="bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-900 px-4 lg:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200">
+            <span>
+              {lang === 'lo'
+                ? 'ໂໝດຂໍ້ມູນຕົວຢ່າງ (ISOLATED DEMO PREVIEW) — ຂໍ້ມູນນີ້ແຍກອອກຈາກລະບົບຈິງ 100%.'
+                : 'ISOLATED DEMO PREVIEW — Sample data is completely separated from production records.'}
+            </span>
+            <button
+              type="button"
+              onClick={signInWithGoogle}
+              className="font-semibold text-[#12365B] dark:text-sky-300 hover:underline whitespace-nowrap"
+            >
+              {lang === 'lo' ? 'ເຂົ້າສູ່ລະບົບດ້ວຍ Google →' : 'Sign in with Google →'}
+            </button>
+          </div>
+        )}
+
+        {/* Top Breadcrumb & Controls Header */}
+        <header className="sticky top-0 z-30 h-14 bg-white dark:bg-[#0F172A] border-b border-slate-200/90 dark:border-slate-800 px-4 lg:px-6 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label={lang === 'lo' ? 'ເປີດເມນູ 13 ກຸ່ມ' : 'Open 13-group menu'}
+              className="md:hidden p-2 -ml-2 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-lg"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
+              <span className="font-mono text-xs text-[#2879C5] dark:text-sky-400 hidden sm:inline shrink-0">
+                {routeMeta.group.number}
+              </span>
+              <span className="text-slate-500 dark:text-slate-400 whitespace-nowrap hidden sm:inline truncate max-w-[200px]">
+                {lang === 'lo' ? routeMeta.group.labelLo : routeMeta.group.labelEn}
+              </span>
+              <span aria-hidden="true" className="text-slate-300 dark:text-slate-700 hidden sm:inline">/</span>
+              <span className="font-semibold text-[#12365B] dark:text-white truncate">
+                {lang === 'lo' ? routeMeta.item.labelLo : routeMeta.item.labelEn}
+              </span>
+            </nav>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              aria-label={lang === 'lo' ? 'ຄົ້ນຫາທົ່ວລະບົບ (Ctrl+K)' : 'Global search (Ctrl+K)'}
+              className="inline-flex items-center gap-2 px-3 py-1.5 text-xs text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{lang === 'lo' ? 'ຄົ້ນຫາ' : 'Search'}</span>
+              <kbd className="hidden md:inline font-mono text-[10px] text-slate-500 dark:text-slate-400">Ctrl+K</kbd>
+            </button>
+
+            <div className="inline-flex items-center p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg" role="group" aria-label="Language switch">
+              <button
+                type="button"
+                onClick={() => setLang('lo')}
+                aria-pressed={lang === 'lo'}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  lang === 'lo'
+                    ? 'bg-white dark:bg-slate-700 text-[#12365B] dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                ລາວ
+              </button>
+              <button
+                type="button"
+                onClick={() => setLang('en')}
+                aria-pressed={lang === 'en'}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  lang === 'en'
+                    ? 'bg-white dark:bg-slate-700 text-[#12365B] dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                EN
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setDarkMode((d) => !d)}
+              aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+              className="p-2 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 rounded-lg transition-colors"
+            >
+              {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+          </div>
+        </header>
+
+        {/* Active Enterprise Viewport */}
+        <main className="flex-1 p-4 lg:p-8 max-w-[1380px] w-full mx-auto pb-20 md:pb-10">
+          {activeRoute === 'dashboard' && (
+            <DashboardPage
+              lang={lang}
+              data={dashboardData}
+              loading={dataLoading}
+              error={dataError}
+              onNavigate={navigateTo}
+              onRetry={refreshWorkspaceData}
+            />
+          )}
+          {activeRoute === 'organization' && (
+            <OrganizationPage
+              lang={lang}
+              offices={offices}
+              departments={departments}
+              api={api}
+              onRefresh={refreshWorkspaceData}
+            />
+          )}
+          {activeRoute === 'employees' && (
+            <EmployeesPage
+              lang={lang}
+              employees={employees}
+              offices={offices}
+              departments={departments}
+              api={api}
+              onRefresh={refreshWorkspaceData}
+            />
+          )}
+          {activeRoute === 'workflows' && (
+            <WorkflowsPage
+              lang={lang}
+              workflows={workflows}
+              offices={offices}
+              departments={departments}
+              api={api}
+              onRefresh={refreshWorkspaceData}
+            />
+          )}
+          {activeRoute === 'iam' && (
+            <IamPage
+              lang={lang}
+              offices={offices}
+              departments={departments}
+              api={api}
+              onRefresh={refreshWorkspaceData}
+            />
+          )}
+          {activeRoute === 'audit' && <AuditLogsPage lang={lang} api={api} />}
+          {activeRoute === 'security-verification' && (
+            <SecurityVerificationPage lang={lang} api={api} />
+          )}
+          {activeRoute === 'reporting' && <ReportingPage lang={lang} data={dashboardData} />}
+          {activeRoute === 'settings' && (
+            <SettingsPage
+              lang={lang}
+              organization={dashboardData?.organization ?? organization}
+              api={api}
+              onRefresh={async () => {
+                await refreshWorkspaceData();
+                await refreshProfile();
+              }}
+            />
+          )}
+          {activeRoute === 'architecture' && (
+            <ArchitectureDocsPage
+              key={archSeedKey}
+              lang={lang}
+              initialSubTab={archInitialSubTab}
+              initialDocId={archDocId}
+              initialModulesQuery={archModulesQuery}
+              initialSchemaQuery={archSchemaQuery}
+            />
+          )}
+          {(activeRoute === 'mod-finance' ||
+            activeRoute === 'mod-business' ||
+            activeRoute === 'mod-flyash' ||
+            activeRoute === 'mod-procurement' ||
+            activeRoute === 'mod-assets' ||
+            activeRoute === 'mod-projects' ||
+            activeRoute === 'mod-edocument' ||
+            activeRoute === 'mod-collab') && (
+            <ModuleWorkspacePage
+              route={activeRoute}
+              lang={lang}
+              data={dashboardData}
+              onNavigate={navigateTo}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Compact Mobile Bottom Navigation (5 Primary Shortcuts) */}
+      <nav
+        aria-label={lang === 'lo' ? 'ເມນູລຸ່ມມືຖື' : 'Mobile bottom navigation'}
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 h-14 bg-white dark:bg-[#0F172A] border-t border-slate-200 dark:border-slate-800 grid grid-cols-5"
+      >
+        {MOBILE_SHORTCUT_ITEMS.map((shortcut) => {
+          const meta = findRouteMeta(shortcut.route);
+          const Icon = meta.item.icon;
+          const active = activeRoute === shortcut.route;
+          return (
+            <button
+              key={shortcut.route}
+              type="button"
+              onClick={() => navigateTo(shortcut.route)}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+                active ? 'text-[#12365B] dark:text-sky-400' : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              <span className="truncate max-w-[68px]">
+                {lang === 'lo' ? shortcut.labelLo : shortcut.labelEn}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
+
+      <GlobalSearchModal
+        open={searchOpen}
+        lang={lang}
+        onClose={() => setSearchOpen(false)}
+        onSelect={handleGlobalJump}
+      />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <EnterpriseShell />
+    </AuthProvider>
+  );
+}

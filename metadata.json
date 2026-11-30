@@ -1,0 +1,6 @@
+{
+  "name": "LHSE Smart E-Office",
+  "description": "ລະບົບ LHSE Smart E-Office ຄົບວົງຈອນ — Enterprise Management System for LHSE Enterprise (Vientiane HQ & Hongsa Fly Ash Office).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,57 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --lhse-primary: #12365B;
+    --lhse-primary-hover: #0E2B49;
+    --lhse-accent: #2879C5;
+    --lhse-accent-soft: #EBF4FC;
+    --lhse-sidebar: #0F172A;
+    --lhse-sidebar-border: #1E293B;
+    --lhse-canvas: #F5F7FB;
+    --lhse-surface: #FFFFFF;
+    --lhse-border: #E2E8F0;
+    --lhse-success: #16A34A;
+    --lhse-warning: #D97706;
+    --lhse-danger: #DC2626;
+  }
+
+  .dark {
+    --lhse-canvas: #0B1120;
+    --lhse-surface: #0F172A;
+    --lhse-border: #1E293B;
+  }
+
+  html {
+    font-family: "Noto Sans Lao", "Inter", system-ui, -apple-system, sans-serif;
+    line-height: 1.6;
+  }
+
+  code, pre, .font-mono {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.lao-leading {
+  line-height: 1.75;
+}
+
+/* Subtle dark scrollbar for 13-group sidebar */
+.sidebar-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+.sidebar-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.sidebar-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 9999px;
+}
+.sidebar-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}
