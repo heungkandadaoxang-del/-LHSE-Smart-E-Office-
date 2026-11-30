@@ -484,7 +484,7 @@ function EnterpriseShell() {
             <button
               type="button"
               onClick={() => setMfaModalOpen(true)}
-              aria-label={lang === 'lo' ? 'ຢືນຢັນ MFA (TOTP)' : 'Two-Factor Authentication (MFA)'}
+              aria-label={lang === 'lo' ? 'ຢືນຢັນ MFA & Session' : 'Session MFA & Active Sessions'}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                 currentUser?.mfaVerified
                   ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
@@ -493,7 +493,11 @@ function EnterpriseShell() {
             >
               <KeyRound className="w-3.5 h-3.5" />
               <span className="hidden lg:inline">
-                {currentUser?.mfaVerified ? 'MFA OK' : 'Verify MFA'}
+                {currentUser?.mfaVerified
+                  ? currentUser.stepUpVerified
+                    ? 'MFA · Step-Up'
+                    : 'Session MFA'
+                  : 'Verify MFA'}
               </span>
             </button>
 

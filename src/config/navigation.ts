@@ -217,7 +217,7 @@ export const ENTERPRISE_SIDEBAR_GROUPS: SidebarGroupConfig[] = [
     defaultRoute: 'audit',
     children: [
       { route: 'audit', labelLo: 'ບັນທຶກກວດສອບ & Hash Chain', labelEn: 'Immutable Audit Trail', icon: FileCheck2, phaseBadge: 'LIVE' },
-      { route: 'security-verification', labelLo: 'ຜົນກວດສອບຄວາມປອດໄພ V2.1', labelEn: 'V2.1 Security Verification', icon: ShieldAlert, phaseBadge: 'LIVE' },
+      { route: 'security-verification', labelLo: 'ຜົນກວດສອບຄວາມປອດໄພ V2.2', labelEn: 'V2.2 Security Verification', icon: ShieldAlert, phaseBadge: 'LIVE' },
     ],
   },
   {

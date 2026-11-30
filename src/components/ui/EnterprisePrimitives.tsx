@@ -41,7 +41,7 @@ interface KpiCardProps {
   subValue?: string;
   caption?: string;
   icon: LucideIcon;
-  tone?: 'primary' | 'accent' | 'warning' | 'success';
+  tone?: 'primary' | 'accent' | 'warning' | 'success' | 'danger';
   onClick?: () => void;
 }
 
@@ -61,7 +61,9 @@ export function KpiCard({
         ? 'text-[#D97706] dark:text-amber-400 bg-amber-500/10'
         : tone === 'success'
           ? 'text-[#16A34A] dark:text-emerald-400 bg-emerald-500/10'
-          : 'text-[#12365B] dark:text-sky-300 bg-[#12365B]/8 dark:bg-sky-500/10';
+          : tone === 'danger'
+            ? 'text-[#DC2626] dark:text-red-400 bg-red-500/10'
+            : 'text-[#12365B] dark:text-sky-300 bg-[#12365B]/8 dark:bg-sky-500/10';
 
   const content = (
     <div className="flex flex-col justify-between h-full">
@@ -152,7 +154,7 @@ export function StatusText({ status }: StatusTextProps) {
   const colorClass =
     upper === 'APPROVED' || upper === 'COMPLETED' || upper === 'ACTIVE' || upper === 'PASS' || upper === 'VERIFIED'
       ? 'text-[#16A34A] dark:text-emerald-400'
-      : upper === 'REJECTED' || upper === 'RETURNED' || upper === 'FAIL' || upper === 'CANCELLED'
+      : upper === 'REJECTED' || upper === 'RETURNED' || upper === 'FAIL' || upper === 'CANCELLED' || upper === 'BLOCKED' || upper === 'QUARANTINED'
         ? 'text-[#DC2626] dark:text-red-400'
         : upper === 'PARTIAL' || upper === 'SUBMITTED' || upper === 'UNDER_REVIEW' || upper === 'PENDING'
           ? 'text-[#D97706] dark:text-amber-400'

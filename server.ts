@@ -1,14 +1,36 @@
 import 'dotenv/config';
+import crypto from 'crypto';
 import express, { NextFunction, Request, Response } from 'express';
+import multer from 'multer';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { z } from 'zod';
 import { createServer as createViteServer } from 'vite';
-import { AuthRequest, requireAuth, requireRoles } from './src/middleware/auth.ts';
-import { recordUserLogoutRevocation } from './src/lib/firebase-admin.ts';
 import {
+  attachCorrelationId,
+  AuthRequest,
+  requireAuth,
+  requireRoles,
+  requireStepUpMfa,
+} from './src/middleware/auth.ts';
+import {
+  getFirebaseRevocationPolicySummary,
+  revokeFirebaseRefreshTokensIfAvailable,
+} from './src/lib/firebase-admin.ts';
+import { getEncryptionKeyConfigurationStatus } from './src/lib/cryptoEnvelope.ts';
+import {
+  createSignedDownloadToken,
+  DEFAULT_VAULT_MAX_FILE_BYTES,
+  getVaultInfrastructureStatus,
+  inspectUploadedFile,
+  readEncryptedPrivateBlob,
+  storeEncryptedPrivateBlob,
+  verifySignedDownloadToken,
+} from './src/lib/vaultStorage.ts';
+import {
+  addVaultDocumentVersion,
+  adminResetUserMfa,
   beginUserMfaSetup,
-  clearUserMfaSession,
   countUnreadNotifications,
   createCorrespondence,
   createDepartment,
@@ -17,6 +39,7 @@ import {
   createNotification,
   createOffice,
   createVaultDocument,
+  createVaultDocumentWithBinary,
   createWorkflowRequest,
   deleteCorrespondence,
   deleteDepartment,
@@ -31,8 +54,10 @@ import {
   getEmployeeById,
   getMeetingById,
   getPrimaryOrganization,
+  getSessionById,
   getUserById,
   getVaultDocumentById,
+  getVaultDocumentVersion,
   getWorkflowRequestById,
   listApprovalActions,
   listAuditLogs,
@@ -43,12 +68,21 @@ import {
   listNotificationsForUser,
   listOffices,
   listUsers,
+  listUserSessions,
+  listVaultDocumentAccessLogs,
   listVaultDocuments,
+  listVaultDocumentVersions,
   listWorkflowRequests,
   markAllNotificationsRead,
   markNotificationRead,
   notifyScopedUsers,
   preRegisterAuthorizedUser,
+  quarantineOrReleaseVaultDocument,
+  recordVaultAccessLog,
+  recoverMfaWithCode,
+  revokeAllUserSessions,
+  revokeSessionById,
+  rotatePersistentSession,
   transferEmployee,
   updateCorrespondenceStatus,
   updateDepartment,
@@ -61,6 +95,7 @@ import {
   verifyAuditChainInDb,
   verifyUserMfaTotp,
   writeAuditLog,
+  writeSecurityEvent,
 } from './src/db/repository.ts';
 import {
   validateLakAmount,
@@ -68,7 +103,9 @@ import {
   validateTransferInput,
 } from './src/phase1/domainLogic.ts';
 import {
+  buildProductionSecurityHeaders,
   canActOnWorkflowRecord,
+  canChangeDocumentClassification,
   canCreateWorkflowForScope,
   canMutateCorrespondenceRecord,
   canMutateMeetingRecord,
@@ -79,6 +116,7 @@ import {
   canReadVaultDocument,
   canReadWorkflowRecord,
   createRateLimiter,
+  evaluateSessionValidity,
   isTrustedMutationOrigin,
   validateRoleChangeAuthorization,
 } from './src/phase1/securityPolicy.ts';
@@ -109,26 +147,61 @@ const USER_DIRECTORY_READ_ROLES: RoleCode[] = [
 const readRateLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 300 });
 const mutationRateLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 80 });
 
+const vaultUploadMiddleware = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: DEFAULT_VAULT_MAX_FILE_BYTES + 1024,
+    files: 1,
+  },
+});
+
 function sendSafeServerError(res: Response, error: unknown, fallbackMessage: string) {
   const errCode =
     typeof error === 'object' && error !== null && 'code' in error
       ? String((error as { code?: unknown }).code)
       : '';
   const errMsg = error instanceof Error ? error.message : fallbackMessage;
+  const correlationId = res.getHeader('X-Correlation-Id');
 
-  if (errCode === 'DB_UNIQUE_VIOLATION') {
-    return res.status(409).json({ code: 'DB_UNIQUE_VIOLATION', error: errMsg });
+  if (errCode === 'MFA_RATE_LIMITED') {
+    const retryAfter =
+      typeof error === 'object' && error !== null && 'retryAfterSeconds' in error
+        ? Number((error as { retryAfterSeconds?: unknown }).retryAfterSeconds) || 60
+        : 60;
+    res.setHeader('Retry-After', String(retryAfter));
+    return res.status(429).json({
+      code: 'MFA_RATE_LIMITED',
+      error: errMsg,
+      retryAfterSeconds: retryAfter,
+      correlationId,
+    });
+  }
+  if (
+    errCode === 'AUTH_REAUTH_REQUIRED' ||
+    errCode === 'MFA_CURRENT_VERIFICATION_REQUIRED' ||
+    errCode === 'MFA_DISABLED_BY_ADMIN' ||
+    errCode === 'DENY_SELF_MFA_RESET'
+  ) {
+    return res.status(403).json({ code: errCode, error: errMsg, correlationId });
+  }
+  if (errCode === 'DB_UNIQUE_VIOLATION' || errCode === 'WORKFLOW_VERSION_CONFLICT' || errCode === 'LAST_ADMIN_LOCKOUT_PREVENTED') {
+    return res.status(409).json({ code: errCode, error: errMsg, correlationId });
   }
   if (errCode === 'DB_FOREIGN_KEY_VIOLATION') {
-    return res.status(400).json({ code: 'DB_FOREIGN_KEY_VIOLATION', error: errMsg });
+    return res.status(400).json({ code: 'DB_FOREIGN_KEY_VIOLATION', error: errMsg, correlationId });
   }
-  if (errCode === 'WORKFLOW_VERSION_CONFLICT') {
-    return res.status(409).json({ code: 'WORKFLOW_VERSION_CONFLICT', error: errMsg });
+  if (
+    errCode === 'INVALID_MFA_CODE' ||
+    errCode === 'MFA_NOT_ENROLLED' ||
+    errCode === 'MFA_CODE_REPLAYED' ||
+    errCode === 'INVALID_RECOVERY_CODE'
+  ) {
+    return res.status(400).json({ code: errCode, error: errMsg, correlationId });
   }
-  if (errCode === 'INVALID_MFA_CODE' || errCode === 'MFA_NOT_ENROLLED' || errCode === 'MFA_CODE_REPLAYED') {
-    return res.status(400).json({ code: errCode, error: errMsg });
+  if (errCode === 'ENCRYPTION_KEY_UNAVAILABLE' || errCode === 'ENCRYPTION_KEY_INVALID') {
+    return res.status(503).json({ code: errCode, error: errMsg, correlationId });
   }
-  return res.status(500).json({ code: 'INTERNAL_SERVER_ERROR', error: fallbackMessage });
+  return res.status(500).json({ code: 'INTERNAL_SERVER_ERROR', error: fallbackMessage, correlationId });
 }
 
 function validateUuidParam(paramName = 'id') {
@@ -219,8 +292,20 @@ const userRoleUpdateSchema = z.object({
   status: z.enum(['ACTIVE', 'INACTIVE']).optional(),
 });
 
+const mfaSetupSchema = z.object({
+  currentTotpCode: z.string().trim().regex(/^\d{6}$/).optional(),
+});
+
 const mfaVerifySchema = z.object({
   code: z.string().trim().regex(/^\d{6}$/, 'MFA code must be a 6-digit number'),
+});
+
+const mfaRecoverySchema = z.object({
+  recoveryCode: z.string().trim().min(10).max(40),
+});
+
+const adminMfaResetSchema = z.object({
+  reason: z.string().trim().min(5).max(300).default('Administrator security reset'),
 });
 
 const orgSettingsSchema = z.object({
@@ -281,11 +366,36 @@ const vaultDocCreateSchema = z.object({
   retentionUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
 });
 
+const vaultUploadMetaSchema = z.object({
+  officeId: z.string().uuid(),
+  departmentId: z.string().uuid(),
+  titleLo: z.string().trim().min(3).max(240),
+  titleEn: z.string().trim().min(3).max(240),
+  category: z.enum(['POLICY', 'CONTRACT', 'FINANCE', 'HR', 'OPERATIONS', 'AUDIT']).default('POLICY'),
+  classification: z.enum(['PUBLIC', 'INTERNAL', 'CONFIDENTIAL', 'RESTRICTED']).default('INTERNAL'),
+  description: z.string().trim().max(1500).default(''),
+  retentionUntil: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null)),
+});
+
 const vaultDocUpdateSchema = z.object({
   classification: z.enum(['PUBLIC', 'INTERNAL', 'CONFIDENTIAL', 'RESTRICTED']).optional(),
   description: z.string().trim().max(1500).optional(),
   retentionUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
   status: z.enum(['ACTIVE', 'ARCHIVED']).optional(),
+});
+
+const vaultDownloadTokenSchema = z.object({
+  disposition: z.enum(['attachment', 'inline']).default('attachment'),
+  versionNumber: z.coerce.number().int().min(1).optional(),
+});
+
+const vaultQuarantineSchema = z.object({
+  quarantine: z.boolean(),
+  reason: z.string().trim().min(3).max(400).default('Security review quarantine'),
 });
 
 const safeUrlSchema = z
@@ -347,18 +457,26 @@ async function startServer() {
 
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
+  app.use(attachCorrelationId);
   app.use(express.json({ limit: '1mb' }));
 
-  // Baseline security headers (avoid X-Frame-Options so preview iframe works; allow popups for Firebase Auth)
-  app.use((_req, res, next) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
-    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  const isProd = process.env.NODE_ENV === 'production';
+
+  // Production security headers & Firebase-compatible Content-Security-Policy
+  app.use((req, res, next) => {
+    const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+    const headers = buildProductionSecurityHeaders({
+      isProduction: isProd,
+      isHttps,
+      trustedFrameAncestors: process.env.TRUSTED_FRAME_ANCESTORS,
+    });
+    for (const [k, v] of Object.entries(headers)) {
+      res.setHeader(k, v);
+    }
     next();
   });
 
-  // Strict no-cache, rate-limiting, and same-origin CSRF enforcement on all /api/* routes
+  // Strict no-cache, rate-limiting, and trusted-origin CSRF enforcement on all /api/* routes
   app.use('/api', (req, res, next) => {
     res.setHeader('Cache-Control', 'no-store, private');
     res.setHeader('Pragma', 'no-cache');
@@ -375,26 +493,42 @@ async function startServer() {
       return res.status(429).json({
         code: 'RATE_LIMIT_EXCEEDED',
         error: 'Too many requests. Please slow down and try again shortly.',
+        correlationId: res.getHeader('X-Correlation-Id'),
       });
     }
 
     if (isMutation) {
       const origin = req.headers.origin;
       const referer = req.headers.referer;
-      const host = (req.headers['x-forwarded-host'] as string | undefined) ?? req.headers.host;
-      if (!isTrustedMutationOrigin(origin, host, referer)) {
+      const trustedOriginsCsv = process.env.TRUSTED_ORIGINS;
+      // Never blindly trust arbitrary x-forwarded-host in production or when TRUSTED_ORIGINS is configured
+      const effectiveHost =
+        isProd || (trustedOriginsCsv && trustedOriginsCsv.trim().length > 0)
+          ? req.headers.host
+          : ((req.headers['x-forwarded-host'] as string | undefined) ?? req.headers.host);
+      if (!isTrustedMutationOrigin(origin, effectiveHost, referer, trustedOriginsCsv)) {
         return res.status(403).json({
           code: 'DENY_CSRF_ORIGIN',
           error: 'Cross-origin state-changing API requests are blocked.',
+          correlationId: res.getHeader('X-Correlation-Id'),
         });
       }
     }
     return next();
   });
 
-  // Liveness endpoint (no DB exposure)
+  // Liveness endpoint (sanitized infrastructure summary, zero secrets or DB error exposure)
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'lhse-smart-e-office', phase: '2.1' });
+    res.json({
+      ok: true,
+      service: 'lhse-smart-e-office',
+      phase: '2.2',
+      security: {
+        revocation: getFirebaseRevocationPolicySummary(),
+        encryption: getEncryptionKeyConfigurationStatus(),
+        vault: getVaultInfrastructureStatus(),
+      },
+    });
   });
 
   // Current authenticated profile
@@ -407,12 +541,27 @@ async function startServer() {
     }
   });
 
-  // Server-side logout revocation + MFA session clear + audit trail
+  // --- V2.2 Persistent PostgreSQL Session Management ---
+
+  app.get('/api/auth/sessions', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const sessions = await listUserSessions(req.dbUser!.id);
+      res.json(
+        sessions.map((s) => ({
+          ...s,
+          isCurrent: s.id === req.dbUser!.sessionId,
+        })),
+      );
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to list active sessions');
+    }
+  });
+
+  // Server-side current-session logout revocation (PostgreSQL durable across restarts)
   app.post('/api/auth/logout', requireAuth, async (req: AuthRequest, res) => {
     try {
       const actor = req.dbUser!;
-      recordUserLogoutRevocation(req.user!.uid);
-      await clearUserMfaSession(actor.id);
+      await revokeSessionById(actor.sessionId, actor, 'USER_LOGOUT', req.correlationId);
       await writeAuditLog({
         organizationId: actor.organizationId,
         officeId: actor.officeId,
@@ -422,31 +571,113 @@ async function startServer() {
         actorRole: actor.roleCode,
         module: 'AUTH',
         action: 'AUTH_LOGOUT',
-        entityType: 'users',
-        entityId: actor.id,
-        summaryLo: `ອອກຈາກລະບົບ ແລະ ຖອນສິດ Session ຂອງ ${actor.email}`,
-        summaryEn: `Signed out and revoked active session for ${actor.email}`,
+        entityType: 'user_sessions',
+        entityId: actor.sessionId,
+        summaryLo: `ອອກຈາກລະບົບ ແລະ ຖອນສິດ Session ${actor.sessionId.slice(0, 8)} ຂອງ ${actor.email}`,
+        summaryEn: `Signed out and persistently revoked session ${actor.sessionId.slice(0, 8)} for ${actor.email}`,
+        metadataJson: { correlationId: req.correlationId },
       });
-      return res.json({ signedOut: true });
+      return res.json({ signedOut: true, revokedSessionId: actor.sessionId });
     } catch (error: unknown) {
       return sendSafeServerError(res, error, 'Failed to process logout');
     }
   });
 
-  // Real RFC 6238 TOTP MFA endpoints
+  // Logout all devices (PostgreSQL revoke all + upstream Firebase refresh token revocation when available)
+  app.post('/api/auth/logout-all', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const actor = req.dbUser!;
+      const [dbRevoked, upstream] = await Promise.all([
+        revokeAllUserSessions(actor.id, actor, 'USER_LOGOUT_ALL', req.correlationId),
+        revokeFirebaseRefreshTokensIfAvailable(req.user!.uid),
+      ]);
+      return res.json({
+        signedOutAll: true,
+        revokedCount: dbRevoked.revokedCount,
+        revokedBefore: dbRevoked.revokedBefore,
+        upstreamFirebaseRevoked: upstream.upstreamRevoked,
+      });
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to revoke all sessions');
+    }
+  });
+
+  app.post('/api/auth/sessions/:id/revoke', requireAuth, validateUuidParam('id'), async (req: AuthRequest, res) => {
+    try {
+      const targetSession = await getSessionById(req.params.id);
+      if (!targetSession) {
+        return res.status(404).json({ error: 'Session not found' });
+      }
+      const actor = req.dbUser!;
+      const isSelf = targetSession.userId === actor.id;
+      const isAdmin = actor.roleCode === 'EXECUTIVE_MD' || actor.roleCode === 'SUPER_ADMIN';
+      if (!isSelf && !isAdmin) {
+        return res.status(403).json({
+          code: 'DENY_OWNERSHIP_MISMATCH',
+          error: 'Forbidden: you can only revoke your own sessions.',
+        });
+      }
+      const revoked = await revokeSessionById(
+        targetSession.id,
+        actor,
+        isSelf ? 'USER_REVOKED_SESSION' : 'ADMIN_REVOKED_SESSION',
+        req.correlationId,
+      );
+      return res.json({ revoked: true, session: revoked });
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to revoke session');
+    }
+  });
+
+  app.post('/api/auth/sessions/rotate', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const actor = req.dbUser!;
+      const rotated = await rotatePersistentSession(
+        actor.sessionId,
+        actor,
+        req.user?.auth_time ?? req.user?.iat ?? Math.floor(Date.now() / 1000),
+        req.ip || 'unknown',
+        String(req.headers['user-agent'] ?? ''),
+        req.correlationId,
+      );
+      res.setHeader('X-LHSE-Session-Id', rotated.id);
+      return res.json({ rotated: true, session: { ...rotated, isCurrent: true } });
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to rotate session');
+    }
+  });
+
+  // --- V2.2 Encrypted, Session-Bound RFC 6238 TOTP MFA Endpoints ---
+
   app.get('/api/auth/mfa/status', requireAuth, (req: AuthRequest, res) => {
     const u = req.dbUser!;
+    const enc = getEncryptionKeyConfigurationStatus();
     res.json({
+      mfaState: u.mfaState,
       mfaEnabled: u.mfaEnabled,
       mfaVerified: u.mfaVerified,
       mfaVerifiedAt: u.mfaVerifiedAt,
       method: u.mfaMethod,
+      sessionId: u.sessionId,
+      sessionBound: true,
+      stepUpVerified: u.stepUpVerified,
+      stepUpExpiresAt: u.stepUpExpiresAt,
+      encryptionMode: enc.mode,
     });
   });
 
   app.post('/api/auth/mfa/setup', requireAuth, async (req: AuthRequest, res) => {
+    const parsed = mfaSetupSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(400).json({ code: 'INVALID_MFA_CODE', error: 'Invalid current MFA code format.' });
+    }
     try {
-      const setup = await beginUserMfaSetup(req.dbUser!);
+      const setup = await beginUserMfaSetup(req.dbUser!, {
+        tokenAuthTimeSec: req.user?.auth_time,
+        currentTotpCode: parsed.data.currentTotpCode,
+        correlationId: req.correlationId,
+        ipAddress: req.ip || 'unknown',
+      });
       return res.json(setup);
     } catch (error: unknown) {
       return sendSafeServerError(res, error, 'Failed to initialize MFA setup');
@@ -459,14 +690,41 @@ async function startServer() {
       return res.status(400).json({ code: 'INVALID_MFA_CODE', error: 'Please enter a valid 6-digit code.' });
     }
     try {
-      const updated = await verifyUserMfaTotp(req.dbUser!, parsed.data.code);
+      const result = await verifyUserMfaTotp(req.dbUser!, {
+        sessionId: req.dbUser!.sessionId,
+        code: parsed.data.code,
+        ipAddress: req.ip || 'unknown',
+        correlationId: req.correlationId,
+      });
       return res.json({
         verified: true,
-        user: updated,
-        mfaVerifiedAt: updated.mfaVerifiedAt,
+        user: result.user,
+        sessionId: req.dbUser!.sessionId,
+        mfaVerifiedAt: result.verifiedAt,
+        stepUpVerified: true,
+        stepUpExpiresAt: new Date(Date.parse(result.verifiedAt) + 15 * 60 * 1000).toISOString(),
       });
     } catch (error: unknown) {
       return sendSafeServerError(res, error, 'Failed to verify MFA code');
+    }
+  });
+
+  app.post('/api/auth/mfa/recovery', requireAuth, async (req: AuthRequest, res) => {
+    const parsed = mfaRecoverySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ code: 'INVALID_RECOVERY_CODE', error: 'Please provide a valid MFA recovery code.' });
+    }
+    try {
+      const result = await recoverMfaWithCode(req.dbUser!, {
+        recoveryCode: parsed.data.recoveryCode,
+        tokenAuthTimeSec: req.user?.auth_time,
+        correlationId: req.correlationId,
+        ipAddress: req.ip || 'unknown',
+      });
+      await revokeFirebaseRefreshTokensIfAvailable(req.user!.uid);
+      return res.json(result);
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to process MFA recovery');
     }
   });
 
@@ -945,6 +1203,7 @@ async function startServer() {
     '/api/users',
     requireAuth,
     requireRoles(['EXECUTIVE_MD', 'SUPER_ADMIN', 'HR_MANAGER']),
+    requireStepUpMfa('pre-registering enterprise accounts'),
     async (req: AuthRequest, res) => {
       const parsed = userPreRegisterSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -974,6 +1233,7 @@ async function startServer() {
     requireAuth,
     validateUuidParam('id'),
     requireRoles(['EXECUTIVE_MD', 'SUPER_ADMIN', 'HR_MANAGER']),
+    requireStepUpMfa('changing user roles or account status'),
     async (req: AuthRequest, res) => {
       const parsed = userRoleUpdateSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -996,9 +1256,63 @@ async function startServer() {
 
         const updated = await updateUserRoleAndScope(req.params.id, req.dbUser!, parsed.data);
         if (!updated) return res.status(404).json({ error: 'User not found' });
+        if (parsed.data.status === 'INACTIVE' && target.uid && !target.uid.startsWith('pending:')) {
+          await revokeFirebaseRefreshTokensIfAvailable(target.uid);
+        }
         return res.json(updated);
       } catch (error: unknown) {
         return sendSafeServerError(res, error, 'Failed to update user role');
+      }
+    },
+  );
+
+  app.post(
+    '/api/users/:id/mfa-reset',
+    requireAuth,
+    validateUuidParam('id'),
+    requireRoles(['EXECUTIVE_MD', 'SUPER_ADMIN']),
+    requireStepUpMfa('resetting user MFA'),
+    async (req: AuthRequest, res) => {
+      const parsed = adminMfaResetSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return res.status(400).json({ error: 'Please provide a valid MFA reset reason.' });
+      }
+      try {
+        const result = await adminResetUserMfa(req.params.id, req.dbUser!, {
+          reason: parsed.data.reason,
+          correlationId: req.correlationId,
+          ipAddress: req.ip || 'unknown',
+        });
+        if (!result) return res.status(404).json({ error: 'User not found' });
+        if (result.targetUid && !result.targetUid.startsWith('pending:')) {
+          await revokeFirebaseRefreshTokensIfAvailable(result.targetUid);
+        }
+        return res.json(result);
+      } catch (error: unknown) {
+        return sendSafeServerError(res, error, 'Failed to reset user MFA');
+      }
+    },
+  );
+
+  app.post(
+    '/api/users/:id/revoke-sessions',
+    requireAuth,
+    validateUuidParam('id'),
+    requireRoles(['EXECUTIVE_MD', 'SUPER_ADMIN']),
+    requireStepUpMfa('revoking user sessions'),
+    async (req: AuthRequest, res) => {
+      try {
+        const target = await getUserById(req.params.id);
+        if (!target) return res.status(404).json({ error: 'User not found' });
+        const dbRes = await revokeAllUserSessions(target.id, req.dbUser!, 'ADMIN_FORCE_LOGOUT', req.correlationId);
+        let upstreamRevoked = false;
+        if (target.uid && !target.uid.startsWith('pending:')) {
+          const up = await revokeFirebaseRefreshTokensIfAvailable(target.uid);
+          upstreamRevoked = up.upstreamRevoked;
+        }
+        return res.json({ ...dbRes, upstreamFirebaseRevoked: upstreamRevoked });
+      } catch (error: unknown) {
+        return sendSafeServerError(res, error, 'Failed to revoke user sessions');
       }
     },
   );
@@ -1089,7 +1403,12 @@ async function startServer() {
     }
   });
 
-  // --- Phase 2 Module 2: Secure Enterprise Document Vault ---
+  // --- Phase 2 Module 2: Secure Enterprise Document Vault (V2.2 Binary Upload, Versioning, Signed Downloads & Quarantine) ---
+
+  app.get('/api/vault-documents/status', requireAuth, (_req: AuthRequest, res) => {
+    res.json(getVaultInfrastructureStatus());
+  });
+
   app.get('/api/vault-documents', requireAuth, async (req: AuthRequest, res) => {
     try {
       const all = await listVaultDocuments();
@@ -1100,6 +1419,373 @@ async function startServer() {
     }
   });
 
+  // Real multipart/form-data binary file upload with magic-byte sniffing, SHA-256 verification, & encrypted private storage
+  app.post('/api/vault-documents/upload', requireAuth, (req: AuthRequest, res: Response) => {
+    vaultUploadMiddleware.single('file')(req, res, async (uploadErr: unknown) => {
+      if (uploadErr) {
+        const isLimit = uploadErr instanceof multer.MulterError && uploadErr.code === 'LIMIT_FILE_SIZE';
+        return res.status(400).json({
+          code: isLimit ? 'FILE_TOO_LARGE' : 'UPLOAD_PARSE_ERROR',
+          error: isLimit
+            ? `File exceeds maximum allowed vault upload size (${Math.round(DEFAULT_VAULT_MAX_FILE_BYTES / (1024 * 1024))} MB).`
+            : 'Invalid multipart upload request.',
+        });
+      }
+      if (!req.file) {
+        return res.status(400).json({ code: 'MISSING_FILE', error: 'A binary document file is required.' });
+      }
+      const parsed = vaultUploadMetaSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: 'Invalid vault document metadata', details: parsed.error.flatten() });
+      }
+
+      const actor = req.dbUser!;
+      const authz = canMutateVaultDocument(actor, {
+        departmentId: parsed.data.departmentId,
+        officeId: parsed.data.officeId,
+        classification: parsed.data.classification,
+      });
+      if (!authz.allowed) {
+        return res.status(403).json({ code: authz.code, error: authz.reason });
+      }
+
+      const inspection = inspectUploadedFile({
+        fileName: req.file.originalname,
+        claimedMimeType: req.file.mimetype,
+        buffer: req.file.buffer,
+      });
+      if (!inspection.allowed) {
+        await writeSecurityEvent({
+          organizationId: actor.organizationId,
+          officeId: parsed.data.officeId,
+          departmentId: parsed.data.departmentId,
+          actorUserId: actor.id,
+          actorEmail: actor.email,
+          eventType: 'VAULT_UNSAFE_UPLOAD_BLOCKED',
+          severity: 'HIGH',
+          correlationId: req.correlationId,
+          ipAddress: req.ip || 'unknown',
+          detailsJson: {
+            code: inspection.code,
+            fileName: inspection.sanitizedFileName,
+            fileSizeBytes: inspection.fileSizeBytes,
+            scanNotes: inspection.scanNotes,
+          },
+        });
+        return res.status(400).json({
+          code: inspection.code,
+          error: inspection.reason,
+          scanStatus: inspection.scanStatus,
+        });
+      }
+
+      try {
+        const docId = crypto.randomUUID();
+        const stored = await storeEncryptedPrivateBlob({
+          organizationId: actor.organizationId,
+          documentId: docId,
+          versionNumber: 1,
+          buffer: req.file.buffer,
+        });
+
+        const created = await createVaultDocumentWithBinary(actor, {
+          id: docId,
+          officeId: parsed.data.officeId,
+          departmentId: parsed.data.departmentId,
+          titleLo: parsed.data.titleLo,
+          titleEn: parsed.data.titleEn,
+          category: parsed.data.category,
+          classification: parsed.data.classification,
+          fileName: inspection.sanitizedFileName,
+          detectedMimeType: inspection.detectedMimeType,
+          claimedMimeType: req.file.mimetype || '',
+          fileSizeBytes: inspection.fileSizeBytes,
+          sha256Checksum: inspection.sha256Checksum,
+          storageProvider: stored.storageProvider,
+          storageObjectKey: stored.storageObjectKey,
+          scanStatus: inspection.scanStatus,
+          scanNotes: inspection.scanNotes,
+          description: parsed.data.description,
+          retentionUntil: parsed.data.retentionUntil,
+          ipAddress: req.ip || 'unknown',
+          correlationId: req.correlationId || '',
+        });
+
+        return res.status(201).json(created);
+      } catch (error: unknown) {
+        return sendSafeServerError(res, error, 'Failed to store encrypted vault file');
+      }
+    });
+  });
+
+  // Upload a new encrypted binary version for an existing vault document
+  app.post(
+    '/api/vault-documents/:id/versions',
+    requireAuth,
+    validateUuidParam('id'),
+    (req: AuthRequest, res: Response) => {
+      vaultUploadMiddleware.single('file')(req, res, async (uploadErr: unknown) => {
+        if (uploadErr || !req.file) {
+          return res.status(400).json({
+            code: 'UPLOAD_ERROR',
+            error: 'A valid file within the size limit is required to upload a new version.',
+          });
+        }
+        try {
+          const existing = await getVaultDocumentById(req.params.id);
+          if (!existing) return res.status(404).json({ error: 'Vault document not found' });
+          const actor = req.dbUser!;
+          const authz = canMutateVaultDocument(actor, existing);
+          if (!authz.allowed) {
+            return res.status(403).json({ code: authz.code, error: authz.reason });
+          }
+
+          const inspection = inspectUploadedFile({
+            fileName: req.file.originalname,
+            claimedMimeType: req.file.mimetype,
+            buffer: req.file.buffer,
+          });
+          if (!inspection.allowed) {
+            return res.status(400).json({ code: inspection.code, error: inspection.reason });
+          }
+
+          const nextVersionNum = (existing.currentVersionNumber ?? 1) + 1;
+          const stored = await storeEncryptedPrivateBlob({
+            organizationId: actor.organizationId,
+            documentId: existing.id,
+            versionNumber: nextVersionNum,
+            buffer: req.file.buffer,
+          });
+
+          const updated = await addVaultDocumentVersion(existing.id, actor, {
+            fileName: inspection.sanitizedFileName,
+            detectedMimeType: inspection.detectedMimeType,
+            claimedMimeType: req.file.mimetype || '',
+            fileSizeBytes: inspection.fileSizeBytes,
+            sha256Checksum: inspection.sha256Checksum,
+            storageProvider: stored.storageProvider,
+            storageObjectKey: stored.storageObjectKey,
+            scanStatus: inspection.scanStatus,
+            scanNotes: inspection.scanNotes,
+            ipAddress: req.ip || 'unknown',
+            correlationId: req.correlationId || '',
+          });
+          return res.status(201).json(updated);
+        } catch (error: unknown) {
+          return sendSafeServerError(res, error, 'Failed to upload new document version');
+        }
+      });
+    },
+  );
+
+  app.get('/api/vault-documents/:id/versions', requireAuth, validateUuidParam('id'), async (req: AuthRequest, res) => {
+    try {
+      const existing = await getVaultDocumentById(req.params.id);
+      if (!existing) return res.status(404).json({ error: 'Vault document not found' });
+      const access = canReadVaultDocument(req.dbUser!, existing);
+      if (!access.allowed) {
+        return res.status(403).json({ code: access.code, error: access.reason });
+      }
+      return res.json(await listVaultDocumentVersions(existing.id));
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to list document versions');
+    }
+  });
+
+  app.get('/api/vault-documents/:id/access-logs', requireAuth, validateUuidParam('id'), async (req: AuthRequest, res) => {
+    try {
+      const existing = await getVaultDocumentById(req.params.id);
+      if (!existing) return res.status(404).json({ error: 'Vault document not found' });
+      const access = canReadVaultDocument(req.dbUser!, existing);
+      if (!access.allowed) {
+        return res.status(403).json({ code: access.code, error: access.reason });
+      }
+      return res.json(await listVaultDocumentAccessLogs(existing.id));
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to load document access history');
+    }
+  });
+
+  // Issue a short-lived (60s) signed authorized download/preview token bound to userId + sessionId + docId
+  app.post(
+    '/api/vault-documents/:id/download-token',
+    requireAuth,
+    validateUuidParam('id'),
+    async (req: AuthRequest, res) => {
+      const parsed = vaultDownloadTokenSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return res.status(400).json({ error: 'Invalid download token request' });
+      }
+      try {
+        const actor = req.dbUser!;
+        const existing = await getVaultDocumentById(req.params.id);
+        if (!existing) return res.status(404).json({ error: 'Vault document not found' });
+
+        const access = canReadVaultDocument(actor, existing);
+        if (!access.allowed) {
+          await recordVaultAccessLog({
+            organizationId: existing.organizationId,
+            officeId: existing.officeId,
+            departmentId: existing.departmentId,
+            documentId: existing.id,
+            versionNumber: existing.currentVersionNumber,
+            actorUserId: actor.id,
+            actorEmail: actor.email,
+            actorRole: actor.roleCode,
+            action: 'DOWNLOAD_DENIED',
+            ipAddress: req.ip || 'unknown',
+            correlationId: req.correlationId || '',
+          });
+          return res.status(403).json({ code: access.code, error: access.reason });
+        }
+
+        if (existing.status === 'QUARANTINED' || existing.scanStatus === 'QUARANTINED') {
+          return res.status(403).json({
+            code: 'VAULT_DOCUMENT_QUARANTINED',
+            error: 'This document is quarantined and cannot be downloaded until released by an authorized manager.',
+          });
+        }
+
+        if (existing.classification === 'RESTRICTED' && (!actor.mfaVerified || !actor.stepUpVerified)) {
+          return res.status(403).json({
+            code: 'DENY_STEP_UP_MFA_REQUIRED',
+            error: 'Downloading RESTRICTED vault documents requires recent (15-minute) session-bound MFA verification.',
+          });
+        }
+
+        const targetVersionNumber = parsed.data.versionNumber ?? existing.currentVersionNumber ?? 1;
+        const versionRow = await getVaultDocumentVersion(existing.id, targetVersionNumber);
+        const hasBinary = Boolean(versionRow?.storageObjectKey || existing.storageObjectKey);
+        if (!hasBinary) {
+          return res.status(404).json({
+            code: 'VAULT_BINARY_NOT_UPLOADED',
+            error: 'This legacy record contains metadata only. Upload a real file version to enable authorized download.',
+          });
+        }
+
+        const signed = createSignedDownloadToken({
+          docId: existing.id,
+          versionNumber: targetVersionNumber,
+          userId: actor.id,
+          sessionId: actor.sessionId,
+          disposition: parsed.data.disposition,
+        });
+
+        return res.json({
+          token: signed.token,
+          downloadUrl: `/api/vault-documents/download/${encodeURIComponent(signed.token)}`,
+          expiresAt: signed.expiresAt,
+          versionNumber: targetVersionNumber,
+        });
+      } catch (error: unknown) {
+        return sendSafeServerError(res, error, 'Failed to issue signed download token');
+      }
+    },
+  );
+
+  // Authorized decrypted binary download / safe inline preview via short-lived HMAC token
+  app.get('/api/vault-documents/download/:token', async (req: AuthRequest, res) => {
+    try {
+      const check = verifySignedDownloadToken(req.params.token);
+      if (!check.valid || !check.payload) {
+        return res.status(check.code === 'DOWNLOAD_TOKEN_EXPIRED' ? 401 : 403).json({
+          code: check.code || 'INVALID_DOWNLOAD_TOKEN',
+          error: 'Download link is invalid or has expired. Request a new authorized download.',
+        });
+      }
+
+      const { docId, versionNumber, userId, sessionId, disposition } = check.payload;
+      const session = await getSessionById(sessionId);
+      if (!session) {
+        return res.status(401).json({ code: 'SESSION_REVOKED', error: 'Bound session is no longer active.' });
+      }
+      const sessionCheck = evaluateSessionValidity({
+        session,
+        expectedUserId: userId,
+        expectedFirebaseUid: session.firebaseUid,
+      });
+      if (!sessionCheck.valid) {
+        return res.status(401).json({ code: sessionCheck.code, error: sessionCheck.reason });
+      }
+
+      const [doc, user, ver] = await Promise.all([
+        getVaultDocumentById(docId),
+        getUserById(userId),
+        getVaultDocumentVersion(docId, versionNumber),
+      ]);
+      if (!doc || !user || user.status !== 'ACTIVE') {
+        return res.status(404).json({ error: 'Document or authorized account not found.' });
+      }
+      if (doc.status === 'QUARANTINED' || doc.scanStatus === 'QUARANTINED') {
+        return res.status(403).json({ code: 'VAULT_DOCUMENT_QUARANTINED', error: 'Document is quarantined.' });
+      }
+
+      const objectKey = ver?.storageObjectKey || doc.storageObjectKey;
+      if (!objectKey) {
+        return res.status(404).json({ code: 'VAULT_BINARY_NOT_UPLOADED', error: 'Encrypted file binary not found.' });
+      }
+
+      const decryptedBytes = await readEncryptedPrivateBlob(objectKey);
+      const fileName = ver?.fileName || doc.fileName;
+      const mimeType = ver?.detectedMimeType || doc.mimeType || 'application/octet-stream';
+
+      await recordVaultAccessLog({
+        organizationId: doc.organizationId,
+        officeId: doc.officeId,
+        departmentId: doc.departmentId,
+        documentId: doc.id,
+        versionNumber,
+        actorUserId: user.id,
+        actorEmail: user.email,
+        actorRole: user.roleCode,
+        action: disposition === 'inline' ? 'PREVIEW' : 'DOWNLOAD',
+        ipAddress: req.ip || 'unknown',
+        correlationId: req.correlationId || '',
+      });
+
+      const safeFileName = fileName.replace(/["\\\r\n]/g, '_');
+      res.setHeader('Content-Type', mimeType);
+      res.setHeader('Content-Disposition', `${disposition}; filename="${safeFileName}"`);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'no-store, private');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+      return res.send(decryptedBytes);
+    } catch (error: unknown) {
+      return sendSafeServerError(res, error, 'Failed to stream authorized document');
+    }
+  });
+
+  app.post(
+    '/api/vault-documents/:id/quarantine',
+    requireAuth,
+    validateUuidParam('id'),
+    requireRoles(['EXECUTIVE_MD', 'HR_MANAGER', 'FINANCE_MANAGER', 'DEPT_MANAGER']),
+    async (req: AuthRequest, res) => {
+      const parsed = vaultQuarantineSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: 'Invalid quarantine payload' });
+      }
+      try {
+        const existing = await getVaultDocumentById(req.params.id);
+        if (!existing) return res.status(404).json({ error: 'Vault document not found' });
+        const authz = canMutateVaultDocument(req.dbUser!, existing);
+        if (!authz.allowed) {
+          return res.status(403).json({ code: authz.code, error: authz.reason });
+        }
+        const updated = await quarantineOrReleaseVaultDocument(existing.id, req.dbUser!, {
+          quarantine: parsed.data.quarantine,
+          reason: parsed.data.reason,
+          ipAddress: req.ip || 'unknown',
+          correlationId: req.correlationId || '',
+        });
+        return res.json(updated);
+      } catch (error: unknown) {
+        return sendSafeServerError(res, error, 'Failed to update quarantine status');
+      }
+    },
+  );
+
+  // Legacy metadata-only creation endpoint preserved for backward compatibility
   app.post('/api/vault-documents', requireAuth, async (req: AuthRequest, res) => {
     const parsed = vaultDocCreateSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -1132,15 +1818,23 @@ async function startServer() {
     try {
       const existing = await getVaultDocumentById(req.params.id);
       if (!existing) return res.status(404).json({ error: 'Vault document not found' });
-      const authz = canMutateVaultDocument(req.dbUser!, {
-        departmentId: existing.departmentId,
-        officeId: existing.officeId,
-        classification: parsed.data.classification ?? existing.classification,
-      });
-      if (!authz.allowed) {
-        return res.status(403).json({ code: authz.code, error: authz.reason });
+
+      if (parsed.data.classification && parsed.data.classification !== existing.classification) {
+        const classAuth = canChangeDocumentClassification(req.dbUser!, existing, parsed.data.classification);
+        if (!classAuth.allowed) {
+          return res.status(403).json({ code: classAuth.code, error: classAuth.reason });
+        }
+      } else {
+        const authz = canMutateVaultDocument(req.dbUser!, existing);
+        if (!authz.allowed) {
+          return res.status(403).json({ code: authz.code, error: authz.reason });
+        }
       }
-      const updated = await updateVaultDocument(req.params.id, req.dbUser!, parsed.data);
+
+      const updated = await updateVaultDocument(req.params.id, req.dbUser!, parsed.data, {
+        ipAddress: req.ip || 'unknown',
+        correlationId: req.correlationId || '',
+      });
       return res.json(updated);
     } catch (error: unknown) {
       return sendSafeServerError(res, error, 'Failed to update vault document');
@@ -1352,6 +2046,7 @@ async function startServer() {
     '/api/settings',
     requireAuth,
     requireRoles(['EXECUTIVE_MD', 'SUPER_ADMIN', 'FINANCE_MANAGER']),
+    requireStepUpMfa('modifying enterprise tax and system settings'),
     async (req: AuthRequest, res) => {
       const parsed = orgSettingsSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -1372,7 +2067,6 @@ async function startServer() {
   });
 
   // Vite middleware in development, static dist in production
-  const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const vite = await createViteServer({
       server: { middlewareMode: true },

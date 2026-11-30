@@ -10,20 +10,25 @@ if (!getApps().length) {
 
 export const adminAuth = getAuth();
 
-// Server-side revocation registry (records logout timestamps per UID so prior tokens are rejected immediately)
-const revokedUsersBeforeSec = new Map<string, number>();
-let identityToolkitRevocationAvailable: boolean | null = null;
+export type RevocationEnforcementMode = 'STRICT_IDENTITY_TOOLKIT' | 'PREVIEW_POSTGRES_SESSION_REVOCATION';
 
-export function recordUserLogoutRevocation(uid: string, nowSeconds: number = Math.floor(Date.now() / 1000)) {
-  revokedUsersBeforeSec.set(uid, nowSeconds);
+export interface FirebaseVerificationResult {
+  decoded: DecodedIdToken;
+  enforcementMode: RevocationEnforcementMode;
+  identityToolkitChecked: boolean;
 }
 
-export function getUserRevokedBeforeSec(uid: string): number | undefined {
-  return revokedUsersBeforeSec.get(uid);
+export function isStrictProductionRevocationRequired(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.FIREBASE_REQUIRE_REVOCATION === 'true') return true;
+  if (env.NODE_ENV === 'production' && env.FIREBASE_REQUIRE_REVOCATION !== 'false') return true;
+  return false;
 }
 
-function isMissingAdminCredentialError(error: unknown): boolean {
-  const code = typeof error === 'object' && error !== null && 'code' in error ? String((error as { code?: unknown }).code) : '';
+function isAdminInfrastructureError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
   const message = error instanceof Error ? error.message : String(error ?? '');
   return (
     code === 'app/invalid-credential' ||
@@ -33,48 +38,94 @@ function isMissingAdminCredentialError(error: unknown): boolean {
     message.includes('Unable to detect a Project Id') ||
     message.includes('PERMISSION_DENIED') ||
     message.includes('ENOTFOUND') ||
+    message.includes('EAI_AGAIN') ||
+    message.includes('ETIMEDOUT') ||
     message.includes('metadata.google.internal')
   );
 }
 
 /**
- * Cryptographically verifies Firebase ID token using Google's public x509 signing certificates
- * (works reliably in preview & Cloud Run without failing when Identity Toolkit ADC is unavailable),
- * while also checking revocation whenever Identity Toolkit credentials are available.
+ * Production-grade Firebase ID token verification:
+ * - Always verifies RS256 signature, issuer, audience, and expiration against Firebase project certificates.
+ * - Always attempts Identity Toolkit revocation & disabled-user check (`verifyIdToken(token, true)`).
+ * - NEVER caches permanent security capability downgrades following transient infrastructure errors.
+ * - In production (`NODE_ENV === 'production'` or `FIREBASE_REQUIRE_REVOCATION === 'true'`),
+ *   FAILS CLOSED with `AUTH_PROVIDER_UNAVAILABLE` (HTTP 503) if Identity Toolkit credentials/IAM are unavailable.
+ * - In non-production preview containers lacking GCP ADC IAM, falls back ONLY to cryptographic RS256 verification
+ *   while persistent PostgreSQL `user_sessions` and `users.sessions_revoked_before` STILL enforce server revocation.
  */
-export async function verifyFirebaseIdToken(token: string): Promise<DecodedIdToken> {
-  // Step 1: Always enforce full RS256 cryptographic signature, expiry, audience, and issuer verification
-  const decoded = await adminAuth.verifyIdToken(token, false);
+export async function verifyFirebaseIdToken(
+  token: string,
+  options?: {
+    strictRequired?: boolean;
+    verifier?: { verifyIdToken: (t: string, checkRevoked: boolean) => Promise<DecodedIdToken> };
+  },
+): Promise<FirebaseVerificationResult> {
+  const verifier = options?.verifier ?? adminAuth;
+  const strictRequired = options?.strictRequired ?? isStrictProductionRevocationRequired();
 
-  // Step 2: Optional Identity Toolkit revocation & disabled-user check when server ADC has IAM access
-  if (process.env.FIREBASE_CHECK_REVOKED !== 'false' && identityToolkitRevocationAvailable !== false) {
-    try {
-      const userRecord = await adminAuth.getUser(decoded.uid);
-      identityToolkitRevocationAvailable = true;
-
-      if (userRecord.disabled) {
-        const disabledErr = new Error('User account has been disabled.');
-        (disabledErr as Error & { code?: string }).code = 'auth/user-disabled';
-        throw disabledErr;
-      }
-
-      if (userRecord.tokensValidAfterTime) {
-        const validAfterSec = Math.floor(new Date(userRecord.tokensValidAfterTime).getTime() / 1000);
-        if (decoded.auth_time < validAfterSec) {
-          const revokedErr = new Error('Firebase ID token has been revoked.');
-          (revokedErr as Error & { code?: string }).code = 'auth/id-token-revoked';
-          throw revokedErr;
-        }
-      }
-    } catch (err) {
-      if (isMissingAdminCredentialError(err)) {
-        // Cache capability downgrade so valid cryptographically-signed Google sign-ins never fail due to missing ADC
-        identityToolkitRevocationAvailable = false;
-      } else {
-        throw err;
-      }
+  try {
+    const decoded = await verifier.verifyIdToken(token, true);
+    return {
+      decoded,
+      enforcementMode: 'STRICT_IDENTITY_TOOLKIT',
+      identityToolkitChecked: true,
+    };
+  } catch (err) {
+    if (!isAdminInfrastructureError(err)) {
+      // Genuine token error (expired, revoked, disabled, forged signature, malformed) — propagate immediately
+      throw err;
     }
-  }
 
-  return decoded;
+    if (strictRequired) {
+      // Production fail-closed: never silently downgrade revocation checks
+      const unavailableErr = new Error(
+        'Authentication revocation service is temporarily unavailable. Protected access is fail-closed.',
+      );
+      (unavailableErr as Error & { code?: string; statusCode?: number }).code = 'AUTH_PROVIDER_UNAVAILABLE';
+      (unavailableErr as Error & { code?: string; statusCode?: number }).statusCode = 503;
+      throw unavailableErr;
+    }
+
+    // Non-production preview fallback only: enforce full cryptographic RS256 check;
+    // persistent PostgreSQL session revocation remains enforced on every request.
+    const decoded = await verifier.verifyIdToken(token, false);
+    return {
+      decoded,
+      enforcementMode: 'PREVIEW_POSTGRES_SESSION_REVOCATION',
+      identityToolkitChecked: false,
+    };
+  }
+}
+
+/**
+ * Attempts upstream Firebase refresh-token revocation when ADC IAM permissions are configured.
+ * Persistent PostgreSQL session revocation is always executed in addition to this call.
+ */
+export async function revokeFirebaseRefreshTokensIfAvailable(uid: string): Promise<{
+  upstreamRevoked: boolean;
+  reason?: string;
+}> {
+  try {
+    await adminAuth.revokeRefreshTokens(uid);
+    return { upstreamRevoked: true };
+  } catch (err) {
+    if (isAdminInfrastructureError(err)) {
+      return {
+        upstreamRevoked: false,
+        reason: 'Identity Toolkit IAM credential unavailable in this runtime; PostgreSQL session revocation enforced.',
+      };
+    }
+    throw err;
+  }
+}
+
+export function getFirebaseRevocationPolicySummary() {
+  const strictRequired = isStrictProductionRevocationRequired();
+  return {
+    projectId: firebaseConfig.projectId,
+    strictRequired,
+    nodeEnv: process.env.NODE_ENV || 'development',
+    persistentSessionStore: 'POSTGRESQL_CLOUD_SQL',
+  };
 }

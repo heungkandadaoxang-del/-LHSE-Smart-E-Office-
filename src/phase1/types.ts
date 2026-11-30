@@ -4,6 +4,8 @@ import { WorkflowAction, WorkflowStatus } from '../phase0/workflowEngine.ts';
 
 export type WorkspaceMode = 'unauthenticated' | 'live' | 'demo';
 
+export type MfaState = 'NOT_ENROLLED' | 'PENDING_ENROLLMENT' | 'ENROLLED' | 'RESET_PENDING' | 'DISABLED';
+
 export interface OrganizationRecord {
   id: string;
   code: string;
@@ -126,17 +128,45 @@ export interface UserAccountRecord {
   roleCode: RoleCode;
   mfaVerified: boolean;
   mfaEnabled?: boolean;
+  mfaState?: MfaState;
   mfaVerifiedAt?: string | null;
+  sessionId?: string | null;
+  stepUpVerified?: boolean;
+  stepUpExpiresAt?: string | null;
   status: string;
   lastLoginAt: string | null;
   version: number;
 }
 
+export interface SessionRecord {
+  id: string;
+  userId: string;
+  firebaseUid: string;
+  deviceLabel: string;
+  ipAddress: string;
+  expiresAt: string;
+  lastActivityAt: string;
+  mfaVerifiedAt: string | null;
+  mfaMethod: 'FIREBASE_2FA' | 'TOTP' | 'NONE';
+  stepUpVerifiedAt: string | null;
+  revokedAt: string | null;
+  revocationReason: string | null;
+  status: 'ACTIVE' | 'REVOKED' | 'EXPIRED';
+  createdAt: string;
+  isCurrent?: boolean;
+}
+
 export interface MfaStatusResponse {
+  mfaState: MfaState;
   mfaEnabled: boolean;
   mfaVerified: boolean;
   mfaVerifiedAt: string | null;
   method: 'FIREBASE_2FA' | 'TOTP' | 'NONE';
+  sessionId: string | null;
+  sessionBound: boolean;
+  stepUpVerified: boolean;
+  stepUpExpiresAt: string | null;
+  encryptionMode?: 'GCP_KMS' | 'EXTERNAL_ENV_KEK' | 'DEV_FALLBACK_ONLY';
 }
 
 export interface MfaSetupResponse {
@@ -144,6 +174,8 @@ export interface MfaSetupResponse {
   otpauthUri: string;
   issuer: string;
   accountEmail: string;
+  mfaState: MfaState;
+  recoveryCode?: string;
 }
 
 export interface AuditLogRecord {
@@ -246,6 +278,12 @@ export interface VaultDocumentRecord {
   mimeType: string;
   fileSizeBytes: number;
   sha256Checksum: string;
+  storageProvider?: 'GCS_PRIVATE' | 'LOCAL_PRIVATE_ENCRYPTED' | 'METADATA_ONLY';
+  scanStatus?: 'CLEAN_STATIC_CHECKS' | 'QUARANTINED' | 'EXTERNAL_AV_BLOCKED';
+  quarantineReason?: string | null;
+  archivedAt?: string | null;
+  currentVersionNumber?: number;
+  hasBinaryFile?: boolean;
   description: string;
   retentionUntil: string | null;
   ownerUserId: string | null;
@@ -254,6 +292,41 @@ export interface VaultDocumentRecord {
   version: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface VaultDocumentVersionRecord {
+  id: string;
+  documentId: string;
+  versionNumber: number;
+  fileName: string;
+  detectedMimeType: string;
+  fileSizeBytes: number;
+  sha256Checksum: string;
+  storageProvider: string;
+  scanStatus: string;
+  scanNotes: string;
+  status: string;
+  createdAt: string;
+}
+
+export interface VaultDocumentAccessLogRecord {
+  id: string;
+  documentId: string;
+  versionNumber: number;
+  actorEmail: string;
+  actorRole: string;
+  action: string;
+  ipAddress: string;
+  correlationId: string;
+  createdAt: string;
+}
+
+export interface VaultInfrastructureStatus {
+  gcsBucketConfigured: boolean;
+  externalAvConfigured: boolean;
+  activeStorageProvider: 'GCS_PRIVATE' | 'LOCAL_PRIVATE_ENCRYPTED' | 'METADATA_ONLY';
+  gcsStatus: 'CONFIGURED' | 'BLOCKED';
+  malwareScannerStatus: 'CONFIGURED' | 'BLOCKED';
 }
 
 export type MeetingType = 'EXECUTIVE' | 'DEPARTMENT' | 'PROJECT' | 'AUDIT' | 'OPERATIONS';

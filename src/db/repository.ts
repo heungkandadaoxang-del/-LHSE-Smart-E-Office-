@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   approvalActions,
@@ -14,8 +14,13 @@ import {
   offices,
   organizations,
   OrganizationTaxPayrollConfig,
+  securityEvents,
+  securityRateLimits,
   users,
+  userSessions,
+  vaultDocumentAccessLogs,
   vaultDocuments,
+  vaultDocumentVersions,
   workflowRequests,
 } from './schema.ts';
 import { RoleCode } from '../phase0/policyEngine.ts';
@@ -24,21 +29,98 @@ import {
   buildOtpAuthUri,
   computeAuditChainHash,
   computeDocumentSha256,
+  evaluateMfaEnrollmentGuard,
+  evaluateMfaRateLimitFailure,
   evaluateUserSignInAuthorization,
   generateBase32Secret,
+  MfaLifecycleState,
+  RECENT_AUTH_MAX_AGE_MS,
   redactSensitiveMetadata,
+  SESSION_DEFAULT_TTL_MS,
   verifyAuditHashChain,
   verifyTotpCode,
 } from '../phase1/securityPolicy.ts';
+import {
+  decryptSecretEnvelope,
+  encryptSecretEnvelope,
+  generateRecoveryCode,
+  hashRecoveryCode,
+  verifyRecoveryCodeHash,
+} from '../lib/cryptoEnvelope.ts';
+import { deleteEncryptedPrivateBlob } from '../lib/vaultStorage.ts';
 
-const OWNER_EMAIL = 'heungkandadaoxang@gmail.com';
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// Track last accepted TOTP step per user to prevent 30-second code replay
-const lastUsedTotpStepByUser = new Map<string, number>();
+function getConfiguredBootstrapOwnerEmail(): string {
+  return (process.env.BOOTSTRAP_OWNER_EMAIL || '').trim().toLowerCase();
+}
 
-export function sanitizeUserRecord<T extends { mfaSecret?: string | null }>(user: T): Omit<T, 'mfaSecret'> {
-  const { mfaSecret: _secret, ...safe } = user;
+export function sanitizeUserRecord<
+  T extends {
+    mfaSecret?: string | null;
+    mfaSecretEncrypted?: string | null;
+    mfaPendingSecretEncrypted?: string | null;
+    mfaRecoveryCodeHash?: string | null;
+  },
+>(
+  user: T,
+): Omit<T, 'mfaSecret' | 'mfaSecretEncrypted' | 'mfaPendingSecretEncrypted' | 'mfaRecoveryCodeHash'> {
+  const {
+    mfaSecret: _s1,
+    mfaSecretEncrypted: _s2,
+    mfaPendingSecretEncrypted: _s3,
+    mfaRecoveryCodeHash: _s4,
+    ...safe
+  } = user;
   return safe;
+}
+
+export function sanitizeVaultDocumentRecord<T extends { storageObjectKey?: string | null }>(
+  doc: T,
+): Omit<T, 'storageObjectKey'> & { hasBinaryFile: boolean } {
+  const { storageObjectKey, ...safe } = doc;
+  return {
+    ...safe,
+    hasBinaryFile: Boolean(storageObjectKey),
+  };
+}
+
+export async function writeSecurityEvent(params: {
+  organizationId: string;
+  officeId?: string | null;
+  departmentId?: string | null;
+  actorUserId?: string | null;
+  actorEmail?: string;
+  eventType: string;
+  severity?: 'INFO' | 'WARNING' | 'HIGH' | 'CRITICAL';
+  correlationId?: string;
+  ipAddress?: string;
+  detailsJson?: Record<string, unknown>;
+}) {
+  try {
+    const [row] = await db
+      .insert(securityEvents)
+      .values({
+        organizationId: params.organizationId,
+        officeId: params.officeId ?? null,
+        departmentId: params.departmentId ?? null,
+        actorUserId: params.actorUserId ?? null,
+        actorEmail: params.actorEmail ?? '',
+        eventType: params.eventType,
+        severity: params.severity ?? 'INFO',
+        correlationId: params.correlationId ?? '',
+        ipAddress: (params.ipAddress ?? '').slice(0, 64),
+        detailsJson: redactSensitiveMetadata(params.detailsJson),
+        createdBy: params.actorUserId ?? null,
+        updatedBy: params.actorUserId ?? null,
+        status: 'RECORDED',
+      })
+      .returning();
+    return row;
+  } catch (error) {
+    console.error('[LHSE SecurityEvent] Failed to record security event:', params.eventType, error);
+    return null;
+  }
 }
 
 const DEFAULT_TAX_CONFIG: OrganizationTaxPayrollConfig = {
@@ -116,16 +198,16 @@ export async function getPrimaryOrganization() {
 }
 
 /**
- * Strict Authorized Sign-In Resolution:
+ * Strict Authorized Sign-In Resolution (V2.2):
+ * - ZERO hardcoded personal emails in source code (bootstrap email comes strictly from BOOTSTRAP_OWNER_EMAIL env)
  * - NO First-User Auto-Promotion
  * - NO Automatic Unauthorized User Registration
- * Only existing authorized UIDs, pre-registered ACTIVE enterprise emails, or the explicitly configured OWNER_EMAIL may sign in.
  */
 export async function resolveAuthorizedUser(
   uid: string,
   email: string,
   displayName: string,
-  authFlags: { emailVerified: boolean },
+  authFlags: { emailVerified: boolean; correlationId?: string; ipAddress?: string },
 ) {
   try {
     const org = await getPrimaryOrganization();
@@ -146,22 +228,33 @@ export async function resolveAuthorizedUser(
       emailVerified: authFlags.emailVerified,
       existingByUid: byUid ? { id: byUid.id, status: byUid.status } : null,
       existingByEmail: byEmail ? { id: byEmail.id, uid: byEmail.uid, status: byEmail.status } : null,
-      configuredOwnerEmail: OWNER_EMAIL,
+      configuredOwnerEmail: getConfiguredBootstrapOwnerEmail(),
     });
 
     if (!decision.allowed) {
-      await writeAuditLog({
-        organizationId: org.id,
-        actorEmail: normalizedEmail,
-        actorRole: 'UNAUTHENTICATED',
-        module: 'AUTH',
-        action: 'UNAUTHORIZED_SIGNIN_BLOCKED',
-        entityType: 'users',
-        entityId: uid,
-        summaryLo: `ບລັອກການເຂົ້າສູ່ລະບົບຂອງບັນຊີທີ່ບໍ່ໄດ້ຮັບອະນຸຍາດ ${normalizedEmail} (${decision.code})`,
-        summaryEn: `Blocked unauthorized sign-in attempt for ${normalizedEmail} (${decision.code})`,
-        metadataJson: { reasonCode: decision.code },
-      }).catch(() => undefined);
+      await Promise.all([
+        writeAuditLog({
+          organizationId: org.id,
+          actorEmail: normalizedEmail,
+          actorRole: 'UNAUTHENTICATED',
+          module: 'AUTH',
+          action: 'UNAUTHORIZED_SIGNIN_BLOCKED',
+          entityType: 'users',
+          entityId: uid,
+          summaryLo: `ບລັອກການເຂົ້າສູ່ລະບົບຂອງບັນຊີທີ່ບໍ່ໄດ້ຮັບອະນຸຍາດ ${normalizedEmail} (${decision.code})`,
+          summaryEn: `Blocked unauthorized sign-in attempt for ${normalizedEmail} (${decision.code})`,
+          metadataJson: { reasonCode: decision.code, correlationId: authFlags.correlationId },
+        }).catch(() => undefined),
+        writeSecurityEvent({
+          organizationId: org.id,
+          actorEmail: normalizedEmail,
+          eventType: 'UNAUTHORIZED_SIGNIN_BLOCKED',
+          severity: 'WARNING',
+          correlationId: authFlags.correlationId,
+          ipAddress: authFlags.ipAddress,
+          detailsJson: { reasonCode: decision.code },
+        }),
+      ]);
 
       const err = new Error(decision.reason);
       (err as Error & { code?: string }).code = decision.code;
@@ -209,11 +302,12 @@ export async function resolveAuthorizedUser(
         entityId: bound.id,
         summaryLo: `ຢືນຢັນ ແລະ ຜູກບັນຊີ Google ກັບບັນຊີທີ່ລົງທະບຽນລ່ວງໜ້າ ${bound.email}`,
         summaryEn: `Bound verified Google account to pre-authorized user ${bound.email}`,
+        metadataJson: { correlationId: authFlags.correlationId },
       });
       return bound;
     }
 
-    // BOOTSTRAP_CONFIGURED_OWNER only (explicit OWNER_EMAIL, never arbitrary first user)
+    // BOOTSTRAP_CONFIGURED_OWNER only (explicit BOOTSTRAP_OWNER_EMAIL env, never arbitrary first user)
     const defaultOffice = await db.select().from(offices).where(eq(offices.code, 'VTE-HQ')).limit(1);
     const defaultDept = await db.select().from(departments).where(eq(departments.code, 'ADM-FIN')).limit(1);
 
@@ -227,6 +321,7 @@ export async function resolveAuthorizedUser(
         email: normalizedEmail,
         displayName: displayName || normalizedEmail.split('@')[0] || 'LHSE Executive',
         roleCode: 'EXECUTIVE_MD',
+        mfaState: 'NOT_ENROLLED',
         mfaVerified: false,
         mfaEnabled: false,
         lastLoginAt: new Date(),
@@ -245,8 +340,8 @@ export async function resolveAuthorizedUser(
       action: 'OWNER_BOOTSTRAPPED',
       entityType: 'users',
       entityId: createdOwner.id,
-      summaryLo: `ເປີດໃຊ້ງານບັນຊີເຈົ້າຂອງລະບົບທີ່ກຳນົດໄວ້ ${createdOwner.email}`,
-      summaryEn: `Bootstrapped explicitly configured organization owner ${createdOwner.email}`,
+      summaryLo: `ເປີດໃຊ້ງານບັນຊີເຈົ້າຂອງລະບົບຈາກ environment configuration ${createdOwner.email}`,
+      summaryEn: `Bootstrapped environment-configured organization executive ${createdOwner.email}`,
     });
 
     return createdOwner;
@@ -260,6 +355,333 @@ export async function resolveAuthorizedUser(
       throw error;
     }
     wrapDbError('resolveAuthorizedUser', error);
+  }
+}
+
+// --- V2.2 Persistent PostgreSQL Session Management (Multi-Instance & Restart Durable) ---
+
+function deriveDeviceLabel(userAgent: string): string {
+  const ua = userAgent.toLowerCase();
+  if (ua.includes('edg/')) return 'Microsoft Edge';
+  if (ua.includes('chrome/')) return 'Google Chrome';
+  if (ua.includes('firefox/')) return 'Mozilla Firefox';
+  if (ua.includes('safari/') && !ua.includes('chrome/')) return 'Apple Safari';
+  if (ua.includes('curl/')) return 'API Client (cURL)';
+  return 'Web Browser';
+}
+
+export async function resolveOrCreatePersistentSession(params: {
+  user: { id: string; organizationId: string; officeId: string | null; departmentId: string | null };
+  firebaseUid: string;
+  tokenAuthTime: number;
+  requestedSessionId?: string;
+  ipAddress: string;
+  userAgent: string;
+}) {
+  try {
+    const now = new Date();
+
+    // 1. If caller explicitly sent X-LHSE-Session-Id, look up that exact persistent session row
+    if (params.requestedSessionId && UUID_REGEX.test(params.requestedSessionId)) {
+      const [explicit] = await db
+        .select()
+        .from(userSessions)
+        .where(eq(userSessions.id, params.requestedSessionId))
+        .limit(1);
+      if (explicit) {
+        if (explicit.status === 'ACTIVE' && explicit.revokedAt === null && explicit.expiresAt > now) {
+          if (now.getTime() - explicit.lastActivityAt.getTime() > 60_000) {
+            await db
+              .update(userSessions)
+              .set({ lastActivityAt: now, updatedAt: now })
+              .where(eq(userSessions.id, explicit.id));
+          }
+        }
+        return explicit;
+      }
+    }
+
+    // 2. Otherwise check latest session bound to this exact login event (userId + firebaseUid + tokenAuthTime)
+    // If that session was explicitly revoked (e.g. logout or rotation), return it so replay is rejected!
+    const [latestForAuth] = await db
+      .select()
+      .from(userSessions)
+      .where(
+        and(
+          eq(userSessions.userId, params.user.id),
+          eq(userSessions.firebaseUid, params.firebaseUid),
+          eq(userSessions.tokenAuthTime, params.tokenAuthTime),
+        ),
+      )
+      .orderBy(desc(userSessions.createdAt))
+      .limit(1);
+
+    if (latestForAuth) {
+      if (latestForAuth.status === 'ACTIVE' && latestForAuth.revokedAt === null && latestForAuth.expiresAt > now) {
+        if (now.getTime() - latestForAuth.lastActivityAt.getTime() > 60_000) {
+          await db
+            .update(userSessions)
+            .set({ lastActivityAt: now, updatedAt: now })
+            .where(eq(userSessions.id, latestForAuth.id));
+        }
+      }
+      return latestForAuth;
+    }
+
+    // 3. Create a fresh persistent PostgreSQL session for this authenticated sign-in
+    const expiresAt = new Date(now.getTime() + SESSION_DEFAULT_TTL_MS);
+    const [created] = await db
+      .insert(userSessions)
+      .values({
+        organizationId: params.user.organizationId,
+        officeId: params.user.officeId,
+        departmentId: params.user.departmentId,
+        userId: params.user.id,
+        firebaseUid: params.firebaseUid,
+        tokenAuthTime: params.tokenAuthTime,
+        deviceLabel: deriveDeviceLabel(params.userAgent),
+        ipAddress: params.ipAddress.slice(0, 64),
+        userAgent: params.userAgent.slice(0, 240),
+        expiresAt,
+        lastActivityAt: now,
+        mfaVerifiedAt: null,
+        mfaMethod: 'NONE',
+        stepUpVerifiedAt: null,
+        revokedAt: null,
+        revocationReason: null,
+        createdBy: params.user.id,
+        updatedBy: params.user.id,
+        status: 'ACTIVE',
+      })
+      .returning();
+
+    return created;
+  } catch (error) {
+    wrapDbError('resolveOrCreatePersistentSession', error);
+  }
+}
+
+export async function getSessionById(sessionId: string) {
+  try {
+    if (!UUID_REGEX.test(sessionId)) return null;
+    const [row] = await db.select().from(userSessions).where(eq(userSessions.id, sessionId)).limit(1);
+    return row ?? null;
+  } catch (error) {
+    wrapDbError('getSessionById', error);
+  }
+}
+
+export async function listUserSessions(userId: string) {
+  try {
+    return await db
+      .select()
+      .from(userSessions)
+      .where(eq(userSessions.userId, userId))
+      .orderBy(desc(userSessions.createdAt))
+      .limit(25);
+  } catch (error) {
+    wrapDbError('listUserSessions', error);
+  }
+}
+
+export async function revokeSessionById(
+  sessionId: string,
+  actor: { id: string; email: string; roleCode: string; organizationId: string },
+  reason: string,
+  correlationId?: string,
+) {
+  try {
+    const now = new Date();
+    const [revoked] = await db
+      .update(userSessions)
+      .set({
+        status: 'REVOKED',
+        revokedAt: now,
+        revocationReason: reason.slice(0, 80),
+        mfaVerifiedAt: null,
+        stepUpVerifiedAt: null,
+        updatedBy: actor.id,
+        updatedAt: now,
+        version: sql`${userSessions.version} + 1`,
+      })
+      .where(eq(userSessions.id, sessionId))
+      .returning();
+
+    if (!revoked) return null;
+
+    await writeAuditLog({
+      organizationId: revoked.organizationId,
+      officeId: revoked.officeId,
+      departmentId: revoked.departmentId,
+      actorUserId: actor.id,
+      actorEmail: actor.email,
+      actorRole: actor.roleCode,
+      module: 'AUTH',
+      action: 'SESSION_REVOKED',
+      entityType: 'user_sessions',
+      entityId: revoked.id,
+      summaryLo: `ຖອນສິດ Session ${revoked.id.slice(0, 8)} (${reason})`,
+      summaryEn: `Revoked session ${revoked.id.slice(0, 8)} (${reason})`,
+      metadataJson: { reason, targetUserId: revoked.userId, correlationId },
+    });
+
+    return revoked;
+  } catch (error) {
+    wrapDbError('revokeSessionById', error);
+  }
+}
+
+export async function revokeAllUserSessions(
+  targetUserId: string,
+  actor: { id: string; email: string; roleCode: string; organizationId: string },
+  reason: string,
+  correlationId?: string,
+) {
+  try {
+    const now = new Date();
+    const revokedRows = await db.transaction(async (tx) => {
+      const rows = await tx
+        .update(userSessions)
+        .set({
+          status: 'REVOKED',
+          revokedAt: now,
+          revocationReason: reason.slice(0, 80),
+          mfaVerifiedAt: null,
+          stepUpVerifiedAt: null,
+          updatedBy: actor.id,
+          updatedAt: now,
+          version: sql`${userSessions.version} + 1`,
+        })
+        .where(and(eq(userSessions.userId, targetUserId), eq(userSessions.status, 'ACTIVE')))
+        .returning({ id: userSessions.id });
+
+      await tx
+        .update(users)
+        .set({
+          sessionsRevokedBefore: now,
+          mfaVerified: false,
+          mfaVerifiedAt: null,
+          updatedBy: actor.id,
+          updatedAt: now,
+          version: sql`${users.version} + 1`,
+        })
+        .where(eq(users.id, targetUserId));
+
+      return rows;
+    });
+
+    await Promise.all([
+      writeAuditLog({
+        organizationId: actor.organizationId,
+        actorUserId: actor.id,
+        actorEmail: actor.email,
+        actorRole: actor.roleCode,
+        module: 'AUTH',
+        action: 'SESSIONS_REVOKED_ALL',
+        entityType: 'users',
+        entityId: targetUserId,
+        summaryLo: `ຖອນສິດທຸກ Session ຂອງບັນຊີ (${revokedRows.length} sessions, ${reason})`,
+        summaryEn: `Revoked all sessions for user (${revokedRows.length} active sessions invalidated, reason: ${reason})`,
+        metadataJson: { revokedCount: revokedRows.length, reason, correlationId },
+      }),
+      writeSecurityEvent({
+        organizationId: actor.organizationId,
+        actorUserId: actor.id,
+        actorEmail: actor.email,
+        eventType: 'SESSIONS_REVOKED_ALL',
+        severity: 'WARNING',
+        correlationId,
+        detailsJson: { targetUserId, revokedCount: revokedRows.length, reason },
+      }),
+    ]);
+
+    return { revokedCount: revokedRows.length, revokedBefore: now.toISOString() };
+  } catch (error) {
+    wrapDbError('revokeAllUserSessions', error);
+  }
+}
+
+export async function rotatePersistentSession(
+  currentSessionId: string,
+  actor: { id: string; uid: string; email: string; roleCode: string; organizationId: string; officeId: string | null; departmentId: string | null },
+  tokenAuthTime: number,
+  ipAddress: string,
+  userAgent: string,
+  correlationId?: string,
+) {
+  try {
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + SESSION_DEFAULT_TTL_MS);
+
+    const newSession = await db.transaction(async (tx) => {
+      const [oldSession] = await tx
+        .select()
+        .from(userSessions)
+        .where(and(eq(userSessions.id, currentSessionId), eq(userSessions.userId, actor.id)))
+        .limit(1);
+
+      if (oldSession && oldSession.status === 'ACTIVE') {
+        await tx
+          .update(userSessions)
+          .set({
+            status: 'REVOKED',
+            revokedAt: now,
+            revocationReason: 'SESSION_ROTATED',
+            updatedBy: actor.id,
+            updatedAt: now,
+            version: sql`${userSessions.version} + 1`,
+          })
+          .where(eq(userSessions.id, oldSession.id));
+      }
+
+      const [inserted] = await tx
+        .insert(userSessions)
+        .values({
+          organizationId: actor.organizationId,
+          officeId: actor.officeId,
+          departmentId: actor.departmentId,
+          userId: actor.id,
+          firebaseUid: actor.uid,
+          tokenAuthTime,
+          deviceLabel: deriveDeviceLabel(userAgent),
+          ipAddress: ipAddress.slice(0, 64),
+          userAgent: userAgent.slice(0, 240),
+          expiresAt,
+          lastActivityAt: now,
+          // Preserve session-bound MFA verification timestamp on voluntary rotation (but require fresh step-up if expired)
+          mfaVerifiedAt: oldSession?.mfaVerifiedAt ?? null,
+          mfaMethod: oldSession?.mfaMethod ?? 'NONE',
+          stepUpVerifiedAt: oldSession?.stepUpVerifiedAt ?? null,
+          revokedAt: null,
+          revocationReason: null,
+          createdBy: actor.id,
+          updatedBy: actor.id,
+          status: 'ACTIVE',
+        })
+        .returning();
+
+      return inserted;
+    });
+
+    await writeAuditLog({
+      organizationId: actor.organizationId,
+      officeId: actor.officeId,
+      departmentId: actor.departmentId,
+      actorUserId: actor.id,
+      actorEmail: actor.email,
+      actorRole: actor.roleCode,
+      module: 'AUTH',
+      action: 'SESSION_ROTATED',
+      entityType: 'user_sessions',
+      entityId: newSession.id,
+      summaryLo: `ໝູນວຽນ Session ID ໃໝ່ເພື່ອຄວາມປອດໄພ (${newSession.id.slice(0, 8)})`,
+      summaryEn: `Rotated persistent session to ${newSession.id.slice(0, 8)}`,
+      metadataJson: { previousSessionId: currentSessionId, correlationId },
+    });
+
+    return newSession;
+  } catch (error) {
+    wrapDbError('rotatePersistentSession', error);
   }
 }
 
@@ -333,58 +755,342 @@ export async function preRegisterAuthorizedUser(
   }
 }
 
-export async function beginUserMfaSetup(actor: { id: string; email: string; roleCode: string; organizationId: string }) {
+function decryptUserSecretSafe(
+  encryptedEnvelope: string | null | undefined,
+  legacyPlaintext: string | null | undefined,
+  userId: string,
+): { secret: string | null; isLegacyPlaintext: boolean } {
+  if (encryptedEnvelope) {
+    return { secret: decryptSecretEnvelope(encryptedEnvelope, `mfa:${userId}`), isLegacyPlaintext: false };
+  }
+  if (legacyPlaintext) {
+    return { secret: legacyPlaintext, isLegacyPlaintext: true };
+  }
+  return { secret: null, isLegacyPlaintext: false };
+}
+
+/**
+ * V2.2 Secure MFA Enrollment & Rotation:
+ * - Requires recent authentication (`auth_time` <= 15 min)
+ * - If already ENROLLED, requires active session step-up MFA OR valid current TOTP code
+ * - Encrypts the new secret into `mfa_pending_secret_encrypted` using AES-256-GCM envelope encryption
+ * - NEVER overwrites an active `mfa_secret_encrypted` before verification succeeds
+ */
+export async function beginUserMfaSetup(
+  actor: {
+    id: string;
+    email: string;
+    roleCode: string;
+    organizationId: string;
+    officeId: string | null;
+    departmentId: string | null;
+    stepUpVerified?: boolean;
+  },
+  options: {
+    tokenAuthTimeSec: number | undefined;
+    currentTotpCode?: string;
+    correlationId?: string;
+    ipAddress?: string;
+  },
+) {
   try {
+    const [row] = await db.select().from(users).where(eq(users.id, actor.id)).limit(1);
+    if (!row) {
+      const err = new Error('User account not found.');
+      (err as Error & { code?: string }).code = 'USER_NOT_FOUND';
+      throw err;
+    }
+
+    const currentMfaState: MfaLifecycleState =
+      (row.mfaState as MfaLifecycleState) || (row.mfaEnabled ? 'ENROLLED' : 'NOT_ENROLLED');
+
+    let currentTotpVerified = false;
+    if (currentMfaState === 'ENROLLED' && options.currentTotpCode) {
+      const active = decryptUserSecretSafe(row.mfaSecretEncrypted, row.mfaSecret, actor.id);
+      if (active.secret) {
+        const check = verifyTotpCode(active.secret, options.currentTotpCode);
+        currentTotpVerified = check.valid;
+      }
+    }
+
+    const guard = evaluateMfaEnrollmentGuard({
+      currentMfaState,
+      tokenAuthTimeSec: options.tokenAuthTimeSec,
+      sessionStepUpVerified: Boolean(actor.stepUpVerified),
+      currentTotpCodeVerified: currentTotpVerified,
+    });
+    if (!guard.allowed) {
+      await writeSecurityEvent({
+        organizationId: actor.organizationId,
+        officeId: actor.officeId,
+        departmentId: actor.departmentId,
+        actorUserId: actor.id,
+        actorEmail: actor.email,
+        eventType: 'MFA_SETUP_GUARD_BLOCKED',
+        severity: 'WARNING',
+        correlationId: options.correlationId,
+        ipAddress: options.ipAddress,
+        detailsJson: { code: guard.code, currentMfaState },
+      });
+      const err = new Error(guard.reason);
+      (err as Error & { code?: string }).code = guard.code;
+      throw err;
+    }
+
     const secret = generateBase32Secret(20);
     const otpauthUri = buildOtpAuthUri(actor.email, secret, 'LHSE Smart E-Office');
+    const encryptedPending = encryptSecretEnvelope(secret, `mfa:${actor.id}`);
+    const recoveryCode = generateRecoveryCode();
+    const recoveryCodeHash = hashRecoveryCode(recoveryCode);
+    const nextState: MfaLifecycleState = currentMfaState === 'ENROLLED' ? 'ENROLLED' : 'PENDING_ENROLLMENT';
 
     await db
       .update(users)
       .set({
-        mfaSecret: secret,
+        mfaState: nextState,
+        mfaPendingSecretEncrypted: encryptedPending,
+        // Keep active mfaSecretEncrypted untouched until verification completes; store recovery hash
+        mfaRecoveryCodeHash: recoveryCodeHash,
         updatedBy: actor.id,
         updatedAt: new Date(),
       })
       .where(eq(users.id, actor.id));
 
-    await writeAuditLog({
-      organizationId: actor.organizationId,
-      actorUserId: actor.id,
-      actorEmail: actor.email,
-      actorRole: actor.roleCode,
-      module: 'AUTH',
-      action: 'MFA_SETUP_INITIATED',
-      entityType: 'users',
-      entityId: actor.id,
-      summaryLo: `ເລີ່ມຕັ້ງຄ່າ MFA TOTP ສຳລັບບັນຊີ ${actor.email}`,
-      summaryEn: `Initiated RFC 6238 TOTP MFA enrollment for ${actor.email}`,
-    });
+    await Promise.all([
+      writeAuditLog({
+        organizationId: actor.organizationId,
+        officeId: actor.officeId,
+        departmentId: actor.departmentId,
+        actorUserId: actor.id,
+        actorEmail: actor.email,
+        actorRole: actor.roleCode,
+        module: 'AUTH',
+        action: currentMfaState === 'ENROLLED' ? 'MFA_ROTATION_INITIATED' : 'MFA_SETUP_INITIATED',
+        entityType: 'users',
+        entityId: actor.id,
+        summaryLo: `ເລີ່ມຕັ້ງຄ່າ MFA TOTP (AES-256-GCM Encrypted Pending Secret) ສຳລັບ ${actor.email}`,
+        summaryEn: `Initiated encrypted RFC 6238 TOTP MFA enrollment for ${actor.email} (${nextState})`,
+        metadataJson: { previousState: currentMfaState, nextState, correlationId: options.correlationId },
+      }),
+      writeSecurityEvent({
+        organizationId: actor.organizationId,
+        actorUserId: actor.id,
+        actorEmail: actor.email,
+        eventType: 'MFA_SETUP_INITIATED',
+        severity: 'INFO',
+        correlationId: options.correlationId,
+        ipAddress: options.ipAddress,
+        detailsJson: { previousState: currentMfaState, nextState },
+      }),
+    ]);
 
     return {
       secret,
       otpauthUri,
       issuer: 'LHSE Smart E-Office',
       accountEmail: actor.email,
+      mfaState: nextState,
+      recoveryCode,
     };
   } catch (error) {
+    if (
+      error instanceof Error &&
+      [
+        'USER_NOT_FOUND',
+        'MFA_DISABLED_BY_ADMIN',
+        'AUTH_REAUTH_REQUIRED',
+        'MFA_CURRENT_VERIFICATION_REQUIRED',
+        'ENCRYPTION_KEY_UNAVAILABLE',
+        'ENCRYPTION_KEY_INVALID',
+      ].includes((error as Error & { code?: string }).code ?? '')
+    ) {
+      throw error;
+    }
     wrapDbError('beginUserMfaSetup', error);
   }
 }
 
+async function checkPersistentMfaCooldown(bucketKeys: string[]): Promise<{ blocked: boolean; retryAfterSeconds: number }> {
+  const nowMs = Date.now();
+  const rows = await db
+    .select()
+    .from(securityRateLimits)
+    .where(inArray(securityRateLimits.bucketKey, bucketKeys));
+  let maxRetry = 0;
+  for (const r of rows) {
+    if (r.cooldownUntil && r.cooldownUntil.getTime() > nowMs) {
+      maxRetry = Math.max(maxRetry, Math.ceil((r.cooldownUntil.getTime() - nowMs) / 1000));
+    }
+  }
+  return { blocked: maxRetry > 0, retryAfterSeconds: maxRetry };
+}
+
+async function recordPersistentMfaFailure(params: {
+  organizationId: string;
+  bucketKey: string;
+  scopeType: 'MFA_ACCOUNT' | 'MFA_IP';
+  actorUserId: string;
+}) {
+  const now = new Date();
+  const nowMs = now.getTime();
+  const [existing] = await db
+    .select()
+    .from(securityRateLimits)
+    .where(eq(securityRateLimits.bucketKey, params.bucketKey))
+    .limit(1);
+
+  const decision = evaluateMfaRateLimitFailure({
+    previousFailedCount: existing?.failedCount ?? 0,
+    previousWindowStartedAtMs: existing?.windowStartedAt ? existing.windowStartedAt.getTime() : nowMs,
+    previousCooldownUntilMs: existing?.cooldownUntil ? existing.cooldownUntil.getTime() : null,
+    previousEscalationLevel: existing?.escalationLevel ?? 0,
+    nowMs,
+  });
+
+  if (existing) {
+    await db
+      .update(securityRateLimits)
+      .set({
+        failedCount: decision.nextFailedCount,
+        windowStartedAt: new Date(decision.nextWindowStartedAtMs),
+        cooldownUntil: decision.nextCooldownUntilMs ? new Date(decision.nextCooldownUntilMs) : null,
+        escalationLevel: decision.nextEscalationLevel,
+        updatedBy: params.actorUserId,
+        updatedAt: now,
+        version: sql`${securityRateLimits.version} + 1`,
+      })
+      .where(eq(securityRateLimits.id, existing.id));
+  } else {
+    await db.insert(securityRateLimits).values({
+      organizationId: params.organizationId,
+      bucketKey: params.bucketKey,
+      scopeType: params.scopeType,
+      failedCount: decision.nextFailedCount,
+      windowStartedAt: new Date(decision.nextWindowStartedAtMs),
+      cooldownUntil: decision.nextCooldownUntilMs ? new Date(decision.nextCooldownUntilMs) : null,
+      escalationLevel: decision.nextEscalationLevel,
+      createdBy: params.actorUserId,
+      updatedBy: params.actorUserId,
+      status: 'ACTIVE',
+    });
+  }
+
+  return decision;
+}
+
+async function resetPersistentMfaRateLimit(bucketKey: string, actorUserId: string) {
+  await db
+    .update(securityRateLimits)
+    .set({
+      failedCount: 0,
+      cooldownUntil: null,
+      escalationLevel: 0,
+      windowStartedAt: new Date(),
+      updatedBy: actorUserId,
+      updatedAt: new Date(),
+    })
+    .where(eq(securityRateLimits.bucketKey, bucketKey))
+    .catch(() => undefined);
+}
+
+/**
+ * V2.2 Persistent, Encrypted, Session-Bound TOTP Verification:
+ * - Persistent PostgreSQL rate limiting per user & IP (5 failures / 5 min -> escalating cooldown)
+ * - Decrypts AES-256-GCM envelope ciphertext
+ * - Atomic PostgreSQL replay prevention via `users.mfa_last_accepted_step`
+ * - Promotes `mfa_pending_secret_encrypted` to `mfa_secret_encrypted` only upon successful verification
+ * - Marks ONLY the caller's current `user_sessions` row as MFA & step-up verified
+ */
 export async function verifyUserMfaTotp(
-  actor: { id: string; email: string; roleCode: string; organizationId: string; officeId: string | null; departmentId: string | null },
-  code: string,
+  actor: {
+    id: string;
+    email: string;
+    roleCode: string;
+    organizationId: string;
+    officeId: string | null;
+    departmentId: string | null;
+  },
+  params: {
+    sessionId: string;
+    code: string;
+    ipAddress: string;
+    correlationId?: string;
+  },
 ) {
   try {
+    const userBucket = `mfa:user:${actor.id}`;
+    const ipBucket = `mfa:ip:${params.ipAddress || 'unknown'}`;
+
+    const cooldown = await checkPersistentMfaCooldown([userBucket, ipBucket]);
+    if (cooldown.blocked) {
+      const err = new Error(
+        `Too many failed MFA attempts. Temporary cooldown active — retry after ${cooldown.retryAfterSeconds}s.`,
+      );
+      (err as Error & { code?: string; retryAfterSeconds?: number }).code = 'MFA_RATE_LIMITED';
+      (err as Error & { code?: string; retryAfterSeconds?: number }).retryAfterSeconds = cooldown.retryAfterSeconds;
+      throw err;
+    }
+
     const [row] = await db.select().from(users).where(eq(users.id, actor.id)).limit(1);
-    if (!row || !row.mfaSecret) {
+    if (!row) {
+      const err = new Error('User account not found.');
+      (err as Error & { code?: string }).code = 'USER_NOT_FOUND';
+      throw err;
+    }
+
+    if (row.mfaState === 'DISABLED') {
+      const err = new Error('MFA is disabled on this account by System Administration.');
+      (err as Error & { code?: string }).code = 'MFA_DISABLED_BY_ADMIN';
+      throw err;
+    }
+
+    const pendingSecret = row.mfaPendingSecretEncrypted
+      ? decryptSecretEnvelope(row.mfaPendingSecretEncrypted, `mfa:${actor.id}`)
+      : null;
+    const activeDecrypted = decryptUserSecretSafe(row.mfaSecretEncrypted, row.mfaSecret, actor.id);
+
+    if (!pendingSecret && !activeDecrypted.secret) {
       const err = new Error('MFA setup has not been initiated for this account. Run MFA setup first.');
       (err as Error & { code?: string }).code = 'MFA_NOT_ENROLLED';
       throw err;
     }
 
-    const check = verifyTotpCode(row.mfaSecret, code);
-    if (!check.valid || check.matchedStep === undefined) {
+    let matchedStep: number | undefined;
+    let promotedPending = false;
+    let migratedLegacy = false;
+
+    if (pendingSecret) {
+      const pendingCheck = verifyTotpCode(pendingSecret, params.code);
+      if (pendingCheck.valid && pendingCheck.matchedStep !== undefined) {
+        matchedStep = pendingCheck.matchedStep;
+        promotedPending = true;
+      }
+    }
+
+    if (matchedStep === undefined && activeDecrypted.secret) {
+      const activeCheck = verifyTotpCode(activeDecrypted.secret, params.code);
+      if (activeCheck.valid && activeCheck.matchedStep !== undefined) {
+        matchedStep = activeCheck.matchedStep;
+        migratedLegacy = activeDecrypted.isLegacyPlaintext;
+      }
+    }
+
+    if (matchedStep === undefined) {
+      const [userRl, ipRl] = await Promise.all([
+        recordPersistentMfaFailure({
+          organizationId: actor.organizationId,
+          bucketKey: userBucket,
+          scopeType: 'MFA_ACCOUNT',
+          actorUserId: actor.id,
+        }),
+        recordPersistentMfaFailure({
+          organizationId: actor.organizationId,
+          bucketKey: ipBucket,
+          scopeType: 'MFA_IP',
+          actorUserId: actor.id,
+        }),
+      ]);
+
       await writeAuditLog({
         organizationId: actor.organizationId,
         actorUserId: actor.id,
@@ -396,33 +1102,149 @@ export async function verifyUserMfaTotp(
         entityId: actor.id,
         summaryLo: `ລະຫັດ MFA TOTP ບໍ່ຖືກຕ້ອງສຳລັບ ${actor.email}`,
         summaryEn: `Invalid TOTP MFA verification code for ${actor.email}`,
+        metadataJson: {
+          correlationId: params.correlationId,
+          failedCount: userRl.nextFailedCount,
+          blocked: userRl.blocked || ipRl.blocked,
+        },
       }).catch(() => undefined);
+
+      if (userRl.shouldEmitSecurityEvent || ipRl.shouldEmitSecurityEvent) {
+        await writeSecurityEvent({
+          organizationId: actor.organizationId,
+          officeId: actor.officeId,
+          departmentId: actor.departmentId,
+          actorUserId: actor.id,
+          actorEmail: actor.email,
+          eventType: userRl.blocked || ipRl.blocked ? 'MFA_BRUTE_FORCE_COOLDOWN' : 'MFA_REPEATED_FAILURES',
+          severity: userRl.blocked || ipRl.blocked ? 'HIGH' : 'WARNING',
+          correlationId: params.correlationId,
+          ipAddress: params.ipAddress,
+          detailsJson: {
+            escalationLevel: Math.max(userRl.nextEscalationLevel, ipRl.nextEscalationLevel),
+            retryAfterSeconds: Math.max(userRl.retryAfterSeconds, ipRl.retryAfterSeconds),
+          },
+        });
+      }
+
+      if (userRl.shouldNotifyAdmins || ipRl.shouldNotifyAdmins) {
+        const admins = await db
+          .select({ id: users.id })
+          .from(users)
+          .where(
+            and(
+              eq(users.organizationId, actor.organizationId),
+              eq(users.status, 'ACTIVE'),
+              inArray(users.roleCode, ['EXECUTIVE_MD', 'SUPER_ADMIN']),
+            ),
+          );
+        for (const admin of admins) {
+          await createNotification({
+            organizationId: actor.organizationId,
+            recipientUserId: admin.id,
+            category: 'SECURITY',
+            severity: 'URGENT',
+            titleLo: `ແຈ້ງເຕືອນຄວາມປອດໄພ: ພະຍາຍາມ MFA ຜິດພາດຫຼາຍຄັ້ງ (${actor.email})`,
+            titleEn: `Security Alert: Repeated MFA Failures (${actor.email})`,
+            messageLo: `ບັນຊີ ${actor.email} ຖືກລັອກຊົ່ວຄາວ ${Math.max(userRl.retryAfterSeconds, ipRl.retryAfterSeconds)} ວິນາທີ ຫຼັງຈາກປ້ອນລະຫັດ MFA ຜິດ 5 ຄັ້ງ.`,
+            messageEn: `Account ${actor.email} triggered temporary MFA cooldown (${Math.max(userRl.retryAfterSeconds, ipRl.retryAfterSeconds)}s) after 5 failed attempts.`,
+            targetRoute: 'security-verification',
+            entityType: 'users',
+            entityId: actor.id,
+            actorUserId: actor.id,
+          }).catch(() => undefined);
+        }
+      }
+
+      if (userRl.blocked || ipRl.blocked) {
+        const retrySec = Math.max(userRl.retryAfterSeconds, ipRl.retryAfterSeconds);
+        const err = new Error(`Too many failed MFA attempts. Temporary cooldown active (${retrySec}s).`);
+        (err as Error & { code?: string; retryAfterSeconds?: number }).code = 'MFA_RATE_LIMITED';
+        (err as Error & { code?: string; retryAfterSeconds?: number }).retryAfterSeconds = retrySec;
+        throw err;
+      }
 
       const err = new Error('Invalid or expired 6-digit authenticator code.');
       (err as Error & { code?: string }).code = 'INVALID_MFA_CODE';
       throw err;
     }
 
-    const lastStep = lastUsedTotpStepByUser.get(actor.id);
-    if (lastStep !== undefined && check.matchedStep <= lastStep) {
+    // Atomic PostgreSQL replay check & secret promotion in a single transaction
+    const verifiedAt = new Date();
+    const atomicResult = await db.transaction(async (tx) => {
+      const nextEncryptedSecret = promotedPending
+        ? row.mfaPendingSecretEncrypted
+        : migratedLegacy && activeDecrypted.secret
+          ? encryptSecretEnvelope(activeDecrypted.secret, `mfa:${actor.id}`)
+          : row.mfaSecretEncrypted;
+
+      const [updatedUser] = await tx
+        .update(users)
+        .set({
+          mfaState: 'ENROLLED',
+          mfaEnabled: true,
+          mfaSecret: null, // Always scrub legacy plaintext column once verified in V2.2
+          mfaSecretEncrypted: nextEncryptedSecret,
+          ...(promotedPending ? { mfaPendingSecretEncrypted: null } : {}),
+          mfaLastAcceptedStep: matchedStep,
+          mfaVerified: true,
+          mfaVerifiedAt: verifiedAt,
+          updatedBy: actor.id,
+          updatedAt: verifiedAt,
+          version: sql`${users.version} + 1`,
+        })
+        .where(
+          and(
+            eq(users.id, actor.id),
+            or(sql`${users.mfaLastAcceptedStep} IS NULL`, sql`${users.mfaLastAcceptedStep} < ${matchedStep}`),
+          ),
+        )
+        .returning();
+
+      if (!updatedUser) {
+        return null; // Concurrent or duplicate TOTP step replay detected atomically by PostgreSQL
+      }
+
+      const [updatedSession] = await tx
+        .update(userSessions)
+        .set({
+          mfaVerifiedAt: verifiedAt,
+          mfaMethod: 'TOTP',
+          stepUpVerifiedAt: verifiedAt,
+          lastActivityAt: verifiedAt,
+          updatedBy: actor.id,
+          updatedAt: verifiedAt,
+          version: sql`${userSessions.version} + 1`,
+        })
+        .where(
+          and(
+            eq(userSessions.id, params.sessionId),
+            eq(userSessions.userId, actor.id),
+            eq(userSessions.status, 'ACTIVE'),
+          ),
+        )
+        .returning();
+
+      return { updatedUser, updatedSession };
+    });
+
+    if (!atomicResult) {
+      await writeSecurityEvent({
+        organizationId: actor.organizationId,
+        actorUserId: actor.id,
+        actorEmail: actor.email,
+        eventType: 'MFA_REPLAY_BLOCKED',
+        severity: 'HIGH',
+        correlationId: params.correlationId,
+        ipAddress: params.ipAddress,
+        detailsJson: { matchedStep },
+      });
       const err = new Error('This 6-digit code was already used. Wait for the next 30-second code.');
       (err as Error & { code?: string }).code = 'MFA_CODE_REPLAYED';
       throw err;
     }
-    lastUsedTotpStepByUser.set(actor.id, check.matchedStep);
 
-    const verifiedAt = new Date();
-    const [updated] = await db
-      .update(users)
-      .set({
-        mfaEnabled: true,
-        mfaVerified: true,
-        mfaVerifiedAt: verifiedAt,
-        updatedBy: actor.id,
-        updatedAt: verifiedAt,
-      })
-      .where(eq(users.id, actor.id))
-      .returning();
+    await resetPersistentMfaRateLimit(userBucket, actor.id);
 
     await writeAuditLog({
       organizationId: actor.organizationId,
@@ -432,11 +1254,12 @@ export async function verifyUserMfaTotp(
       actorEmail: actor.email,
       actorRole: actor.roleCode,
       module: 'AUTH',
-      action: 'MFA_VERIFIED',
-      entityType: 'users',
-      entityId: actor.id,
-      summaryLo: `ຢືນຢັນຕົວຕົນ 2 ຂັ້ນຕອນ (MFA TOTP) ສຳເລັດສຳລັບ ${actor.email}`,
-      summaryEn: `Verified RFC 6238 TOTP MFA session for ${actor.email}`,
+      action: promotedPending ? 'MFA_ENROLLED_AND_VERIFIED' : 'MFA_VERIFIED',
+      entityType: 'user_sessions',
+      entityId: params.sessionId,
+      summaryLo: `ຢືນຢັນ MFA TOTP ຜູກກັບ Session ${params.sessionId.slice(0, 8)} ສຳເລັດ`,
+      summaryEn: `Verified session-bound RFC 6238 TOTP MFA on session ${params.sessionId.slice(0, 8)}`,
+      metadataJson: { promotedPending, sessionId: params.sessionId, correlationId: params.correlationId },
     });
 
     await createNotification({
@@ -447,26 +1270,232 @@ export async function verifyUserMfaTotp(
       category: 'SECURITY',
       severity: 'INFO',
       titleLo: 'ຢືນຢັນ MFA 2FA ສຳເລັດ',
-      titleEn: 'MFA 2FA Session Verified',
-      messageLo: 'ບັນຊີຂອງທ່ານໄດ້ຮັບການຢືນຢັນ MFA TOTP ແລ້ວ ແລະ ສາມາດດຳເນີນການອະນຸມັດທີ່ສຳຄັນໄດ້.',
-      messageEn: 'Your active session is now MFA-verified and cleared for sensitive approval actions.',
+      titleEn: 'Session-Bound MFA Verified',
+      messageLo: `Session ${params.sessionId.slice(0, 8)} ໄດ້ຮັບການຢືນຢັນ MFA TOTP ແລະ Step-Up 15 ນາທີແລ້ວ.`,
+      messageEn: `Session ${params.sessionId.slice(0, 8)} is now MFA-verified with 15-minute step-up clearance.`,
       targetRoute: 'security-verification',
-      entityType: 'users',
-      entityId: actor.id,
+      entityType: 'user_sessions',
+      entityId: params.sessionId,
       actorUserId: actor.id,
     }).catch(() => undefined);
 
-    return sanitizeUserRecord(updated);
+    return {
+      user: sanitizeUserRecord(atomicResult.updatedUser),
+      session: atomicResult.updatedSession,
+      verifiedAt: verifiedAt.toISOString(),
+    };
   } catch (error) {
     if (
       error instanceof Error &&
-      ['MFA_NOT_ENROLLED', 'INVALID_MFA_CODE', 'MFA_CODE_REPLAYED'].includes(
-        (error as Error & { code?: string }).code ?? '',
-      )
+      [
+        'USER_NOT_FOUND',
+        'MFA_DISABLED_BY_ADMIN',
+        'MFA_NOT_ENROLLED',
+        'INVALID_MFA_CODE',
+        'MFA_CODE_REPLAYED',
+        'MFA_RATE_LIMITED',
+        'ENCRYPTION_KEY_UNAVAILABLE',
+      ].includes((error as Error & { code?: string }).code ?? '')
     ) {
       throw error;
     }
     wrapDbError('verifyUserMfaTotp', error);
+  }
+}
+
+export async function recoverMfaWithCode(
+  actor: { id: string; email: string; roleCode: string; organizationId: string },
+  params: { recoveryCode: string; tokenAuthTimeSec: number | undefined; correlationId?: string; ipAddress?: string },
+) {
+  try {
+    if (!params.tokenAuthTimeSec || Date.now() - params.tokenAuthTimeSec * 1000 > RECENT_AUTH_MAX_AGE_MS) {
+      const err = new Error('Recent sign-in (within 15 minutes) is required before using an MFA recovery code.');
+      (err as Error & { code?: string }).code = 'AUTH_REAUTH_REQUIRED';
+      throw err;
+    }
+
+    const [row] = await db.select().from(users).where(eq(users.id, actor.id)).limit(1);
+    if (!row || !verifyRecoveryCodeHash(params.recoveryCode, row.mfaRecoveryCodeHash)) {
+      await writeSecurityEvent({
+        organizationId: actor.organizationId,
+        actorUserId: actor.id,
+        actorEmail: actor.email,
+        eventType: 'MFA_RECOVERY_FAILED',
+        severity: 'HIGH',
+        correlationId: params.correlationId,
+        ipAddress: params.ipAddress,
+      });
+      const err = new Error('Invalid MFA recovery code.');
+      (err as Error & { code?: string }).code = 'INVALID_RECOVERY_CODE';
+      throw err;
+    }
+
+    const now = new Date();
+    await db.transaction(async (tx) => {
+      await tx
+        .update(users)
+        .set({
+          mfaState: 'RESET_PENDING',
+          mfaEnabled: false,
+          mfaVerified: false,
+          mfaVerifiedAt: null,
+          mfaSecret: null,
+          mfaSecretEncrypted: null,
+          mfaPendingSecretEncrypted: null,
+          mfaRecoveryCodeHash: null,
+          sessionsRevokedBefore: now,
+          updatedBy: actor.id,
+          updatedAt: now,
+          version: sql`${users.version} + 1`,
+        })
+        .where(eq(users.id, actor.id));
+
+      await tx
+        .update(userSessions)
+        .set({
+          status: 'REVOKED',
+          revokedAt: now,
+          revocationReason: 'MFA_RECOVERY_RESET',
+          mfaVerifiedAt: null,
+          stepUpVerifiedAt: null,
+          updatedBy: actor.id,
+          updatedAt: now,
+        })
+        .where(and(eq(userSessions.userId, actor.id), eq(userSessions.status, 'ACTIVE')));
+    });
+
+    await Promise.all([
+      writeAuditLog({
+        organizationId: actor.organizationId,
+        actorUserId: actor.id,
+        actorEmail: actor.email,
+        actorRole: actor.roleCode,
+        module: 'AUTH',
+        action: 'MFA_RECOVERY_RESET',
+        entityType: 'users',
+        entityId: actor.id,
+        summaryLo: `ຣີເຊັດ MFA ດ້ວຍລະຫັດກູ້ຄືນ ແລະ ຖອນສິດທຸກ Session ຂອງ ${actor.email}`,
+        summaryEn: `Reset MFA via recovery code and revoked all active sessions for ${actor.email}`,
+        metadataJson: { correlationId: params.correlationId },
+      }),
+      writeSecurityEvent({
+        organizationId: actor.organizationId,
+        actorUserId: actor.id,
+        actorEmail: actor.email,
+        eventType: 'MFA_RECOVERY_RESET',
+        severity: 'HIGH',
+        correlationId: params.correlationId,
+        ipAddress: params.ipAddress,
+      }),
+    ]);
+
+    return { reset: true, mfaState: 'RESET_PENDING' as const };
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      ['AUTH_REAUTH_REQUIRED', 'INVALID_RECOVERY_CODE'].includes((error as Error & { code?: string }).code ?? '')
+    ) {
+      throw error;
+    }
+    wrapDbError('recoverMfaWithCode', error);
+  }
+}
+
+export async function adminResetUserMfa(
+  targetUserId: string,
+  actor: { id: string; email: string; roleCode: string; organizationId: string },
+  params: { reason: string; correlationId?: string; ipAddress?: string },
+) {
+  try {
+    if (targetUserId === actor.id) {
+      const err = new Error('Administrators cannot reset their own MFA via admin reset. Use MFA rotation or recovery.');
+      (err as Error & { code?: string }).code = 'DENY_SELF_MFA_RESET';
+      throw err;
+    }
+
+    const [target] = await db.select().from(users).where(eq(users.id, targetUserId)).limit(1);
+    if (!target) return null;
+
+    const now = new Date();
+    await db.transaction(async (tx) => {
+      await tx
+        .update(users)
+        .set({
+          mfaState: 'RESET_PENDING',
+          mfaEnabled: false,
+          mfaVerified: false,
+          mfaVerifiedAt: null,
+          mfaSecret: null,
+          mfaSecretEncrypted: null,
+          mfaPendingSecretEncrypted: null,
+          mfaRecoveryCodeHash: null,
+          sessionsRevokedBefore: now,
+          updatedBy: actor.id,
+          updatedAt: now,
+          version: sql`${users.version} + 1`,
+        })
+        .where(eq(users.id, targetUserId));
+
+      await tx
+        .update(userSessions)
+        .set({
+          status: 'REVOKED',
+          revokedAt: now,
+          revocationReason: 'ADMIN_MFA_RESET',
+          mfaVerifiedAt: null,
+          stepUpVerifiedAt: null,
+          updatedBy: actor.id,
+          updatedAt: now,
+        })
+        .where(and(eq(userSessions.userId, targetUserId), eq(userSessions.status, 'ACTIVE')));
+    });
+
+    await Promise.all([
+      writeAuditLog({
+        organizationId: actor.organizationId,
+        actorUserId: actor.id,
+        actorEmail: actor.email,
+        actorRole: actor.roleCode,
+        module: 'IAM',
+        action: 'ADMIN_MFA_RESET',
+        entityType: 'users',
+        entityId: targetUserId,
+        summaryLo: `ຜູ້ບໍລິຫານຣີເຊັດ MFA ແລະ ຖອນສິດທຸກ Session ຂອງ ${target.email}`,
+        summaryEn: `Administrator reset MFA and revoked all sessions for ${target.email}`,
+        metadataJson: { reason: params.reason, correlationId: params.correlationId },
+      }),
+      writeSecurityEvent({
+        organizationId: actor.organizationId,
+        actorUserId: actor.id,
+        actorEmail: actor.email,
+        eventType: 'ADMIN_MFA_RESET',
+        severity: 'HIGH',
+        correlationId: params.correlationId,
+        ipAddress: params.ipAddress,
+        detailsJson: { targetUserId, targetEmail: target.email, reason: params.reason },
+      }),
+      createNotification({
+        organizationId: actor.organizationId,
+        recipientUserId: targetUserId,
+        category: 'SECURITY',
+        severity: 'URGENT',
+        titleLo: 'MFA ຂອງທ່ານຖືກຣີເຊັດໂດຍຜູ້ບໍລິຫານລະບົບ',
+        titleEn: 'Your MFA Was Reset by System Administration',
+        messageLo: 'ກະລຸນາເຂົ້າສູ່ລະບົບໃໝ່ ແລະ ລົງທະບຽນ MFA Authenticator ຄືນໃໝ່.',
+        messageEn: 'All prior sessions were revoked. Please sign in again and re-enroll your MFA authenticator.',
+        targetRoute: 'security-verification',
+        entityType: 'users',
+        entityId: targetUserId,
+        actorUserId: actor.id,
+      }).catch(() => undefined),
+    ]);
+
+    return { reset: true, targetUserId, targetUid: target.uid, mfaState: 'RESET_PENDING' as const };
+  } catch (error) {
+    if (error instanceof Error && (error as Error & { code?: string }).code === 'DENY_SELF_MFA_RESET') {
+      throw error;
+    }
+    wrapDbError('adminResetUserMfa', error);
   }
 }
 
@@ -1338,23 +2367,74 @@ export async function getUserById(userId: string) {
 
 export async function updateUserRoleAndScope(
   userId: string,
-  actor: { id: string; email: string; roleCode: string },
+  actor: { id: string; email: string; roleCode: string; organizationId?: string },
   data: { roleCode: RoleCode; officeId: string | null; departmentId: string | null; status?: string },
 ) {
   try {
-    const [updated] = await db
-      .update(users)
-      .set({
-        roleCode: data.roleCode,
-        officeId: data.officeId,
-        departmentId: data.departmentId,
-        ...(data.status ? { status: data.status } : {}),
-        updatedBy: actor.id,
-        updatedAt: new Date(),
-        version: sql`${users.version} + 1`,
-      })
-      .where(eq(users.id, userId))
-      .returning();
+    const [existing] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+    if (!existing) return null;
+
+    // Prevent administrator lockout: never allow removing or deactivating the last active EXECUTIVE_MD/SUPER_ADMIN
+    const isCurrentlyAdmin = existing.roleCode === 'EXECUTIVE_MD' || existing.roleCode === 'SUPER_ADMIN';
+    const nextStatus = data.status ?? existing.status;
+    const willStillBeActiveAdmin =
+      nextStatus === 'ACTIVE' && (data.roleCode === 'EXECUTIVE_MD' || data.roleCode === 'SUPER_ADMIN');
+
+    if (isCurrentlyAdmin && !willStillBeActiveAdmin) {
+      const [{ count }] = await db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(users)
+        .where(
+          and(
+            eq(users.organizationId, existing.organizationId),
+            eq(users.status, 'ACTIVE'),
+            inArray(users.roleCode, ['EXECUTIVE_MD', 'SUPER_ADMIN']),
+          ),
+        );
+      if ((count ?? 0) <= 1) {
+        const err = new Error('Cannot demote or deactivate the last active Executive / Super Admin account.');
+        (err as Error & { code?: string }).code = 'LAST_ADMIN_LOCKOUT_PREVENTED';
+        throw err;
+      }
+    }
+
+    const now = new Date();
+    const isDeactivating = data.status === 'INACTIVE' && existing.status !== 'INACTIVE';
+
+    const updated = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(users)
+        .set({
+          roleCode: data.roleCode,
+          officeId: data.officeId,
+          departmentId: data.departmentId,
+          ...(data.status ? { status: data.status } : {}),
+          ...(isDeactivating ? { sessionsRevokedBefore: now, mfaVerified: false, mfaVerifiedAt: null } : {}),
+          updatedBy: actor.id,
+          updatedAt: now,
+          version: sql`${users.version} + 1`,
+        })
+        .where(eq(users.id, userId))
+        .returning();
+
+      if (isDeactivating) {
+        await tx
+          .update(userSessions)
+          .set({
+            status: 'REVOKED',
+            revokedAt: now,
+            revocationReason: 'ACCOUNT_DEACTIVATED',
+            mfaVerifiedAt: null,
+            stepUpVerifiedAt: null,
+            updatedBy: actor.id,
+            updatedAt: now,
+          })
+          .where(and(eq(userSessions.userId, userId), eq(userSessions.status, 'ACTIVE')));
+      }
+
+      return row;
+    });
+
     if (!updated) return null;
 
     await writeAuditLog({
@@ -1365,7 +2445,7 @@ export async function updateUserRoleAndScope(
       actorEmail: actor.email,
       actorRole: actor.roleCode,
       module: 'IAM',
-      action: 'USER_ROLE_UPDATE',
+      action: isDeactivating ? 'USER_DEACTIVATED_AND_SESSIONS_REVOKED' : 'USER_ROLE_UPDATE',
       entityType: 'users',
       entityId: updated.id,
       summaryLo: `ປັບປຸງບົດບາດຜູ້ໃຊ້ ${updated.email} ເປັນ ${updated.roleCode} (${updated.status})`,
@@ -1374,6 +2454,9 @@ export async function updateUserRoleAndScope(
 
     return sanitizeUserRecord(updated);
   } catch (error) {
+    if (error instanceof Error && (error as Error & { code?: string }).code === 'LAST_ADMIN_LOCKOUT_PREVENTED') {
+      throw error;
+    }
     wrapDbError('updateUserRoleAndScope', error);
   }
 }
@@ -1622,16 +2705,17 @@ export async function deleteCorrespondence(id: string, actor: { id: string; emai
   }
 }
 
-// --- Phase 2 Module 2: Secure Enterprise Document Vault ---
+// --- Phase 2 Module 2: Secure Enterprise Document Vault (V2.2 Real Binary Storage, Versioning & Access Logs) ---
 
 export async function listVaultDocuments() {
   try {
     const org = await getPrimaryOrganization();
-    return await db
+    const rows = await db
       .select()
       .from(vaultDocuments)
       .where(eq(vaultDocuments.organizationId, org.id))
       .orderBy(desc(vaultDocuments.createdAt));
+    return rows.map((row) => sanitizeVaultDocumentRecord(row));
   } catch (error) {
     wrapDbError('listVaultDocuments', error);
   }
@@ -1689,6 +2773,10 @@ export async function createVaultDocument(
         mimeType: data.mimeType,
         fileSizeBytes: data.fileSizeBytes,
         sha256Checksum,
+        storageProvider: 'METADATA_ONLY',
+        storageObjectKey: null,
+        scanStatus: 'EXTERNAL_AV_BLOCKED',
+        currentVersionNumber: 1,
         description: data.description,
         retentionUntil: data.retentionUntil,
         ownerUserId: actor.id,
@@ -1710,14 +2798,410 @@ export async function createVaultDocument(
       action: 'VAULT_DOC_CREATE',
       entityType: 'vault_documents',
       entityId: created.id,
-      summaryLo: `ບັນທຶກເອກະສານປອດໄພ ${created.docCode} (${created.classification}): ${created.titleLo}`,
-      summaryEn: `Stored secure vault document ${created.docCode} (${created.classification}): ${created.titleEn}`,
+      summaryLo: `ບັນທຶກທະບຽນເອກະສານ ${created.docCode} (${created.classification}): ${created.titleLo}`,
+      summaryEn: `Registered vault document metadata ${created.docCode} (${created.classification}): ${created.titleEn}`,
       metadataJson: { classification: created.classification, sha256Checksum: created.sha256Checksum },
     });
 
-    return created;
+    return sanitizeVaultDocumentRecord(created);
   } catch (error) {
     wrapDbError('createVaultDocument', error);
+  }
+}
+
+export async function createVaultDocumentWithBinary(
+  actor: { id: string; email: string; displayName: string; roleCode: string; organizationId: string },
+  data: {
+    id: string;
+    officeId: string;
+    departmentId: string;
+    titleLo: string;
+    titleEn: string;
+    category: 'POLICY' | 'CONTRACT' | 'FINANCE' | 'HR' | 'OPERATIONS' | 'AUDIT';
+    classification: 'PUBLIC' | 'INTERNAL' | 'CONFIDENTIAL' | 'RESTRICTED';
+    fileName: string;
+    detectedMimeType: string;
+    claimedMimeType: string;
+    fileSizeBytes: number;
+    sha256Checksum: string;
+    storageProvider: string;
+    storageObjectKey: string;
+    scanStatus: string;
+    scanNotes: string;
+    description: string;
+    retentionUntil: string | null;
+    ipAddress: string;
+    correlationId: string;
+  },
+) {
+  try {
+    const docCode = `DOC-${new Date().getFullYear()}-${String(Date.now()).slice(-5)}`;
+    const created = await db.transaction(async (tx) => {
+      const [doc] = await tx
+        .insert(vaultDocuments)
+        .values({
+          id: data.id,
+          organizationId: actor.organizationId,
+          officeId: data.officeId,
+          departmentId: data.departmentId,
+          docCode,
+          titleLo: data.titleLo,
+          titleEn: data.titleEn,
+          category: data.category,
+          classification: data.classification,
+          fileName: data.fileName,
+          mimeType: data.detectedMimeType,
+          fileSizeBytes: data.fileSizeBytes,
+          sha256Checksum: data.sha256Checksum,
+          storageProvider: data.storageProvider,
+          storageObjectKey: data.storageObjectKey,
+          scanStatus: data.scanStatus,
+          currentVersionNumber: 1,
+          description: data.description,
+          retentionUntil: data.retentionUntil,
+          ownerUserId: actor.id,
+          ownerName: actor.displayName,
+          createdBy: actor.id,
+          updatedBy: actor.id,
+          status: 'ACTIVE',
+        })
+        .returning();
+
+      await tx.insert(vaultDocumentVersions).values({
+        organizationId: actor.organizationId,
+        officeId: data.officeId,
+        departmentId: data.departmentId,
+        documentId: doc.id,
+        versionNumber: 1,
+        fileName: data.fileName,
+        detectedMimeType: data.detectedMimeType,
+        claimedMimeType: data.claimedMimeType,
+        fileSizeBytes: data.fileSizeBytes,
+        sha256Checksum: data.sha256Checksum,
+        storageProvider: data.storageProvider,
+        storageObjectKey: data.storageObjectKey,
+        scanStatus: data.scanStatus,
+        scanNotes: data.scanNotes,
+        uploadedByUserId: actor.id,
+        createdBy: actor.id,
+        updatedBy: actor.id,
+        status: 'ACTIVE',
+      });
+
+      await tx.insert(vaultDocumentAccessLogs).values({
+        organizationId: actor.organizationId,
+        officeId: data.officeId,
+        departmentId: data.departmentId,
+        documentId: doc.id,
+        versionNumber: 1,
+        actorUserId: actor.id,
+        actorEmail: actor.email,
+        actorRole: actor.roleCode,
+        action: 'UPLOAD',
+        ipAddress: data.ipAddress.slice(0, 64),
+        correlationId: data.correlationId.slice(0, 64),
+        createdBy: actor.id,
+        updatedBy: actor.id,
+        status: 'RECORDED',
+      });
+
+      return doc;
+    });
+
+    await writeAuditLog({
+      organizationId: actor.organizationId,
+      officeId: created.officeId,
+      departmentId: created.departmentId,
+      actorUserId: actor.id,
+      actorEmail: actor.email,
+      actorRole: actor.roleCode,
+      module: 'DOCUMENT_VAULT',
+      action: 'VAULT_BINARY_UPLOAD',
+      entityType: 'vault_documents',
+      entityId: created.id,
+      summaryLo: `ອັບໂຫຼດໄຟລ໌ປອດໄພ ${created.docCode} (${created.fileName}, ${created.classification})`,
+      summaryEn: `Uploaded encrypted vault binary ${created.docCode} (${created.fileName}, ${created.classification})`,
+      metadataJson: {
+        classification: created.classification,
+        detectedMimeType: created.mimeType,
+        fileSizeBytes: created.fileSizeBytes,
+        sha256Checksum: created.sha256Checksum,
+        storageProvider: created.storageProvider,
+        scanStatus: created.scanStatus,
+        correlationId: data.correlationId,
+      },
+    });
+
+    return sanitizeVaultDocumentRecord(created);
+  } catch (error) {
+    wrapDbError('createVaultDocumentWithBinary', error);
+  }
+}
+
+export async function addVaultDocumentVersion(
+  documentId: string,
+  actor: { id: string; email: string; roleCode: string; organizationId: string },
+  data: {
+    fileName: string;
+    detectedMimeType: string;
+    claimedMimeType: string;
+    fileSizeBytes: number;
+    sha256Checksum: string;
+    storageProvider: string;
+    storageObjectKey: string;
+    scanStatus: string;
+    scanNotes: string;
+    ipAddress: string;
+    correlationId: string;
+  },
+) {
+  try {
+    const result = await db.transaction(async (tx) => {
+      const [existing] = await tx.select().from(vaultDocuments).where(eq(vaultDocuments.id, documentId)).limit(1);
+      if (!existing) return null;
+      const nextVersionNumber = (existing.currentVersionNumber ?? 1) + 1;
+
+      const [ver] = await tx
+        .insert(vaultDocumentVersions)
+        .values({
+          organizationId: existing.organizationId,
+          officeId: existing.officeId,
+          departmentId: existing.departmentId,
+          documentId: existing.id,
+          versionNumber: nextVersionNumber,
+          fileName: data.fileName,
+          detectedMimeType: data.detectedMimeType,
+          claimedMimeType: data.claimedMimeType,
+          fileSizeBytes: data.fileSizeBytes,
+          sha256Checksum: data.sha256Checksum,
+          storageProvider: data.storageProvider,
+          storageObjectKey: data.storageObjectKey,
+          scanStatus: data.scanStatus,
+          scanNotes: data.scanNotes,
+          uploadedByUserId: actor.id,
+          createdBy: actor.id,
+          updatedBy: actor.id,
+          status: 'ACTIVE',
+        })
+        .returning();
+
+      const [updatedDoc] = await tx
+        .update(vaultDocuments)
+        .set({
+          fileName: data.fileName,
+          mimeType: data.detectedMimeType,
+          fileSizeBytes: data.fileSizeBytes,
+          sha256Checksum: data.sha256Checksum,
+          storageProvider: data.storageProvider,
+          storageObjectKey: data.storageObjectKey,
+          scanStatus: data.scanStatus,
+          currentVersionNumber: nextVersionNumber,
+          updatedBy: actor.id,
+          updatedAt: new Date(),
+          version: sql`${vaultDocuments.version} + 1`,
+        })
+        .where(eq(vaultDocuments.id, existing.id))
+        .returning();
+
+      await tx.insert(vaultDocumentAccessLogs).values({
+        organizationId: existing.organizationId,
+        officeId: existing.officeId,
+        departmentId: existing.departmentId,
+        documentId: existing.id,
+        versionNumber: nextVersionNumber,
+        actorUserId: actor.id,
+        actorEmail: actor.email,
+        actorRole: actor.roleCode,
+        action: 'UPLOAD',
+        ipAddress: data.ipAddress.slice(0, 64),
+        correlationId: data.correlationId.slice(0, 64),
+        createdBy: actor.id,
+        updatedBy: actor.id,
+        status: 'RECORDED',
+      });
+
+      return { document: sanitizeVaultDocumentRecord(updatedDoc), version: ver };
+    });
+
+    if (!result) return null;
+
+    await writeAuditLog({
+      organizationId: result.document.organizationId,
+      officeId: result.document.officeId,
+      departmentId: result.document.departmentId,
+      actorUserId: actor.id,
+      actorEmail: actor.email,
+      actorRole: actor.roleCode,
+      module: 'DOCUMENT_VAULT',
+      action: 'VAULT_VERSION_UPLOAD',
+      entityType: 'vault_document_versions',
+      entityId: result.version.id,
+      summaryLo: `ອັບໂຫຼດເວີຊັນໃໝ່ v${result.version.versionNumber} ຂອງ ${result.document.docCode}`,
+      summaryEn: `Uploaded version v${result.version.versionNumber} for ${result.document.docCode}`,
+      metadataJson: {
+        versionNumber: result.version.versionNumber,
+        sha256Checksum: result.version.sha256Checksum,
+        correlationId: data.correlationId,
+      },
+    });
+
+    return result;
+  } catch (error) {
+    wrapDbError('addVaultDocumentVersion', error);
+  }
+}
+
+export async function getVaultDocumentVersion(documentId: string, versionNumber?: number) {
+  try {
+    if (typeof versionNumber === 'number') {
+      const [row] = await db
+        .select()
+        .from(vaultDocumentVersions)
+        .where(
+          and(
+            eq(vaultDocumentVersions.documentId, documentId),
+            eq(vaultDocumentVersions.versionNumber, versionNumber),
+          ),
+        )
+        .limit(1);
+      return row ?? null;
+    }
+    const [latest] = await db
+      .select()
+      .from(vaultDocumentVersions)
+      .where(eq(vaultDocumentVersions.documentId, documentId))
+      .orderBy(desc(vaultDocumentVersions.versionNumber))
+      .limit(1);
+    return latest ?? null;
+  } catch (error) {
+    wrapDbError('getVaultDocumentVersion', error);
+  }
+}
+
+export async function listVaultDocumentVersions(documentId: string) {
+  try {
+    const rows = await db
+      .select()
+      .from(vaultDocumentVersions)
+      .where(eq(vaultDocumentVersions.documentId, documentId))
+      .orderBy(desc(vaultDocumentVersions.versionNumber));
+    return rows.map(({ storageObjectKey: _key, ...safe }) => safe);
+  } catch (error) {
+    wrapDbError('listVaultDocumentVersions', error);
+  }
+}
+
+export async function listVaultDocumentAccessLogs(documentId: string) {
+  try {
+    return await db
+      .select()
+      .from(vaultDocumentAccessLogs)
+      .where(eq(vaultDocumentAccessLogs.documentId, documentId))
+      .orderBy(desc(vaultDocumentAccessLogs.createdAt))
+      .limit(100);
+  } catch (error) {
+    wrapDbError('listVaultDocumentAccessLogs', error);
+  }
+}
+
+export async function recordVaultAccessLog(params: {
+  organizationId: string;
+  officeId?: string | null;
+  departmentId?: string | null;
+  documentId: string;
+  versionNumber: number;
+  actorUserId?: string | null;
+  actorEmail: string;
+  actorRole: string;
+  action: string;
+  ipAddress: string;
+  correlationId: string;
+}) {
+  try {
+    const [row] = await db
+      .insert(vaultDocumentAccessLogs)
+      .values({
+        organizationId: params.organizationId,
+        officeId: params.officeId ?? null,
+        departmentId: params.departmentId ?? null,
+        documentId: params.documentId,
+        versionNumber: params.versionNumber,
+        actorUserId: params.actorUserId ?? null,
+        actorEmail: params.actorEmail,
+        actorRole: params.actorRole,
+        action: params.action,
+        ipAddress: params.ipAddress.slice(0, 64),
+        correlationId: params.correlationId.slice(0, 64),
+        createdBy: params.actorUserId ?? null,
+        updatedBy: params.actorUserId ?? null,
+        status: 'RECORDED',
+      })
+      .returning();
+    return row;
+  } catch (error) {
+    console.error('[LHSE VaultAccessLog] Failed to log access:', error);
+    return null;
+  }
+}
+
+export async function quarantineOrReleaseVaultDocument(
+  id: string,
+  actor: { id: string; email: string; roleCode: string },
+  params: { quarantine: boolean; reason: string; ipAddress: string; correlationId: string },
+) {
+  try {
+    const [updated] = await db
+      .update(vaultDocuments)
+      .set({
+        status: params.quarantine ? 'QUARANTINED' : 'ACTIVE',
+        scanStatus: params.quarantine ? 'QUARANTINED' : 'CLEAN_STATIC_CHECKS',
+        quarantineReason: params.quarantine ? params.reason : null,
+        updatedBy: actor.id,
+        updatedAt: new Date(),
+        version: sql`${vaultDocuments.version} + 1`,
+      })
+      .where(eq(vaultDocuments.id, id))
+      .returning();
+    if (!updated) return null;
+
+    await Promise.all([
+      recordVaultAccessLog({
+        organizationId: updated.organizationId,
+        officeId: updated.officeId,
+        departmentId: updated.departmentId,
+        documentId: updated.id,
+        versionNumber: updated.currentVersionNumber,
+        actorUserId: actor.id,
+        actorEmail: actor.email,
+        actorRole: actor.roleCode,
+        action: params.quarantine ? 'QUARANTINE' : 'RELEASE_QUARANTINE',
+        ipAddress: params.ipAddress,
+        correlationId: params.correlationId,
+      }),
+      writeAuditLog({
+        organizationId: updated.organizationId,
+        officeId: updated.officeId,
+        departmentId: updated.departmentId,
+        actorUserId: actor.id,
+        actorEmail: actor.email,
+        actorRole: actor.roleCode,
+        module: 'DOCUMENT_VAULT',
+        action: params.quarantine ? 'VAULT_DOC_QUARANTINE' : 'VAULT_DOC_RELEASE',
+        entityType: 'vault_documents',
+        entityId: updated.id,
+        summaryLo: params.quarantine
+          ? `ກັກກັນເອກະສານ ${updated.docCode}: ${params.reason}`
+          : `ປົດການກັກກັນເອກະສານ ${updated.docCode}`,
+        summaryEn: params.quarantine
+          ? `Quarantined vault document ${updated.docCode}: ${params.reason}`
+          : `Released vault document ${updated.docCode} from quarantine`,
+        metadataJson: { reason: params.reason, correlationId: params.correlationId },
+      }),
+    ]);
+
+    return sanitizeVaultDocumentRecord(updated);
+  } catch (error) {
+    wrapDbError('quarantineOrReleaseVaultDocument', error);
   }
 }
 
@@ -1730,12 +3214,20 @@ export async function updateVaultDocument(
     retentionUntil: string | null;
     status: string;
   }>,
+  context?: { ipAddress?: string; correlationId?: string },
 ) {
   try {
+    const [existing] = await db.select().from(vaultDocuments).where(eq(vaultDocuments.id, id)).limit(1);
+    if (!existing) return null;
+
+    const archivedAtUpdate =
+      data.status === 'ARCHIVED' ? { archivedAt: new Date() } : data.status === 'ACTIVE' ? { archivedAt: null } : {};
+
     const [updated] = await db
       .update(vaultDocuments)
       .set({
         ...data,
+        ...archivedAtUpdate,
         updatedBy: actor.id,
         updatedAt: new Date(),
         version: sql`${vaultDocuments.version} + 1`,
@@ -1743,6 +3235,36 @@ export async function updateVaultDocument(
       .where(eq(vaultDocuments.id, id))
       .returning();
     if (!updated) return null;
+
+    if (data.classification && data.classification !== existing.classification) {
+      await recordVaultAccessLog({
+        organizationId: updated.organizationId,
+        officeId: updated.officeId,
+        departmentId: updated.departmentId,
+        documentId: updated.id,
+        versionNumber: updated.currentVersionNumber,
+        actorUserId: actor.id,
+        actorEmail: actor.email,
+        actorRole: actor.roleCode,
+        action: 'CLASSIFICATION_CHANGE',
+        ipAddress: context?.ipAddress ?? '',
+        correlationId: context?.correlationId ?? '',
+      });
+    } else if (data.status === 'ARCHIVED' && existing.status !== 'ARCHIVED') {
+      await recordVaultAccessLog({
+        organizationId: updated.organizationId,
+        officeId: updated.officeId,
+        departmentId: updated.departmentId,
+        documentId: updated.id,
+        versionNumber: updated.currentVersionNumber,
+        actorUserId: actor.id,
+        actorEmail: actor.email,
+        actorRole: actor.roleCode,
+        action: 'ARCHIVE',
+        ipAddress: context?.ipAddress ?? '',
+        correlationId: context?.correlationId ?? '',
+      });
+    }
 
     await writeAuditLog({
       organizationId: updated.organizationId,
@@ -1757,9 +3279,14 @@ export async function updateVaultDocument(
       entityId: updated.id,
       summaryLo: `ປັບປຸງເອກະສານປອດໄພ ${updated.docCode} (v${updated.version})`,
       summaryEn: `Updated vault document ${updated.docCode} (v${updated.version})`,
+      metadataJson: {
+        previousClassification: existing.classification,
+        nextClassification: updated.classification,
+        status: updated.status,
+      },
     });
 
-    return updated;
+    return sanitizeVaultDocumentRecord(updated);
   } catch (error) {
     wrapDbError('updateVaultDocument', error);
   }
@@ -1767,8 +3294,19 @@ export async function updateVaultDocument(
 
 export async function deleteVaultDocument(id: string, actor: { id: string; email: string; roleCode: string }) {
   try {
+    const versions = await db
+      .select({ storageObjectKey: vaultDocumentVersions.storageObjectKey })
+      .from(vaultDocumentVersions)
+      .where(eq(vaultDocumentVersions.documentId, id));
+
     const [deleted] = await db.delete(vaultDocuments).where(eq(vaultDocuments.id, id)).returning();
     if (!deleted) return null;
+
+    // Clean up private encrypted blobs on disk
+    await deleteEncryptedPrivateBlob(deleted.storageObjectKey);
+    for (const v of versions) {
+      await deleteEncryptedPrivateBlob(v.storageObjectKey);
+    }
 
     await writeAuditLog({
       organizationId: deleted.organizationId,
@@ -1785,7 +3323,7 @@ export async function deleteVaultDocument(id: string, actor: { id: string; email
       summaryEn: `Deleted vault document ${deleted.docCode}`,
     });
 
-    return deleted;
+    return sanitizeVaultDocumentRecord(deleted);
   } catch (error) {
     wrapDbError('deleteVaultDocument', error);
   }

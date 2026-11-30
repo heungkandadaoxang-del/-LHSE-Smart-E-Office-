@@ -9,7 +9,7 @@ import {
   User,
 } from 'firebase/auth';
 import { auth, googleAuthProvider } from '../lib/firebase';
-import { ApiError, createEnterpriseApi, EnterpriseApi } from '../services/apiClient';
+import { ApiError, clearInMemorySessionId, createEnterpriseApi, EnterpriseApi } from '../services/apiClient';
 import { OrganizationRecord, UserAccountRecord, WorkspaceMode } from '../phase1/types';
 import { demoStore } from '../phase1/demoStore';
 
@@ -49,6 +49,20 @@ function formatFriendlyAuthError(error: unknown): { message: string; isPopupBloc
       return {
         message:
           'ບັນຊີຜູ້ໃຊ້ນີ້ຖືກປິດການໃຊ້ງານຊົ່ວຄາວ (INACTIVE). / This enterprise account is inactive.',
+        isPopupBlocked: false,
+      };
+    }
+    if (error.code === 'DATABASE_UNAVAILABLE' || error.code === 'AUTH_PROVIDER_UNAVAILABLE' || error.status === 503) {
+      return {
+        message:
+          'ລະບົບຖານຂໍ້ມູນ ຫຼື ຜູ້ໃຫ້ບໍລິການຢືນຢັນຕົວຕົນບໍ່ສາມາດເຊື່ອມຕໍ່ໄດ້ຊົ່ວຄາວ (503 Service Unavailable). / Database or identity provider is temporarily unavailable (503).',
+        isPopupBlocked: false,
+      };
+    }
+    if (error.code === 'SESSION_REVOKED' || error.code === 'TOKEN_REVOKED') {
+      return {
+        message:
+          'Session ຂອງທ່ານຖືກຖອນສິດແລ້ວ — ກະລຸນາເຂົ້າສູ່ລະບົບໃໝ່. / Your session has been revoked. Please sign in again.',
         isPopupBlocked: false,
       };
     }
@@ -117,10 +131,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const handleAuthExpired = useCallback(() => {
     idTokenRef.current = null;
+    clearInMemorySessionId();
     setCurrentUser(null);
     setOrganization(null);
     setMode('unauthenticated');
-    setAuthError('Session ໝົດອາຍຸ ຫຼື ຖືກຖອນສິດ ກະລຸນາເຂົ້າສູ່ລະບົບໃໝ່. / Session expired. Please sign in again.');
+    setAuthError('Session ໝົດອາຍຸ ຫຼື ຖືກຖອນສິດ ກະລຸນາເຂົ້າສູ່ລະບົບໃໝ່. / Session expired or revoked. Please sign in again.');
     signOut(auth).catch(() => undefined);
   }, []);
 
@@ -156,6 +171,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setOrganization(null);
       setMode('unauthenticated');
       idTokenRef.current = null;
+      clearInMemorySessionId();
       // Ensure unauthorized or rejected Google accounts are immediately signed out of Firebase client state
       await signOut(auth).catch(() => undefined);
     } finally {
@@ -246,6 +262,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await api.logout().catch(() => undefined);
     }
     idTokenRef.current = null;
+    clearInMemorySessionId();
     if (firebaseUser) {
       await signOut(auth).catch(() => undefined);
     }

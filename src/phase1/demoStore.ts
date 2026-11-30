@@ -23,8 +23,12 @@ import {
   NotificationSeverity,
   OfficeRecord,
   OrganizationRecord,
+  SessionRecord,
   UserAccountRecord,
+  VaultDocumentAccessLogRecord,
   VaultDocumentRecord,
+  VaultDocumentVersionRecord,
+  VaultInfrastructureStatus,
   WorkflowRequestRecord,
 } from './types';
 import {
@@ -70,6 +74,9 @@ interface DemoDatabaseState {
   audits: AuditLogRecord[];
   correspondence: CorrespondenceRecord[];
   vaultDocuments: VaultDocumentRecord[];
+  vaultVersions: VaultDocumentVersionRecord[];
+  vaultAccessLogs: VaultDocumentAccessLogRecord[];
+  sessions: SessionRecord[];
   meetings: MeetingRecord[];
   notifications: NotificationRecord[];
 }
@@ -496,9 +503,13 @@ function createInitialDemoState(): DemoDatabaseState {
         email: 'executive.preview@lhse.demo',
         displayName: 'Executive Preview (Demo)',
         roleCode: 'EXECUTIVE_MD',
+        mfaState: 'ENROLLED',
         mfaVerified: true,
         mfaEnabled: true,
         mfaVerifiedAt: created,
+        sessionId: '00000000-0000-4000-8000-000000000901',
+        stepUpVerified: true,
+        stepUpExpiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
         status: 'ACTIVE',
         lastLoginAt: created,
         version: 1,
@@ -641,20 +652,26 @@ function createInitialDemoState(): DemoDatabaseState {
     ],
     vaultDocuments: [
       {
-        id: makeId(),
+        id: '00000000-0000-4000-8000-000000000701',
         organizationId: ORG_ID,
         officeId: OFF_VTE,
         departmentId: DEPT_ADM,
         docCode: 'DOC-2026-0001',
-        titleLo: 'ນະໂຍບາຍຄວາມປອດໄພຂໍ້ມູນ ແລະ ການຄວບຄຸມສິດ RBAC/ABAC ສະບັບ V2.1',
-        titleEn: 'LHSE Enterprise Information Security & RBAC/ABAC Policy V2.1',
+        titleLo: 'ນະໂຍບາຍຄວາມປອດໄພຂໍ້ມູນ ແລະ ການຄວບຄຸມສິດ RBAC/ABAC ສະບັບ V2.2',
+        titleEn: 'LHSE Enterprise Information Security & RBAC/ABAC Policy V2.2',
         category: 'POLICY',
         classification: 'INTERNAL',
-        fileName: 'LHSE_Security_Policy_v2.1.pdf',
+        fileName: 'LHSE_Security_Policy_v2.2.pdf',
         mimeType: 'application/pdf',
         fileSizeBytes: 1843200,
         sha256Checksum: '7c4e9b2f5a813d6c01e4a7f2b9d8c3e14f6a8b0d2c5e7f9a1b3c4d5e6f7a8b9c',
-        description: 'Governs authentication, TOTP MFA enforcement, separation of duties, and audit log integrity.',
+        storageProvider: 'LOCAL_PRIVATE_ENCRYPTED',
+        scanStatus: 'EXTERNAL_AV_BLOCKED',
+        quarantineReason: null,
+        archivedAt: null,
+        currentVersionNumber: 2,
+        hasBinaryFile: true,
+        description: 'Governs authentication, encrypted TOTP MFA enforcement, separation of duties, and audit log integrity.',
         retentionUntil: '2031-12-31',
         ownerUserId: USER_DEMO_MD,
         ownerName: 'Executive Preview (Demo)',
@@ -664,7 +681,7 @@ function createInitialDemoState(): DemoDatabaseState {
         updatedAt: created,
       },
       {
-        id: makeId(),
+        id: '00000000-0000-4000-8000-000000000702',
         organizationId: ORG_ID,
         officeId: OFF_HSA,
         departmentId: DEPT_FLY,
@@ -677,6 +694,12 @@ function createInitialDemoState(): DemoDatabaseState {
         mimeType: 'application/pdf',
         fileSizeBytes: 4215800,
         sha256Checksum: 'a1d3e5f7092b4c6d8e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f',
+        storageProvider: 'LOCAL_PRIVATE_ENCRYPTED',
+        scanStatus: 'EXTERNAL_AV_BLOCKED',
+        quarantineReason: null,
+        archivedAt: null,
+        currentVersionNumber: 1,
+        hasBinaryFile: true,
         description: 'Signed master service agreement covering Hongsa weighbridge dispatch tolerances.',
         retentionUntil: '2033-06-30',
         ownerUserId: USER_DEMO_FA,
@@ -687,7 +710,7 @@ function createInitialDemoState(): DemoDatabaseState {
         updatedAt: created,
       },
       {
-        id: makeId(),
+        id: '00000000-0000-4000-8000-000000000703',
         organizationId: ORG_ID,
         officeId: OFF_VTE,
         departmentId: DEPT_AUD,
@@ -700,6 +723,12 @@ function createInitialDemoState(): DemoDatabaseState {
         mimeType: 'application/pdf',
         fileSizeBytes: 982400,
         sha256Checksum: 'f9e8d7c6b5a4938271605f4e3d2c1b0a9f8e7d6c5b4a39281706f5e4d3c2b1a0',
+        storageProvider: 'LOCAL_PRIVATE_ENCRYPTED',
+        scanStatus: 'EXTERNAL_AV_BLOCKED',
+        quarantineReason: null,
+        archivedAt: null,
+        currentVersionNumber: 1,
+        hasBinaryFile: true,
         description: 'Restricted to Executive MD, Internal Audit Office, and Super Admin.',
         retentionUntil: '2036-12-31',
         ownerUserId: USER_DEMO_AUD,
@@ -708,6 +737,85 @@ function createInitialDemoState(): DemoDatabaseState {
         version: 1,
         createdAt: created,
         updatedAt: created,
+      },
+    ],
+    vaultVersions: [
+      {
+        id: makeId(),
+        documentId: '00000000-0000-4000-8000-000000000701',
+        versionNumber: 2,
+        fileName: 'LHSE_Security_Policy_v2.2.pdf',
+        detectedMimeType: 'application/pdf',
+        fileSizeBytes: 1843200,
+        sha256Checksum: '7c4e9b2f5a813d6c01e4a7f2b9d8c3e14f6a8b0d2c5e7f9a1b3c4d5e6f7a8b9c',
+        storageProvider: 'LOCAL_PRIVATE_ENCRYPTED',
+        scanStatus: 'EXTERNAL_AV_BLOCKED',
+        scanNotes: 'Static magic-byte checks passed. External AV engine BLOCKED in demo preview.',
+        status: 'ACTIVE',
+        createdAt: created,
+      },
+      {
+        id: makeId(),
+        documentId: '00000000-0000-4000-8000-000000000701',
+        versionNumber: 1,
+        fileName: 'LHSE_Security_Policy_v2.1.pdf',
+        detectedMimeType: 'application/pdf',
+        fileSizeBytes: 1610200,
+        sha256Checksum: '11223344556677889900aabbccddeeff0011223344556677889900aabbccddeeff',
+        storageProvider: 'LOCAL_PRIVATE_ENCRYPTED',
+        scanStatus: 'EXTERNAL_AV_BLOCKED',
+        scanNotes: 'Initial policy baseline.',
+        status: 'ACTIVE',
+        createdAt: created,
+      },
+    ],
+    vaultAccessLogs: [
+      {
+        id: makeId(),
+        documentId: '00000000-0000-4000-8000-000000000701',
+        versionNumber: 2,
+        actorEmail: 'executive.preview@lhse.demo',
+        actorRole: 'EXECUTIVE_MD',
+        action: 'UPLOAD',
+        ipAddress: '127.0.0.1',
+        correlationId: 'demo-corr-001',
+        createdAt: created,
+      },
+    ],
+    sessions: [
+      {
+        id: '00000000-0000-4000-8000-000000000901',
+        userId: USER_DEMO_MD,
+        firebaseUid: 'demo-uid-md',
+        deviceLabel: 'Google Chrome (Current Session)',
+        ipAddress: '127.0.0.1',
+        expiresAt: new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString(),
+        lastActivityAt: nowIso(),
+        mfaVerifiedAt: created,
+        mfaMethod: 'TOTP',
+        stepUpVerifiedAt: nowIso(),
+        revokedAt: null,
+        revocationReason: null,
+        status: 'ACTIVE',
+        createdAt: created,
+        isCurrent: true,
+      },
+      {
+        id: '00000000-0000-4000-8000-000000000902',
+        userId: USER_DEMO_MD,
+        firebaseUid: 'demo-uid-md',
+        deviceLabel: 'Microsoft Edge — Hongsa Office',
+        ipAddress: '10.20.4.18',
+        expiresAt: new Date(Date.now() + 10 * 60 * 60 * 1000).toISOString(),
+        lastActivityAt: created,
+        mfaVerifiedAt: null,
+        mfaMethod: 'NONE',
+        stepUpVerifiedAt: null,
+        revokedAt: null,
+        revocationReason: null,
+        status: 'ACTIVE',
+        createdAt: created,
+        isCurrent: false,
       },
     ],
     meetings: [
@@ -1311,36 +1419,211 @@ export const demoStore = {
     });
     return updated;
   },
+  listSessions(): SessionRecord[] {
+    return state.sessions.map((s, idx) => ({ ...s, isCurrent: idx === 0 && s.status === 'ACTIVE' }));
+  },
+  revokeSession(sessionId: string): { revoked: boolean; session: SessionRecord } {
+    const target = state.sessions.find((s) => s.id === sessionId);
+    if (!target) throw new Error('Session not found');
+    const updated: SessionRecord = {
+      ...target,
+      status: 'REVOKED',
+      revokedAt: nowIso(),
+      revocationReason: 'USER_REVOKED',
+    };
+    state.sessions = state.sessions.map((s) => (s.id === sessionId ? updated : s));
+    appendAudit({
+      module: 'AUTH',
+      action: 'SESSION_REVOKED',
+      entityType: 'user_sessions',
+      entityId: sessionId,
+      summaryLo: `ຖອນ Session ${sessionId.slice(0, 8)}`,
+      summaryEn: `Revoked session ${sessionId.slice(0, 8)}`,
+    });
+    return { revoked: true, session: updated };
+  },
+  rotateSession(): { rotated: boolean; session: SessionRecord } {
+    const actor = getDemoCurrentUser();
+    const now = nowIso();
+    state.sessions = state.sessions.map((s, idx) =>
+      idx === 0 && s.status === 'ACTIVE'
+        ? { ...s, status: 'REVOKED', revokedAt: now, revocationReason: 'SESSION_ROTATED' }
+        : s,
+    );
+    const rotated: SessionRecord = {
+      id: makeId(),
+      userId: actor.id,
+      firebaseUid: actor.uid,
+      deviceLabel: 'LHSE Enterprise Browser (Rotated)',
+      ipAddress: '127.0.0.1',
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      lastActivityAt: now,
+      mfaVerifiedAt: null,
+      mfaMethod: 'NONE',
+      stepUpVerifiedAt: null,
+      revokedAt: null,
+      revocationReason: null,
+      status: 'ACTIVE',
+      createdAt: now,
+      isCurrent: true,
+    };
+    state.sessions = [rotated, ...state.sessions];
+    // Session rotation resets session-bound MFA until re-verified on new session
+    state.users = state.users.map((u) =>
+      u.id === actor.id
+        ? { ...u, mfaVerified: false, mfaVerifiedAt: null, stepUpVerified: false, stepUpExpiresAt: null, sessionId: rotated.id }
+        : u,
+    );
+    appendAudit({
+      module: 'AUTH',
+      action: 'SESSION_ROTATED',
+      entityType: 'user_sessions',
+      entityId: rotated.id,
+      summaryLo: `ໝູນວຽນ Session ໃໝ່ ${rotated.id.slice(0, 8)}`,
+      summaryEn: `Rotated active session to ${rotated.id.slice(0, 8)}`,
+    });
+    return { rotated: true, session: rotated };
+  },
+  logoutAll(): { signedOutAll: boolean; revokedCount: number; upstreamFirebaseRevoked?: boolean } {
+    const now = nowIso();
+    let count = 0;
+    state.sessions = state.sessions.map((s) => {
+      if (s.status === 'ACTIVE') {
+        count += 1;
+        return { ...s, status: 'REVOKED', revokedAt: now, revocationReason: 'LOGOUT_ALL' };
+      }
+      return s;
+    });
+    appendAudit({
+      module: 'AUTH',
+      action: 'SESSION_LOGOUT_ALL',
+      entityType: 'user_sessions',
+      entityId: getDemoCurrentUser().id,
+      summaryLo: `ອອກຈາກລະບົບທຸກອຸປະກອນ (${count} sessions)`,
+      summaryEn: `Logged out all devices (${count} sessions revoked)`,
+    });
+    return { signedOutAll: true, revokedCount: count, upstreamFirebaseRevoked: false };
+  },
+  adminResetUserMfa(userId: string, reason: string): { reset: boolean; mfaState: string } {
+    const actor = getDemoCurrentUser();
+    if (userId === actor.id) throw new Error('Self-MFA administrative reset is prohibited (SOD-01).');
+    const target = state.users.find((u) => u.id === userId);
+    if (!target) throw new Error('User not found');
+    const updated: UserAccountRecord = {
+      ...target,
+      mfaEnabled: false,
+      mfaVerified: false,
+      mfaState: 'RESET_PENDING',
+      mfaVerifiedAt: null,
+      stepUpVerified: false,
+      stepUpExpiresAt: null,
+      version: target.version + 1,
+    };
+    state.users = state.users.map((u) => (u.id === userId ? updated : u));
+    appendAudit({
+      module: 'IAM',
+      action: 'MFA_ADMIN_RESET',
+      entityType: 'users',
+      entityId: userId,
+      summaryLo: `ຜູ້ບໍລິຫານຣີເຊັດ MFA ຂອງ ${target.email} (${reason})`,
+      summaryEn: `Administrator reset MFA for ${target.email} (${reason})`,
+    });
+    return { reset: true, mfaState: 'RESET_PENDING' };
+  },
+  adminRevokeUserSessions(userId: string): { revokedCount: number; upstreamFirebaseRevoked?: boolean } {
+    const actor = getDemoCurrentUser();
+    if (userId === actor.id) throw new Error('Use Logout All Devices for your own sessions.');
+    const target = state.users.find((u) => u.id === userId);
+    if (!target) throw new Error('User not found');
+    const now = nowIso();
+    let count = 0;
+    state.sessions = state.sessions.map((s) => {
+      if (s.userId === userId && s.status === 'ACTIVE') {
+        count += 1;
+        return { ...s, status: 'REVOKED', revokedAt: now, revocationReason: 'ADMIN_REVOKED' };
+      }
+      return s;
+    });
+    appendAudit({
+      module: 'IAM',
+      action: 'ADMIN_REVOKE_SESSIONS',
+      entityType: 'users',
+      entityId: userId,
+      summaryLo: `ຜູ້ບໍລິຫານຖອນທຸກ Session ຂອງ ${target.email}`,
+      summaryEn: `Administrator revoked all sessions for ${target.email}`,
+    });
+    return { revokedCount: count, upstreamFirebaseRevoked: false };
+  },
   getMfaStatus(): MfaStatusResponse {
     const actor = getDemoCurrentUser();
+    const currentSession = state.sessions.find((s) => s.status === 'ACTIVE') ?? null;
+    const sessionMfaVerified = Boolean(currentSession?.mfaVerifiedAt);
+    const stepUpActive = Boolean(
+      currentSession?.stepUpVerifiedAt &&
+        Date.now() - Date.parse(currentSession.stepUpVerifiedAt) <= 15 * 60 * 1000,
+    );
     return {
+      mfaState: actor.mfaState ?? (actor.mfaEnabled ? 'ENROLLED' : 'NOT_ENROLLED'),
       mfaEnabled: Boolean(actor.mfaEnabled),
-      mfaVerified: actor.mfaVerified,
-      mfaVerifiedAt: actor.mfaVerifiedAt ?? null,
-      method: actor.mfaVerified ? 'TOTP' : 'NONE',
+      mfaVerified: sessionMfaVerified,
+      mfaVerifiedAt: currentSession?.mfaVerifiedAt ?? null,
+      method: sessionMfaVerified ? 'TOTP' : 'NONE',
+      sessionId: currentSession?.id ?? null,
+      sessionBound: true,
+      stepUpVerified: stepUpActive,
+      stepUpExpiresAt:
+        stepUpActive && currentSession?.stepUpVerifiedAt
+          ? new Date(Date.parse(currentSession.stepUpVerifiedAt) + 15 * 60 * 1000).toISOString()
+          : null,
+      encryptionMode: 'DEV_FALLBACK_ONLY',
     };
   },
   setupMfa(): MfaSetupResponse {
     const actor = getDemoCurrentUser();
     const demoSecret = 'LHSE2026DEMOTOTPSECRET77';
+    const nextState = actor.mfaEnabled ? 'ENROLLED' : 'PENDING_ENROLLMENT';
+    if (!actor.mfaEnabled) {
+      state.users = state.users.map((u) => (u.id === actor.id ? { ...u, mfaState: 'PENDING_ENROLLMENT' } : u));
+    }
     return {
       secret: demoSecret,
       otpauthUri: `otpauth://totp/LHSE%20Smart%20E-Office:${encodeURIComponent(actor.email)}?secret=${demoSecret}&issuer=LHSE%20Smart%20E-Office&algorithm=SHA1&digits=6&period=30`,
       issuer: 'LHSE Smart E-Office',
       accountEmail: actor.email,
+      mfaState: nextState,
+      recoveryCode: 'LHSE-DEMO-4921-8834',
     };
   },
-  verifyMfa(code: string): { verified: boolean; user: UserAccountRecord; mfaVerifiedAt: string } {
+  verifyMfa(code: string): {
+    verified: boolean;
+    user: UserAccountRecord;
+    mfaVerifiedAt: string;
+    stepUpVerified: boolean;
+    stepUpExpiresAt: string;
+  } {
     if (!/^\d{6}$/.test(code.trim())) {
       throw new Error('Please enter a valid 6-digit TOTP code.');
     }
     const verifiedAt = nowIso();
+    const stepUpExpiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
     const actor = getDemoCurrentUser();
+    const currentSession = state.sessions.find((s) => s.status === 'ACTIVE');
+    if (currentSession) {
+      state.sessions = state.sessions.map((s) =>
+        s.id === currentSession.id
+          ? { ...s, mfaVerifiedAt: verifiedAt, mfaMethod: 'TOTP', stepUpVerifiedAt: verifiedAt, lastActivityAt: verifiedAt }
+          : s,
+      );
+    }
     const updated: UserAccountRecord = {
       ...actor,
       mfaEnabled: true,
+      mfaState: 'ENROLLED',
       mfaVerified: true,
       mfaVerifiedAt: verifiedAt,
+      stepUpVerified: true,
+      stepUpExpiresAt,
+      sessionId: currentSession?.id ?? actor.sessionId ?? null,
       version: actor.version + 1,
     };
     state.users = state.users.map((u) => (u.id === actor.id ? updated : u));
@@ -1349,10 +1632,37 @@ export const demoStore = {
       action: 'MFA_TOTP_VERIFIED',
       entityType: 'users',
       entityId: actor.id,
-      summaryLo: `ຢືນຢັນ MFA (TOTP) ສຳເລັດສຳລັບ ${actor.email}`,
-      summaryEn: `Verified TOTP MFA session for ${actor.email}`,
+      summaryLo: `ຢືນຢັນ MFA (TOTP) ສຳເລັດສຳລັບ Session ${currentSession?.id.slice(0, 8) ?? 'demo'}`,
+      summaryEn: `Verified session-bound TOTP MFA for ${actor.email}`,
     });
-    return { verified: true, user: updated, mfaVerifiedAt: verifiedAt };
+    return { verified: true, user: updated, mfaVerifiedAt: verifiedAt, stepUpVerified: true, stepUpExpiresAt };
+  },
+  recoverMfa(recoveryCode: string): { reset: boolean; mfaState: string } {
+    const cleaned = recoveryCode.trim().toUpperCase();
+    if (cleaned.length < 8) {
+      throw new Error('Invalid recovery code.');
+    }
+    const actor = getDemoCurrentUser();
+    const updated: UserAccountRecord = {
+      ...actor,
+      mfaEnabled: false,
+      mfaState: 'RESET_PENDING',
+      mfaVerified: false,
+      mfaVerifiedAt: null,
+      stepUpVerified: false,
+      stepUpExpiresAt: null,
+      version: actor.version + 1,
+    };
+    state.users = state.users.map((u) => (u.id === actor.id ? updated : u));
+    appendAudit({
+      module: 'AUTH',
+      action: 'MFA_RECOVERY_RESET',
+      entityType: 'users',
+      entityId: actor.id,
+      summaryLo: `ໃຊ້ Recovery Code ຣີເຊັດ MFA ສຳລັບ ${actor.email}`,
+      summaryEn: `Used recovery code to reset MFA for ${actor.email}`,
+    });
+    return { reset: true, mfaState: 'RESET_PENDING' };
   },
   // --- Phase 2: Correspondence ---
   listCorrespondence: () => [...state.correspondence],
@@ -1442,8 +1752,21 @@ export const demoStore = {
       summaryEn: `Deleted correspondence ${target.documentNo}`,
     });
   },
-  // --- Phase 2: Secure Document Vault ---
+  // --- Phase 2: Secure Document Vault (V2.2 Binary Upload, Versioning, Access History & Quarantine) ---
+  getVaultStatus(): VaultInfrastructureStatus {
+    return {
+      gcsBucketConfigured: false,
+      externalAvConfigured: false,
+      activeStorageProvider: 'LOCAL_PRIVATE_ENCRYPTED',
+      gcsStatus: 'BLOCKED',
+      malwareScannerStatus: 'BLOCKED',
+    };
+  },
   listVaultDocuments: () => [...state.vaultDocuments],
+  listVaultDocumentVersions: (docId: string) =>
+    state.vaultVersions.filter((v) => v.documentId === docId).sort((a, b) => b.versionNumber - a.versionNumber),
+  listVaultDocumentAccessLogs: (docId: string) =>
+    state.vaultAccessLogs.filter((l) => l.documentId === docId),
   createVaultDocument(data: {
     officeId: string;
     departmentId: string;
@@ -1478,6 +1801,12 @@ export const demoStore = {
       mimeType: data.mimeType || 'application/pdf',
       fileSizeBytes: data.fileSizeBytes,
       sha256Checksum: hash,
+      storageProvider: 'LOCAL_PRIVATE_ENCRYPTED',
+      scanStatus: 'EXTERNAL_AV_BLOCKED',
+      quarantineReason: null,
+      archivedAt: null,
+      currentVersionNumber: 1,
+      hasBinaryFile: true,
       description: data.description,
       retentionUntil: data.retentionUntil ?? null,
       ownerUserId: actor.id,
@@ -1488,17 +1817,143 @@ export const demoStore = {
       updatedAt: nowIso(),
     };
     state.vaultDocuments = [created, ...state.vaultDocuments];
+    state.vaultVersions.unshift({
+      id: makeId(),
+      documentId: created.id,
+      versionNumber: 1,
+      fileName: created.fileName,
+      detectedMimeType: created.mimeType,
+      fileSizeBytes: created.fileSizeBytes,
+      sha256Checksum: created.sha256Checksum,
+      storageProvider: 'LOCAL_PRIVATE_ENCRYPTED',
+      scanStatus: 'EXTERNAL_AV_BLOCKED',
+      scanNotes: 'Static file checks passed in demo preview; External AV engine BLOCKED.',
+      status: 'ACTIVE',
+      createdAt: created.createdAt,
+    });
+    state.vaultAccessLogs.unshift({
+      id: makeId(),
+      documentId: created.id,
+      versionNumber: 1,
+      actorEmail: actor.email,
+      actorRole: actor.roleCode,
+      action: 'UPLOAD',
+      ipAddress: '127.0.0.1',
+      correlationId: `demo-${Date.now()}`,
+      createdAt: created.createdAt,
+    });
     appendAudit({
       module: 'DOCUMENT_VAULT',
-      action: 'VAULT_DOC_CREATE',
+      action: 'VAULT_BINARY_UPLOAD',
       entityType: 'vault_documents',
       entityId: created.id,
       officeId: created.officeId,
       departmentId: created.departmentId,
-      summaryLo: `ຈັດເກັບເອກະສານປອດໄພ ${created.docCode} (${created.classification})`,
-      summaryEn: `Stored secure document ${created.docCode} (${created.classification})`,
+      summaryLo: `ອັບໂຫຼດເອກະສານປອດໄພ ${created.docCode} (${created.classification})`,
+      summaryEn: `Uploaded secure vault document ${created.docCode} (${created.classification})`,
     });
     return created;
+  },
+  uploadVaultDocumentVersion(docId: string, file: { name: string; type: string; size: number }) {
+    const actor = getDemoCurrentUser();
+    const target = state.vaultDocuments.find((d) => d.id === docId);
+    if (!target) throw new Error('Vault document not found');
+    const nextVer = (target.currentVersionNumber ?? 1) + 1;
+    const raw = `${file.name}|${nextVer}|${Date.now()}`;
+    let hash = '';
+    for (let i = 0; i < 64; i++) {
+      hash += ((raw.charCodeAt(i % raw.length) * (i + 13)) % 16).toString(16);
+    }
+    const ver: VaultDocumentVersionRecord = {
+      id: makeId(),
+      documentId: docId,
+      versionNumber: nextVer,
+      fileName: file.name,
+      detectedMimeType: file.type || 'application/pdf',
+      fileSizeBytes: file.size,
+      sha256Checksum: hash,
+      storageProvider: 'LOCAL_PRIVATE_ENCRYPTED',
+      scanStatus: 'EXTERNAL_AV_BLOCKED',
+      scanNotes: 'New version uploaded in demo preview.',
+      status: 'ACTIVE',
+      createdAt: nowIso(),
+    };
+    state.vaultVersions.unshift(ver);
+    const updated: VaultDocumentRecord = {
+      ...target,
+      fileName: file.name,
+      mimeType: ver.detectedMimeType,
+      fileSizeBytes: file.size,
+      sha256Checksum: hash,
+      currentVersionNumber: nextVer,
+      hasBinaryFile: true,
+      version: target.version + 1,
+      updatedAt: nowIso(),
+    };
+    state.vaultDocuments = state.vaultDocuments.map((d) => (d.id === docId ? updated : d));
+    state.vaultAccessLogs.unshift({
+      id: makeId(),
+      documentId: docId,
+      versionNumber: nextVer,
+      actorEmail: actor.email,
+      actorRole: actor.roleCode,
+      action: 'UPLOAD',
+      ipAddress: '127.0.0.1',
+      correlationId: `demo-${Date.now()}`,
+      createdAt: nowIso(),
+    });
+    return { document: updated, version: ver };
+  },
+  quarantineVaultDocument(id: string, quarantine: boolean, reason: string): VaultDocumentRecord {
+    const actor = getDemoCurrentUser();
+    const target = state.vaultDocuments.find((d) => d.id === id);
+    if (!target) throw new Error('Vault document not found');
+    const updated: VaultDocumentRecord = {
+      ...target,
+      status: quarantine ? 'QUARANTINED' : 'ACTIVE',
+      scanStatus: quarantine ? 'QUARANTINED' : 'CLEAN_STATIC_CHECKS',
+      quarantineReason: quarantine ? reason : null,
+      version: target.version + 1,
+      updatedAt: nowIso(),
+    };
+    state.vaultDocuments = state.vaultDocuments.map((d) => (d.id === id ? updated : d));
+    state.vaultAccessLogs.unshift({
+      id: makeId(),
+      documentId: id,
+      versionNumber: target.currentVersionNumber ?? 1,
+      actorEmail: actor.email,
+      actorRole: actor.roleCode,
+      action: quarantine ? 'QUARANTINE' : 'RELEASE_QUARANTINE',
+      ipAddress: '127.0.0.1',
+      correlationId: `demo-${Date.now()}`,
+      createdAt: nowIso(),
+    });
+    return updated;
+  },
+  recordDemoDownload(docId: string, disposition: 'attachment' | 'inline') {
+    const actor = getDemoCurrentUser();
+    const target = state.vaultDocuments.find((d) => d.id === docId);
+    if (!target) throw new Error('Vault document not found');
+    if (target.status === 'QUARANTINED') {
+      throw new Error('This document is quarantined and cannot be downloaded.');
+    }
+    state.vaultAccessLogs.unshift({
+      id: makeId(),
+      documentId: docId,
+      versionNumber: target.currentVersionNumber ?? 1,
+      actorEmail: actor.email,
+      actorRole: actor.roleCode,
+      action: disposition === 'inline' ? 'PREVIEW' : 'DOWNLOAD',
+      ipAddress: '127.0.0.1',
+      correlationId: `demo-${Date.now()}`,
+      createdAt: nowIso(),
+    });
+    return {
+      token: 'demo-preview-token',
+      downloadUrl: '',
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      versionNumber: target.currentVersionNumber ?? 1,
+    };
   },
   updateVaultDocument(
     id: string,
@@ -1517,6 +1972,7 @@ export const demoStore = {
       description: data.description ?? target.description,
       retentionUntil: data.retentionUntil !== undefined ? data.retentionUntil : target.retentionUntil,
       status: data.status ?? target.status,
+      archivedAt: data.status === 'ARCHIVED' ? nowIso() : data.status === 'ACTIVE' ? null : target.archivedAt,
       version: target.version + 1,
       updatedAt: nowIso(),
     };

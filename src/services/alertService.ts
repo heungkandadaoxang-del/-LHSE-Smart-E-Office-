@@ -127,3 +127,27 @@ export async function alertError(message: string, lang: Language = 'lo') {
     confirmButtonColor: '#12365B',
   });
 }
+
+export async function confirmAction(params: {
+  titleLo: string;
+  titleEn: string;
+  textLo: string;
+  textEn: string;
+  confirmLo: string;
+  confirmEn: string;
+  lang: Language;
+  destructive?: boolean;
+}): Promise<boolean> {
+  const result = await Swal.fire({
+    title: params.lang === 'lo' ? params.titleLo : params.titleEn,
+    text: params.lang === 'lo' ? params.textLo : params.textEn,
+    icon: params.destructive ? 'warning' : 'question',
+    showCancelButton: true,
+    confirmButtonText: params.lang === 'lo' ? params.confirmLo : params.confirmEn,
+    cancelButtonText: params.lang === 'lo' ? 'ຍົກເລີກ' : 'Cancel',
+    confirmButtonColor: params.destructive ? '#DC2626' : '#12365B',
+    focusCancel: Boolean(params.destructive),
+  });
+  return Boolean(result.isConfirmed);
+}
+

@@ -12,6 +12,7 @@ export interface ScopedActor {
   officeId: string | null;
   departmentId: string | null;
   mfaVerified: boolean;
+  stepUpVerified?: boolean;
 }
 
 export interface DecodedTokenClaimSubset {
@@ -44,15 +45,21 @@ export interface TokenValidationResult {
   error?: string;
 }
 
+export type MfaLifecycleState =
+  | 'NOT_ENROLLED'
+  | 'PENDING_ENROLLMENT'
+  | 'ENROLLED'
+  | 'RESET_PENDING'
+  | 'DISABLED';
+
 const MAX_CLOCK_SKEW_SECONDS = 300;
-export const MFA_SESSION_MAX_AGE_MS = 12 * 60 * 60 * 1000; // 12 hours
+export const MFA_SESSION_MAX_AGE_MS = 12 * 60 * 60 * 1000; // 12 hours per bound session
+export const MFA_STEP_UP_MAX_AGE_MS = 15 * 60 * 1000; // 15 minutes for sensitive operations
+export const RECENT_AUTH_MAX_AGE_MS = 15 * 60 * 1000; // 15 minutes required for MFA enrollment/rotation
+export const SESSION_DEFAULT_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours persistent session TTL
 
 /**
- * Defense-in-depth validation of Firebase ID token claims:
- * - subject / uid consistency
- * - project audience & Google securetoken issuer
- * - expiration and issued-at clock skew
- * - verified email requirement (prevents unverified-email owner or HR record hijacking)
+ * Defense-in-depth validation of Firebase ID token claims.
  */
 export function validateDecodedIdTokenClaims(
   decoded: DecodedTokenClaimSubset,
@@ -89,13 +96,10 @@ export function validateDecodedIdTokenClaims(
 }
 
 /**
- * Strict Enterprise Sign-In Authorization Policy:
- * - Eliminates First-User Auto-Promotion (empty DB NEVER grants admin to an arbitrary caller)
- * - Disables Automatic Unauthorized User Registration (unknown Google accounts are rejected with 403)
- * - Authorizes ONLY:
- *   1. Existing ACTIVE user matched by Firebase UID
- *   2. Pre-registered ACTIVE enterprise user matched by verified email (binds UID on first sign-in)
- *   3. Explicitly configured bootstrap owner email (verified email only)
+ * Strict Enterprise Sign-In Authorization Policy (V2.2):
+ * - Zero hardcoded personal emails in source code (configuredOwnerEmail comes strictly from deployment env)
+ * - Eliminates First-User Auto-Promotion
+ * - Disables Automatic Unauthorized User Registration
  */
 export function evaluateUserSignInAuthorization(params: {
   uid: string;
@@ -157,7 +161,7 @@ export function evaluateUserSignInAuthorization(params: {
       allowed: true,
       mode: 'BOOTSTRAP_CONFIGURED_OWNER',
       code: 'ALLOWED',
-      reason: 'Explicitly configured organization owner verified.',
+      reason: 'Explicitly configured deployment bootstrap executive verified.',
     };
   }
 
@@ -170,15 +174,52 @@ export function evaluateUserSignInAuthorization(params: {
 }
 
 /**
- * Checks whether a token was issued before the user's last server-recorded sign-out / revocation timestamp.
+ * Checks whether a token was issued before the user's persistent revocation watermark.
  */
 export function isTokenIssuedBeforeRevocation(
   decoded: Pick<DecodedTokenClaimSubset, 'iat' | 'auth_time'>,
   revokedBeforeSeconds: number | undefined,
 ): boolean {
   if (!revokedBeforeSeconds) return false;
-  const issuedAt = typeof decoded.iat === 'number' ? decoded.iat : decoded.auth_time ?? 0;
-  return issuedAt <= revokedBeforeSeconds;
+  const authTime = typeof decoded.auth_time === 'number' ? decoded.auth_time : 0;
+  const issuedAt = typeof decoded.iat === 'number' ? decoded.iat : authTime;
+  return issuedAt <= revokedBeforeSeconds || (authTime > 0 && authTime <= revokedBeforeSeconds);
+}
+
+/**
+ * Evaluates persistent PostgreSQL session validity across restarts and multi-instance deployments.
+ */
+export function evaluateSessionValidity(params: {
+  session: {
+    id: string;
+    userId: string;
+    firebaseUid: string;
+    status: string;
+    revokedAt: Date | string | null;
+    expiresAt: Date | string;
+  };
+  expectedUserId: string;
+  expectedFirebaseUid: string;
+  nowMs?: number;
+}): { valid: boolean; code: string; reason: string } {
+  const nowMs = params.nowMs ?? Date.now();
+  if (params.session.userId !== params.expectedUserId || params.session.firebaseUid !== params.expectedFirebaseUid) {
+    return { valid: false, code: 'SESSION_IDENTITY_MISMATCH', reason: 'Session does not belong to authenticated user.' };
+  }
+  if (params.session.status === 'REVOKED' || params.session.revokedAt !== null) {
+    return { valid: false, code: 'SESSION_REVOKED', reason: 'This session has been revoked. Please sign in again.' };
+  }
+  const expiresMs =
+    params.session.expiresAt instanceof Date
+      ? params.session.expiresAt.getTime()
+      : Date.parse(params.session.expiresAt);
+  if (!Number.isFinite(expiresMs) || expiresMs <= nowMs || params.session.status === 'EXPIRED') {
+    return { valid: false, code: 'SESSION_EXPIRED', reason: 'Your enterprise session has expired. Please sign in again.' };
+  }
+  if (params.session.status !== 'ACTIVE') {
+    return { valid: false, code: 'SESSION_REVOKED', reason: 'Session is not active.' };
+  }
+  return { valid: true, code: 'ALLOWED', reason: 'Active bound session.' };
 }
 
 // --- Real RFC 6238 TOTP Multi-Factor Authentication (pure Node crypto HMAC-SHA1) ---
@@ -278,43 +319,202 @@ export function buildOtpAuthUri(email: string, base32Secret: string, issuer = 'L
 }
 
 /**
- * Evaluates whether a user currently holds a real, active MFA verification:
- * - Either Firebase second factor (`sign_in_second_factor`) is present in the ID token, OR
- * - Server-verified TOTP timestamp (`mfaVerifiedAt`) is valid, recent (within 12h),
- *   and at or after the current session's `auth_time`.
+ * V2.2 STRICT SESSION-BOUND MFA EVALUATION:
+ * - Never trusts a global user-level `mfaVerifiedAt` alone.
+ * - Requires an ACTIVE, non-revoked session record bound to the caller's session ID.
+ * - MFA verified in Session A does NOT grant MFA privileges to Session B.
+ * - Also evaluates short-lived step-up authorization (15 min) for sensitive operations.
  */
 export function isMfaSessionActive(params: {
   firebaseSecondFactor?: string | null;
   mfaEnabled: boolean;
-  mfaVerifiedAt: Date | string | null | undefined;
+  mfaState?: MfaLifecycleState;
+  sessionStatus?: string;
+  sessionRevokedAt?: Date | string | null;
+  sessionMfaVerifiedAt?: Date | string | null;
+  sessionStepUpVerifiedAt?: Date | string | null;
   tokenAuthTimeSec?: number;
   nowMs?: number;
-}): { verified: boolean; method: 'FIREBASE_2FA' | 'TOTP' | 'NONE' } {
-  if (params.firebaseSecondFactor) {
-    return { verified: true, method: 'FIREBASE_2FA' };
-  }
-  if (!params.mfaEnabled || !params.mfaVerifiedAt) {
-    return { verified: false, method: 'NONE' };
-  }
-  const verifiedMs =
-    params.mfaVerifiedAt instanceof Date
-      ? params.mfaVerifiedAt.getTime()
-      : Date.parse(params.mfaVerifiedAt);
-  if (!Number.isFinite(verifiedMs)) {
-    return { verified: false, method: 'NONE' };
-  }
+}): {
+  verified: boolean;
+  method: 'FIREBASE_2FA' | 'TOTP' | 'NONE';
+  stepUpVerified: boolean;
+  stepUpExpiresAt: string | null;
+} {
   const nowMs = params.nowMs ?? Date.now();
-  if (nowMs - verifiedMs > MFA_SESSION_MAX_AGE_MS) {
-    return { verified: false, method: 'NONE' };
+
+  if (params.sessionStatus && params.sessionStatus !== 'ACTIVE') {
+    return { verified: false, method: 'NONE', stepUpVerified: false, stepUpExpiresAt: null };
   }
+  if (params.sessionRevokedAt) {
+    return { verified: false, method: 'NONE', stepUpVerified: false, stepUpExpiresAt: null };
+  }
+
+  if (params.firebaseSecondFactor) {
+    const authTimeMs = typeof params.tokenAuthTimeSec === 'number' ? params.tokenAuthTimeSec * 1000 : nowMs;
+    const stepUpFresh = nowMs - authTimeMs <= MFA_STEP_UP_MAX_AGE_MS;
+    return {
+      verified: true,
+      method: 'FIREBASE_2FA',
+      stepUpVerified: stepUpFresh,
+      stepUpExpiresAt: stepUpFresh ? new Date(authTimeMs + MFA_STEP_UP_MAX_AGE_MS).toISOString() : null,
+    };
+  }
+
+  const effectiveEnabled = params.mfaState ? params.mfaState === 'ENROLLED' : params.mfaEnabled;
+  if (!effectiveEnabled || !params.sessionMfaVerifiedAt) {
+    return { verified: false, method: 'NONE', stepUpVerified: false, stepUpExpiresAt: null };
+  }
+
+  const verifiedMs =
+    params.sessionMfaVerifiedAt instanceof Date
+      ? params.sessionMfaVerifiedAt.getTime()
+      : Date.parse(params.sessionMfaVerifiedAt);
+  if (!Number.isFinite(verifiedMs) || nowMs - verifiedMs > MFA_SESSION_MAX_AGE_MS) {
+    return { verified: false, method: 'NONE', stepUpVerified: false, stepUpExpiresAt: null };
+  }
+
   if (typeof params.tokenAuthTimeSec === 'number') {
     const authTimeMs = params.tokenAuthTimeSec * 1000;
-    // Allow 60s clock drift margin
     if (verifiedMs + 60_000 < authTimeMs) {
-      return { verified: false, method: 'NONE' };
+      return { verified: false, method: 'NONE', stepUpVerified: false, stepUpExpiresAt: null };
     }
   }
-  return { verified: true, method: 'TOTP' };
+
+  const stepUpSource = params.sessionStepUpVerifiedAt ?? params.sessionMfaVerifiedAt;
+  const stepUpMs = stepUpSource instanceof Date ? stepUpSource.getTime() : Date.parse(stepUpSource);
+  const stepUpVerified = Number.isFinite(stepUpMs) && nowMs - stepUpMs <= MFA_STEP_UP_MAX_AGE_MS;
+
+  return {
+    verified: true,
+    method: 'TOTP',
+    stepUpVerified,
+    stepUpExpiresAt: stepUpVerified ? new Date(stepUpMs + MFA_STEP_UP_MAX_AGE_MS).toISOString() : null,
+  };
+}
+
+/**
+ * V2.2 Secure MFA Enrollment & Rotation Policy Guard:
+ * - Requires recent authentication (`auth_time` within 15 minutes) before enrolling or rotating MFA.
+ * - NEVER allows an authenticated bearer token alone to overwrite an already `ENROLLED` MFA factor:
+ *   rotating an existing enrolled secret requires active session-bound step-up MFA verification OR a valid current TOTP code.
+ */
+export function evaluateMfaEnrollmentGuard(params: {
+  currentMfaState: MfaLifecycleState;
+  tokenAuthTimeSec: number | undefined;
+  sessionStepUpVerified: boolean;
+  currentTotpCodeVerified?: boolean;
+  nowMs?: number;
+}): { allowed: boolean; code: string; reason: string } {
+  const nowMs = params.nowMs ?? Date.now();
+  if (params.currentMfaState === 'DISABLED') {
+    return {
+      allowed: false,
+      code: 'MFA_DISABLED_BY_ADMIN',
+      reason: 'MFA enrollment is currently disabled on this account. Contact System Administration.',
+    };
+  }
+
+  if (typeof params.tokenAuthTimeSec !== 'number') {
+    return {
+      allowed: false,
+      code: 'AUTH_REAUTH_REQUIRED',
+      reason: 'Recent authentication timestamp is required before enrolling MFA. Please sign in again.',
+    };
+  }
+  const authAgeMs = nowMs - params.tokenAuthTimeSec * 1000;
+  if (authAgeMs > RECENT_AUTH_MAX_AGE_MS) {
+    return {
+      allowed: false,
+      code: 'AUTH_REAUTH_REQUIRED',
+      reason: 'Recent sign-in (within 15 minutes) is required before enrolling or rotating MFA. Please sign in again.',
+    };
+  }
+
+  if (params.currentMfaState === 'ENROLLED') {
+    if (!params.sessionStepUpVerified && !params.currentTotpCodeVerified) {
+      return {
+        allowed: false,
+        code: 'MFA_CURRENT_VERIFICATION_REQUIRED',
+        reason:
+          'This account already has an active MFA factor. Verify your current MFA code (step-up) before rotating to a new secret.',
+      };
+    }
+  }
+
+  return { allowed: true, code: 'ALLOWED', reason: 'Authorized to initiate pending MFA enrollment.' };
+}
+
+/**
+ * V2.2 Persistent MFA Rate Limiting & Escalating Cooldown Policy:
+ * - 5 failed attempts within 5 minutes triggers temporary escalating cooldown:
+ *   Level 1: 60 seconds, Level 2: 300 seconds (5 min), Level 3+: 900 seconds (15 min)
+ * - Emits security event & administrator notification when threshold is crossed.
+ */
+export const MFA_RATE_WINDOW_MS = 5 * 60 * 1000;
+export const MFA_MAX_FAILED_ATTEMPTS = 5;
+
+export function evaluateMfaRateLimitFailure(params: {
+  previousFailedCount: number;
+  previousWindowStartedAtMs: number;
+  previousCooldownUntilMs: number | null;
+  previousEscalationLevel: number;
+  nowMs?: number;
+}): {
+  blocked: boolean;
+  retryAfterSeconds: number;
+  nextFailedCount: number;
+  nextWindowStartedAtMs: number;
+  nextCooldownUntilMs: number | null;
+  nextEscalationLevel: number;
+  shouldEmitSecurityEvent: boolean;
+  shouldNotifyAdmins: boolean;
+} {
+  const nowMs = params.nowMs ?? Date.now();
+
+  if (params.previousCooldownUntilMs && params.previousCooldownUntilMs > nowMs) {
+    return {
+      blocked: true,
+      retryAfterSeconds: Math.max(1, Math.ceil((params.previousCooldownUntilMs - nowMs) / 1000)),
+      nextFailedCount: params.previousFailedCount,
+      nextWindowStartedAtMs: params.previousWindowStartedAtMs,
+      nextCooldownUntilMs: params.previousCooldownUntilMs,
+      nextEscalationLevel: params.previousEscalationLevel,
+      shouldEmitSecurityEvent: false,
+      shouldNotifyAdmins: false,
+    };
+  }
+
+  const windowExpired = nowMs - params.previousWindowStartedAtMs > MFA_RATE_WINDOW_MS;
+  const nextFailedCount = windowExpired ? 1 : params.previousFailedCount + 1;
+  const nextWindowStartedAtMs = windowExpired ? nowMs : params.previousWindowStartedAtMs;
+
+  if (nextFailedCount >= MFA_MAX_FAILED_ATTEMPTS) {
+    const nextEscalationLevel = Math.min(params.previousEscalationLevel + 1, 5);
+    const cooldownSec = nextEscalationLevel === 1 ? 60 : nextEscalationLevel === 2 ? 300 : 900;
+    const nextCooldownUntilMs = nowMs + cooldownSec * 1000;
+    return {
+      blocked: true,
+      retryAfterSeconds: cooldownSec,
+      nextFailedCount: 0,
+      nextWindowStartedAtMs: nowMs,
+      nextCooldownUntilMs,
+      nextEscalationLevel,
+      shouldEmitSecurityEvent: true,
+      shouldNotifyAdmins: nextEscalationLevel >= 1,
+    };
+  }
+
+  return {
+    blocked: false,
+    retryAfterSeconds: 0,
+    nextFailedCount,
+    nextWindowStartedAtMs,
+    nextCooldownUntilMs: null,
+    nextEscalationLevel: params.previousEscalationLevel,
+    shouldEmitSecurityEvent: nextFailedCount >= 3,
+    shouldNotifyAdmins: false,
+  };
 }
 
 const ORG_WIDE_EMPLOYEE_READ_ROLES: ReadonlySet<RoleCode> = new Set([
@@ -361,9 +561,6 @@ export function getRoleScope(roleCode: RoleCode): 'SELF' | 'DEPT_OFFICE' | 'ORG'
   return def?.defaultScope ?? 'SELF';
 }
 
-/**
- * Enforces SOD-02, SOD-03, and department/office scope when submitting new workflow requests.
- */
 export function canCreateWorkflowForScope(
   actor: ScopedActor,
   target: { departmentId: string; officeId: string; currentApproverRole: RoleCode },
@@ -375,7 +572,6 @@ export function canCreateWorkflowForScope(
       reason: 'Blocked by SOD-03: Internal Auditor cannot create operational workflow requests.',
     };
   }
-
   if (actor.roleCode === 'SUPER_ADMIN') {
     return {
       allowed: false,
@@ -383,7 +579,6 @@ export function canCreateWorkflowForScope(
       reason: 'Blocked by SOD-02: Super Admin cannot submit operational finance, HR, or procurement requests.',
     };
   }
-
   if (!isValidWorkflowApproverRole(target.currentApproverRole)) {
     return {
       allowed: false,
@@ -391,11 +586,9 @@ export function canCreateWorkflowForScope(
       reason: `Role ${target.currentApproverRole} is not a valid workflow approver role.`,
     };
   }
-
   if (ORG_WIDE_WORKFLOW_CREATE_ROLES.has(actor.roleCode)) {
     return { allowed: true, code: 'ALLOWED', reason: 'Authorized org-wide submission scope.' };
   }
-
   const deptMatches = Boolean(actor.departmentId && actor.departmentId === target.departmentId);
   const officeMatches = Boolean(actor.officeId && actor.officeId === target.officeId);
   if (!deptMatches || !officeMatches) {
@@ -405,19 +598,14 @@ export function canCreateWorkflowForScope(
       reason: 'Forbidden: you may only submit requests for your assigned department and office.',
     };
   }
-
   return { allowed: true, code: 'ALLOWED', reason: 'Within assigned department and office scope.' };
 }
 
-/**
- * Object-level authorization for employee records & assignment timelines.
- */
 export function canReadEmployeeRecord(
   actor: ScopedActor,
   employee: { email: string; departmentId: string; officeId: string },
 ): { allowed: boolean; code: string; reason: string } {
   const isOwnRecord = actor.email.toLowerCase() === employee.email.toLowerCase();
-
   if (actor.roleCode === 'SUPER_ADMIN') {
     if (isOwnRecord) {
       return { allowed: true, code: 'ALLOWED', reason: 'Own employee record.' };
@@ -428,11 +616,9 @@ export function canReadEmployeeRecord(
       reason: 'Blocked by SOD-02: Super Admin cannot access confidential HR records of other employees.',
     };
   }
-
   if (ORG_WIDE_EMPLOYEE_READ_ROLES.has(actor.roleCode)) {
     return { allowed: true, code: 'ALLOWED', reason: 'Authorized org-wide HR/Executive/Audit read scope.' };
   }
-
   const scope = getRoleScope(actor.roleCode);
   if (scope === 'DEPT_OFFICE') {
     if (isOwnRecord) return { allowed: true, code: 'ALLOWED', reason: 'Own record.' };
@@ -447,11 +633,9 @@ export function canReadEmployeeRecord(
       reason: 'Access denied: cross-department or cross-office employee access is blocked.',
     };
   }
-
   if (isOwnRecord) {
     return { allowed: true, code: 'ALLOWED', reason: 'Own employee record.' };
   }
-
   return {
     allowed: false,
     code: 'DENY_OWNERSHIP_MISMATCH',
@@ -459,15 +643,11 @@ export function canReadEmployeeRecord(
   };
 }
 
-/**
- * Object-level authorization for workflow requests (read & action scoping).
- */
 export function canReadWorkflowRecord(
   actor: ScopedActor,
   workflow: { requesterUserId: string | null; departmentId: string; officeId: string },
 ): { allowed: boolean; code: string; reason: string } {
   const isOwner = workflow.requesterUserId !== null && workflow.requesterUserId === actor.id;
-
   if (actor.roleCode === 'SUPER_ADMIN') {
     if (isOwner) return { allowed: true, code: 'ALLOWED', reason: 'Own workflow request.' };
     return {
@@ -476,11 +656,9 @@ export function canReadWorkflowRecord(
       reason: 'Blocked by SOD-02: Super Admin cannot inspect business/finance approval queues of other users.',
     };
   }
-
   if (ORG_WIDE_WORKFLOW_READ_ROLES.has(actor.roleCode)) {
     return { allowed: true, code: 'ALLOWED', reason: 'Authorized org-wide approval/audit read scope.' };
   }
-
   const scope = getRoleScope(actor.roleCode);
   if (scope === 'DEPT_OFFICE') {
     if (isOwner) return { allowed: true, code: 'ALLOWED', reason: 'Own workflow request.' };
@@ -495,7 +673,6 @@ export function canReadWorkflowRecord(
       reason: 'Access denied: cross-department or cross-office workflow access is blocked.',
     };
   }
-
   if (isOwner) {
     return { allowed: true, code: 'ALLOWED', reason: 'Own workflow request.' };
   }
@@ -506,9 +683,6 @@ export function canReadWorkflowRecord(
   };
 }
 
-/**
- * Verifies role authority and department/office scope for workflow state transitions.
- */
 export function canActOnWorkflowRecord(
   actor: ScopedActor,
   workflow: { requesterUserId: string | null; departmentId: string; officeId: string },
@@ -521,7 +695,6 @@ export function canActOnWorkflowRecord(
       reason: 'Blocked by SOD-03: Internal Auditor has read-only access to business workflows.',
     };
   }
-
   if (actor.roleCode === 'SUPER_ADMIN') {
     return {
       allowed: false,
@@ -529,9 +702,7 @@ export function canActOnWorkflowRecord(
       reason: 'Blocked by SOD-02: Super Admin cannot approve or mutate business/finance workflow requests.',
     };
   }
-
   const isOwner = workflow.requesterUserId !== null && workflow.requesterUserId === actor.id;
-
   if (action === 'SUBMIT' || action === 'RESUBMIT' || action === 'CANCEL') {
     if (isOwner || actor.roleCode === 'EXECUTIVE_MD') {
       return { allowed: true, code: 'ALLOWED', reason: 'Requester lifecycle action permitted.' };
@@ -542,7 +713,6 @@ export function canActOnWorkflowRecord(
       reason: 'Only the requester or Executive MD can submit, resubmit, or cancel this request.',
     };
   }
-
   if (!WORKFLOW_APPROVER_ROLES.has(actor.roleCode)) {
     return {
       allowed: false,
@@ -550,7 +720,6 @@ export function canActOnWorkflowRecord(
       reason: `Forbidden: role ${actor.roleCode} does not hold approval authority for ${action}.`,
     };
   }
-
   const scope = getRoleScope(actor.roleCode);
   if (scope === 'DEPT_OFFICE') {
     const deptMatches = Boolean(actor.departmentId && actor.departmentId === workflow.departmentId);
@@ -563,13 +732,9 @@ export function canActOnWorkflowRecord(
       };
     }
   }
-
   return { allowed: true, code: 'ALLOWED', reason: 'Authorized approver within valid scope.' };
 }
 
-/**
- * Privilege escalation guard for IAM role updates.
- */
 export function validateRoleChangeAuthorization(params: {
   actorUserId: string;
   actorRole: RoleCode;
@@ -584,7 +749,6 @@ export function validateRoleChangeAuthorization(params: {
       reason: 'Blocked by SOD-03: Internal Auditor cannot modify user roles.',
     };
   }
-
   if (params.actorUserId === params.targetUserId) {
     return {
       allowed: false,
@@ -592,9 +756,7 @@ export function validateRoleChangeAuthorization(params: {
       reason: 'Blocked: users cannot modify or escalate their own RBAC role.',
     };
   }
-
   const canManagePrivileged = params.actorRole === 'EXECUTIVE_MD' || params.actorRole === 'SUPER_ADMIN';
-
   if (
     !canManagePrivileged &&
     (PRIVILEGED_ADMIN_ROLES.has(params.nextRole) || PRIVILEGED_ADMIN_ROLES.has(params.targetCurrentRole))
@@ -605,7 +767,6 @@ export function validateRoleChangeAuthorization(params: {
       reason: 'Blocked: only Executive MD or Super Admin may assign or modify Executive, Super Admin, or Internal Auditor roles.',
     };
   }
-
   if (params.actorRole !== 'EXECUTIVE_MD' && params.actorRole !== 'SUPER_ADMIN' && params.actorRole !== 'HR_MANAGER') {
     return {
       allowed: false,
@@ -613,40 +774,88 @@ export function validateRoleChangeAuthorization(params: {
       reason: `Forbidden: role ${params.actorRole} cannot manage user roles.`,
     };
   }
-
   return { allowed: true, code: 'ALLOWED', reason: 'Role update authorized.' };
 }
 
 /**
- * Same-origin verification for mutating API requests.
- * Checks Origin first; if Origin is omitted, verifies Referer when present.
+ * V2.2 Trusted Origin & CSRF Validation:
+ * - When `trustedOrigins` allowlist is configured, strictly matches against the allowlist (never trusts arbitrary forwarded hosts).
+ * - Otherwise verifies exact host match against the server Host header.
  */
 export function isTrustedMutationOrigin(
   originHeader: string | undefined,
   hostHeader: string | undefined,
   refererHeader?: string | undefined,
+  trustedOriginsCsv?: string,
 ): boolean {
   const candidate = originHeader || refererHeader;
   if (!candidate) return true; // Non-browser Bearer API clients omit Origin/Referer
-  if (!hostHeader) return false;
+
+  let parsedUrl: URL;
   try {
-    const parsedUrl = new URL(candidate);
-    const normalizedHost = hostHeader.split(',')[0].trim().toLowerCase();
-    return parsedUrl.host.toLowerCase() === normalizedHost;
+    parsedUrl = new URL(candidate);
   } catch {
     return false;
   }
+
+  const allowlist = (trustedOriginsCsv ?? '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+
+  if (allowlist.length > 0) {
+    return allowlist.includes(parsedUrl.origin.toLowerCase());
+  }
+
+  if (!hostHeader) return false;
+  const normalizedHost = hostHeader.split(',')[0].trim().toLowerCase();
+  return parsedUrl.host.toLowerCase() === normalizedHost;
 }
 
 /**
- * Lightweight in-memory sliding-window rate limiter for API abuse protection.
+ * Builds Firebase-compatible Content-Security-Policy and baseline security headers.
  */
+export function buildProductionSecurityHeaders(options: {
+  isProduction: boolean;
+  isHttps: boolean;
+  trustedFrameAncestors?: string;
+}): Record<string, string> {
+  const frameAncestors = options.trustedFrameAncestors?.trim() || (options.isProduction ? "'none'" : "'self' https://*.google.com https://*.googleusercontent.com");
+
+  const cspDirectives = [
+    "default-src 'self'",
+    "base-uri 'self'",
+    "object-src 'none'",
+    `frame-ancestors ${frameAncestors}`,
+    "script-src 'self' 'unsafe-inline' https://apis.google.com https://accounts.google.com https://www.gstatic.com",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' data: https://fonts.gstatic.com",
+    "img-src 'self' data: blob: https://*.googleusercontent.com https://www.gstatic.com",
+    "connect-src 'self' https://*.googleapis.com https://securetoken.googleapis.com https://identitytoolkit.googleapis.com https://accounts.google.com https://*.firebaseio.com",
+    "frame-src 'self' https://accounts.google.com https://*.firebaseapp.com https://*.web.app",
+    "form-action 'self'",
+  ];
+
+  const headers: Record<string, string> = {
+    'Content-Security-Policy': cspDirectives.join('; '),
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Permissions-Policy': 'geolocation=(), microphone=(), camera=(), payment=()',
+    'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
+  };
+
+  if (options.isProduction && options.isHttps) {
+    headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
+  }
+
+  return headers;
+}
+
 export function createRateLimiter(options: { windowMs: number; maxRequests: number }) {
   const buckets = new Map<string, { count: number; resetAt: number }>();
 
   return {
     consume(key: string, nowMs: number = Date.now()): { allowed: boolean; remaining: number; retryAfterSeconds: number } {
-      // Periodic prune to avoid unbounded memory growth
       if (buckets.size > 2000) {
         for (const [k, b] of buckets.entries()) {
           if (b.resetAt <= nowMs) buckets.delete(k);
@@ -681,7 +890,7 @@ export function createRateLimiter(options: { windowMs: number; maxRequests: numb
   };
 }
 
-const SENSITIVE_KEY_RE = /(pass(word|code)?|secret|token|authorization|cookie|credential|api[-_]?key|biometric)/i;
+const SENSITIVE_KEY_RE = /(pass(word|code)?|secret|token|authorization|cookie|credential|api[-_]?key|biometric|recovery[-_]?code|dek|kek)/i;
 
 export function redactSensitiveMetadata(input: Record<string, unknown> | undefined): Record<string, unknown> {
   if (!input) return {};
@@ -747,10 +956,7 @@ export function verifyAuditHashChain(
     const meta = row.metadataJson ?? {};
     const storedHash = typeof meta.chainHash === 'string' ? meta.chainHash : null;
     const storedPrev = typeof meta.prevHash === 'string' ? meta.prevHash : null;
-
-    if (!storedHash) {
-      continue;
-    }
+    if (!storedHash) continue;
 
     chainedCount += 1;
     const expected = computeAuditChainHash(storedPrev ?? prevHash, row);
@@ -850,6 +1056,13 @@ const RESTRICTED_VAULT_ROLES: ReadonlySet<RoleCode> = new Set([
   'HR_MANAGER',
 ]);
 
+const CLASSIFICATION_RANK: Record<string, number> = {
+  PUBLIC: 0,
+  INTERNAL: 1,
+  CONFIDENTIAL: 2,
+  RESTRICTED: 3,
+};
+
 export function canReadVaultDocument(
   actor: ScopedActor,
   doc: { departmentId: string; officeId: string; classification: string; ownerUserId: string | null },
@@ -896,7 +1109,6 @@ export function canReadVaultDocument(
       reason: 'Access denied: CONFIDENTIAL vault documents are restricted to authorized department leadership.',
     };
   }
-  // INTERNAL classification: same department & office
   if (deptMatches && officeMatches) {
     return { allowed: true, code: 'ALLOWED', reason: 'Within assigned department and office scope.' };
   }
@@ -945,6 +1157,52 @@ export function canMutateVaultDocument(
     code: 'DENY_SCOPE_MISMATCH',
     reason: 'Forbidden: cannot store documents for another department or office.',
   };
+}
+
+/**
+ * V2.2 Classification Downgrade Prevention (validates BOTH current and proposed attributes):
+ * - First validates mutation rights on BOTH existing and proposed document scope/classification.
+ * - Downgrading CONFIDENTIAL or RESTRICTED to a lower tier requires EXECUTIVE_MD + active step-up MFA.
+ */
+export function canChangeDocumentClassification(
+  actor: ScopedActor,
+  existing: { departmentId: string; officeId: string; classification: string; ownerUserId: string | null },
+  nextClassification: string,
+): { allowed: boolean; code: string; reason: string } {
+  const existingRead = canReadVaultDocument(actor, existing);
+  if (!existingRead.allowed) return existingRead;
+
+  const existingMutate = canMutateVaultDocument(actor, existing);
+  if (!existingMutate.allowed) return existingMutate;
+
+  const proposedMutate = canMutateVaultDocument(actor, {
+    departmentId: existing.departmentId,
+    officeId: existing.officeId,
+    classification: nextClassification,
+  });
+  if (!proposedMutate.allowed) return proposedMutate;
+
+  const currentRank = CLASSIFICATION_RANK[existing.classification] ?? 1;
+  const nextRank = CLASSIFICATION_RANK[nextClassification] ?? 1;
+
+  if (nextRank < currentRank && currentRank >= CLASSIFICATION_RANK.CONFIDENTIAL) {
+    if (actor.roleCode !== 'EXECUTIVE_MD') {
+      return {
+        allowed: false,
+        code: 'DENY_CLASSIFICATION_DOWNGRADE',
+        reason: 'Blocked: downgrading CONFIDENTIAL or RESTRICTED documents requires Executive MD authority.',
+      };
+    }
+    if (!actor.mfaVerified || actor.stepUpVerified === false) {
+      return {
+        allowed: false,
+        code: 'DENY_STEP_UP_MFA_REQUIRED',
+        reason: 'Step-up MFA verification (within 15 minutes) is required to downgrade document classification.',
+      };
+    }
+  }
+
+  return { allowed: true, code: 'ALLOWED', reason: 'Classification transition authorized.' };
 }
 
 export function canReadMeetingRecord(

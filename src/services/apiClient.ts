@@ -23,8 +23,12 @@ import {
   NotificationSeverity,
   OfficeRecord,
   OrganizationRecord,
+  SessionRecord,
   UserAccountRecord,
+  VaultDocumentAccessLogRecord,
   VaultDocumentRecord,
+  VaultDocumentVersionRecord,
+  VaultInfrastructureStatus,
   WorkflowRequestRecord,
   WorkspaceMode,
 } from '../phase1/types';
@@ -32,15 +36,24 @@ import { demoStore } from '../phase1/demoStore';
 import { RoleCode } from '../phase0/policyEngine';
 import { WorkflowAction } from '../phase0/workflowEngine';
 
+// In-memory bound session ID only (NEVER stored in localStorage)
+let activeMemorySessionId: string | null = null;
+
+export function clearInMemorySessionId() {
+  activeMemorySessionId = null;
+}
+
 export class ApiError extends Error {
   status: number;
   code?: string;
+  retryAfterSeconds?: number;
 
-  constructor(message: string, status: number, code?: string) {
+  constructor(message: string, status: number, code?: string, retryAfterSeconds?: number) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -61,32 +74,103 @@ async function apiFetch<T>(
     throw new ApiError('Authentication required. Please sign in with Google.', 401, 'AUTH_REQUIRED');
   }
 
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${token}`,
+    ...(activeMemorySessionId ? { 'X-LHSE-Session-Id': activeMemorySessionId } : {}),
+    ...((options.headers as Record<string, string> | undefined) ?? {}),
+  };
+
   const response = await fetch(url, {
     ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-      ...(options.headers ?? {}),
-    },
+    headers,
   });
 
+  const returnedSessionId = response.headers.get('X-LHSE-Session-Id');
+  if (returnedSessionId) {
+    activeMemorySessionId = returnedSessionId;
+  }
+
   if (response.status === 401 && !hasRetried) {
-    // Force-refresh Firebase ID token once before failing (prevents transient expiry 401s)
-    return apiFetch<T>(ctx, url, options, true);
+    // Do NOT silently retry on explicit session revocation — force re-auth cleanly
+    const probe = await response.clone().json().catch(() => ({}));
+    if (probe?.code !== 'SESSION_REVOKED' && probe?.code !== 'TOKEN_REVOKED') {
+      return apiFetch<T>(ctx, url, options, true);
+    }
   }
 
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
     if (response.status === 401) {
+      activeMemorySessionId = null;
       ctx.onAuthExpired?.();
     }
     throw new ApiError(
       body.error || `Request failed (${response.status})`,
       response.status,
       typeof body.code === 'string' ? body.code : undefined,
+      typeof body.retryAfterSeconds === 'number' ? body.retryAfterSeconds : undefined,
     );
   }
   return body as T;
+}
+
+async function apiUploadMultipart<T>(
+  ctx: ApiClientContext,
+  url: string,
+  formData: FormData,
+  onProgress?: (percent: number) => void,
+): Promise<T> {
+  const token = await ctx.getToken(false);
+  if (!token) {
+    throw new ApiError('Authentication required. Please sign in with Google.', 401, 'AUTH_REQUIRED');
+  }
+
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url, true);
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    if (activeMemorySessionId) {
+      xhr.setRequestHeader('X-LHSE-Session-Id', activeMemorySessionId);
+    }
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && onProgress) {
+        onProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)));
+      }
+    };
+
+    xhr.onload = () => {
+      const returnedSessionId = xhr.getResponseHeader('X-LHSE-Session-Id');
+      if (returnedSessionId) activeMemorySessionId = returnedSessionId;
+
+      let parsed: Record<string, unknown> = {};
+      try {
+        parsed = JSON.parse(xhr.responseText || '{}');
+      } catch {
+        parsed = {};
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress?.(100);
+        resolve(parsed as T);
+      } else {
+        if (xhr.status === 401) {
+          activeMemorySessionId = null;
+          ctx.onAuthExpired?.();
+        }
+        reject(
+          new ApiError(
+            typeof parsed.error === 'string' ? parsed.error : `Upload failed (${xhr.status})`,
+            xhr.status,
+            typeof parsed.code === 'string' ? parsed.code : undefined,
+          ),
+        );
+      }
+    };
+
+    xhr.onerror = () => reject(new ApiError('Network error while uploading file.', 0, 'NETWORK_ERROR'));
+    xhr.send(formData);
+  });
 }
 
 export function createEnterpriseApi(ctx: ApiClientContext) {
@@ -102,7 +186,35 @@ export function createEnterpriseApi(ctx: ApiClientContext) {
 
     async logout(): Promise<{ signedOut: boolean }> {
       if (isDemo) return { signedOut: true };
-      return apiFetch(ctx, '/api/auth/logout', { method: 'POST' });
+      const res = await apiFetch<{ signedOut: boolean }>(ctx, '/api/auth/logout', { method: 'POST' });
+      activeMemorySessionId = null;
+      return res;
+    },
+
+    async logoutAll(): Promise<{ signedOutAll: boolean; revokedCount: number; upstreamFirebaseRevoked?: boolean }> {
+      if (isDemo) return demoStore.logoutAll();
+      const res = await apiFetch<{ signedOutAll: boolean; revokedCount: number; upstreamFirebaseRevoked?: boolean }>(
+        ctx,
+        '/api/auth/logout-all',
+        { method: 'POST' },
+      );
+      activeMemorySessionId = null;
+      return res;
+    },
+
+    async listSessions(): Promise<SessionRecord[]> {
+      if (isDemo) return demoStore.listSessions();
+      return apiFetch(ctx, '/api/auth/sessions');
+    },
+
+    async revokeSession(sessionId: string): Promise<{ revoked: boolean; session: SessionRecord }> {
+      if (isDemo) return demoStore.revokeSession(sessionId);
+      return apiFetch(ctx, `/api/auth/sessions/${sessionId}/revoke`, { method: 'POST' });
+    },
+
+    async rotateSession(): Promise<{ rotated: boolean; session: SessionRecord }> {
+      if (isDemo) return demoStore.rotateSession();
+      return apiFetch(ctx, '/api/auth/sessions/rotate', { method: 'POST' });
     },
 
     async getMfaStatus(): Promise<MfaStatusResponse> {
@@ -110,17 +222,36 @@ export function createEnterpriseApi(ctx: ApiClientContext) {
       return apiFetch(ctx, '/api/auth/mfa/status');
     },
 
-    async setupMfa(): Promise<MfaSetupResponse> {
+    async setupMfa(currentTotpCode?: string): Promise<MfaSetupResponse> {
       if (isDemo) return demoStore.setupMfa();
-      return apiFetch(ctx, '/api/auth/mfa/setup', { method: 'POST' });
+      return apiFetch(ctx, '/api/auth/mfa/setup', {
+        method: 'POST',
+        body: JSON.stringify(currentTotpCode ? { currentTotpCode } : {}),
+      });
     },
 
-    async verifyMfa(code: string): Promise<{ verified: boolean; user: UserAccountRecord; mfaVerifiedAt: string }> {
+    async verifyMfa(code: string): Promise<{
+      verified: boolean;
+      user: UserAccountRecord;
+      mfaVerifiedAt: string;
+      stepUpVerified?: boolean;
+      stepUpExpiresAt?: string;
+    }> {
       if (isDemo) return demoStore.verifyMfa(code);
       return apiFetch(ctx, '/api/auth/mfa/verify', {
         method: 'POST',
         body: JSON.stringify({ code }),
       });
+    },
+
+    async recoverMfa(recoveryCode: string): Promise<{ reset: boolean; mfaState: string }> {
+      if (isDemo) return demoStore.recoverMfa(recoveryCode);
+      const res = await apiFetch<{ reset: boolean; mfaState: string }>(ctx, '/api/auth/mfa/recovery', {
+        method: 'POST',
+        body: JSON.stringify({ recoveryCode }),
+      });
+      activeMemorySessionId = null;
+      return res;
     },
 
     async getDashboard(): Promise<DashboardPayload> {
@@ -313,6 +444,19 @@ export function createEnterpriseApi(ctx: ApiClientContext) {
       });
     },
 
+    async adminResetUserMfa(userId: string, reason: string): Promise<{ reset: boolean; mfaState: string }> {
+      if (isDemo) return demoStore.adminResetUserMfa(userId, reason);
+      return apiFetch(ctx, `/api/users/${userId}/mfa-reset`, {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      });
+    },
+
+    async adminRevokeUserSessions(userId: string): Promise<{ revokedCount: number; upstreamFirebaseRevoked?: boolean }> {
+      if (isDemo) return demoStore.adminRevokeUserSessions(userId);
+      return apiFetch(ctx, `/api/users/${userId}/revoke-sessions`, { method: 'POST' });
+    },
+
     // --- Phase 2: Official Correspondence ---
     async listCorrespondence(): Promise<CorrespondenceRecord[]> {
       if (isDemo) return demoStore.listCorrespondence();
@@ -354,10 +498,106 @@ export function createEnterpriseApi(ctx: ApiClientContext) {
       await apiFetch(ctx, `/api/correspondence/${id}`, { method: 'DELETE' });
     },
 
-    // --- Phase 2: Secure Document Vault ---
+    // --- Phase 2: Secure Document Vault (V2.2 Binary Upload, Versioning, Signed Downloads & Quarantine) ---
+    async getVaultStatus(): Promise<VaultInfrastructureStatus> {
+      if (isDemo) return demoStore.getVaultStatus();
+      return apiFetch(ctx, '/api/vault-documents/status');
+    },
+
     async listVaultDocuments(): Promise<VaultDocumentRecord[]> {
       if (isDemo) return demoStore.listVaultDocuments();
       return apiFetch(ctx, '/api/vault-documents');
+    },
+
+    async uploadVaultDocument(
+      data: {
+        file: File;
+        officeId: string;
+        departmentId: string;
+        titleLo: string;
+        titleEn: string;
+        category: DocumentCategory;
+        classification: DocumentClassification;
+        description: string;
+        retentionUntil?: string | null;
+      },
+      onProgress?: (percent: number) => void,
+    ): Promise<VaultDocumentRecord> {
+      if (isDemo) {
+        onProgress?.(50);
+        const created = demoStore.createVaultDocument({
+          officeId: data.officeId,
+          departmentId: data.departmentId,
+          titleLo: data.titleLo,
+          titleEn: data.titleEn,
+          category: data.category,
+          classification: data.classification,
+          fileName: data.file.name,
+          mimeType: data.file.type || 'application/pdf',
+          fileSizeBytes: data.file.size,
+          description: data.description,
+          retentionUntil: data.retentionUntil ?? null,
+        });
+        onProgress?.(100);
+        return created;
+      }
+
+      const form = new FormData();
+      form.append('file', data.file);
+      form.append('officeId', data.officeId);
+      form.append('departmentId', data.departmentId);
+      form.append('titleLo', data.titleLo);
+      form.append('titleEn', data.titleEn);
+      form.append('category', data.category);
+      form.append('classification', data.classification);
+      form.append('description', data.description);
+      if (data.retentionUntil) form.append('retentionUntil', data.retentionUntil);
+
+      return apiUploadMultipart<VaultDocumentRecord>(ctx, '/api/vault-documents/upload', form, onProgress);
+    },
+
+    async uploadVaultDocumentVersion(
+      docId: string,
+      file: File,
+      onProgress?: (percent: number) => void,
+    ): Promise<{ document: VaultDocumentRecord; version: VaultDocumentVersionRecord }> {
+      if (isDemo) {
+        onProgress?.(100);
+        return demoStore.uploadVaultDocumentVersion(docId, { name: file.name, type: file.type, size: file.size });
+      }
+      const form = new FormData();
+      form.append('file', file);
+      return apiUploadMultipart(ctx, `/api/vault-documents/${docId}/versions`, form, onProgress);
+    },
+
+    async listVaultDocumentVersions(docId: string): Promise<VaultDocumentVersionRecord[]> {
+      if (isDemo) return demoStore.listVaultDocumentVersions(docId);
+      return apiFetch(ctx, `/api/vault-documents/${docId}/versions`);
+    },
+
+    async listVaultDocumentAccessLogs(docId: string): Promise<VaultDocumentAccessLogRecord[]> {
+      if (isDemo) return demoStore.listVaultDocumentAccessLogs(docId);
+      return apiFetch(ctx, `/api/vault-documents/${docId}/access-logs`);
+    },
+
+    async requestVaultDownloadToken(
+      docId: string,
+      disposition: 'attachment' | 'inline' = 'attachment',
+      versionNumber?: number,
+    ): Promise<{ token: string; downloadUrl: string; expiresAt: string; versionNumber: number }> {
+      if (isDemo) return demoStore.recordDemoDownload(docId, disposition);
+      return apiFetch(ctx, `/api/vault-documents/${docId}/download-token`, {
+        method: 'POST',
+        body: JSON.stringify({ disposition, ...(versionNumber ? { versionNumber } : {}) }),
+      });
+    },
+
+    async quarantineVaultDocument(docId: string, quarantine: boolean, reason: string): Promise<VaultDocumentRecord> {
+      if (isDemo) return demoStore.quarantineVaultDocument(docId, quarantine, reason);
+      return apiFetch(ctx, `/api/vault-documents/${docId}/quarantine`, {
+        method: 'POST',
+        body: JSON.stringify({ quarantine, reason }),
+      });
     },
 
     async createVaultDocument(data: {

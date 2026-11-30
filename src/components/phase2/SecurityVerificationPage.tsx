@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   ClipboardCheck,
   RefreshCw,
@@ -11,7 +12,7 @@ import { AuditChainVerificationResult } from '../../phase1/types';
 import { EnterpriseApi } from '../../services/apiClient';
 import { KpiCard, PageHeader, SectionCard, StatusText } from '../ui/EnterprisePrimitives';
 
-type VerificationStatus = 'PASS' | 'PARTIAL';
+type VerificationStatus = 'PASS' | 'PARTIAL' | 'BLOCKED';
 
 interface VerificationItem {
   id: string;
@@ -29,196 +30,177 @@ interface VerificationItem {
 const VERIFICATION_ITEMS: VerificationItem[] = [
   {
     id: 'SEC-01',
-    categoryLo: 'ການຢືນຢັນຕົວຕົນ (Hotfix V2.1)',
-    categoryEn: 'Authentication (Hotfix V2.1)',
-    controlLo: 'ແກ້ໄຂ Google Sign-In 401 & ກວດສອບ Firebase ID Token ຄົບຖ້ວນ',
-    controlEn: 'Google Sign-In 401 Remediation & Full ID Token Verification',
+    categoryLo: 'Firebase Revocation (V2.2)',
+    categoryEn: 'Firebase Token Revocation (V2.2)',
+    controlLo: 'ບັງຄັບ verifyIdToken(token, true) ແບບ Fail-Closed ໃນ Production (503 AUTH_PROVIDER_UNAVAILABLE)',
+    controlEn: 'Fail-Closed verifyIdToken(token, true) in Production (No Downgrade Cache)',
     status: 'PASS',
-    methodLo: 'ທົດສອບ Unit + Live API HTTP',
-    methodEn: 'Unit Suite + Live HTTP Check',
-    notesLo: 'ແກ້ໄຂ checkRevoked ທີ່ບໍ່ຕ້ອງການ GCP ADC IAM, ກວດ aud/iss/exp/iat/email_verified ແລະ ບັນທຶກ logout revocation ຝັ່ງ Server.',
-    notesEn: 'Resolved ADC IAM 401 false-rejects while validating RS256 signature, aud, iss, exp, iat, email_verified, and server logout revocation.',
+    methodLo: 'ທົດສອບ Unit + Server Config Audit',
+    methodEn: 'Unit Suite + Auth Provider Policy Test',
+    notesLo: 'ລຶບ Cache ທີ່ຫຼຸດລະດັບ checkRevoked ອອກຖາວອນ; ໃນ Production ຫາກ ADC/IAM ຂັດຂ້ອງຈະຕອບ 503 ແທນການຍອມຮັບ Token ທີ່ອາດຖືກຖອນສິດ.',
+    notesEn: 'Removed permanent checkRevoked downgrade cache; production fails closed with 503 AUTH_PROVIDER_UNAVAILABLE if IAM revocation verification cannot run.',
   },
   {
     id: 'SEC-02',
-    categoryLo: 'ການຢືນຢັນຕົວຕົນ',
-    categoryEn: 'Authentication',
-    controlLo: 'ການກົດ Google OAuth Popup Consent ຕົວຈິງດ້ວຍບັນຊີມະນຸດ',
-    controlEn: 'Interactive Google OAuth Popup Consent (Human Account)',
+    categoryLo: 'Human Google OAuth UAT',
+    categoryEn: 'Interactive Google OAuth UAT',
+    controlLo: 'ການທົດສອບ Logout / Login Google Account ຈິງ ແລະ ການແຍກ Session ຂ້າມ Browser (Owner UAT)',
+    controlEn: 'Owner-Operated Google OAuth Login & Cross-Browser Session MFA UAT',
     status: 'PARTIAL',
-    methodLo: 'ທົດສອບ Server Guard + Client Redirect Fallback',
-    methodEn: 'Server Verification + Redirect Fallback Audit',
-    notesLo: 'ຝັ່ງ Server ແລະ Client Fallback ພ້ອມແລ້ວ; ການກົດຍິນຍອມ Google OAuth ຕົວຈິງຕ້ອງທົດສອບຜ່ານບັນຊີທີ່ອະນຸຍາດພາຍນອກ Headless Sandbox.',
-    notesEn: 'Server verification and popup/redirect fallback are verified; live human Google OAuth popup consent requires interactive sign-in outside headless sandbox.',
+    methodLo: 'ລໍຖ້າເຈົ້າຂອງລະບົບທົດສອບຕົວຈິງ (PENDING)',
+    methodEn: 'Pending Owner Execution Outside Sandbox',
+    notesLo: 'Server API, Session Table ແລະ Client Redirect Fallback ຜ່ານການທົດສອບແລ້ວ; ແຕ່ການກົດ Google OAuth ຈິງຕ້ອງໃຫ້ເຈົ້າຂອງລະບົບປະຕິບັດຕາມ Checklist 14 ຂໍ້.',
+    notesEn: 'Backend session/MFA guards pass automated verification; interactive human Google OAuth consent and dual-browser login remain PENDING owner execution.',
   },
   {
     id: 'SEC-03',
-    categoryLo: 'ການຄວບຄຸມບັນຊີ (Hotfix V2.1)',
-    categoryEn: 'Account Governance (V2.1)',
-    controlLo: 'ຍົກເລີກ First User Auto Promotion',
-    controlEn: 'First-User Auto-Promotion Permanently Removed',
+    categoryLo: 'Persistent Sessions (V2.2)',
+    categoryEn: 'Persistent PostgreSQL Sessions (V2.2)',
+    controlLo: 'ຕາຕະລາງ user_sessions ຮອງຮັບ Multi-Instance, Logout, Logout-All, Revoke & Rotate',
+    controlEn: 'PostgreSQL user_sessions Store (Survives Restarts, Multi-Instance Safe)',
     status: 'PASS',
-    methodLo: 'ທົດສອບ Unit ກໍລະນີຖານຂໍ້ມູນວ່າງ',
-    methodEn: 'Automated Empty-DB Policy Test',
-    notesLo: 'ຍົກເລີກການເລື່ອນຊັ້ນຜູ້ໃຊ້ຄົນທຳອິດອັດຕະໂນມັດເປັນ EXECUTIVE_MD; ອະນຸຍາດສະເພາະບັນຊີທີ່ກຳນົດໃນ IAM ຫຼື OWNER_EMAIL ທີ່ຢືນຢັນອີເມວແລ້ວ.',
-    notesEn: 'Arbitrary first-user privilege elevation is eliminated; only explicit pre-registered IAM records or verified bootstrap OWNER_EMAIL are authorized.',
+    methodLo: 'Cloud SQL Migration + Unit Tests',
+    methodEn: 'Cloud SQL Table + Automated Policy Suite',
+    notesLo: 'ຍົກເລີກການເກັບ Revocation ໃນ RAM; ທຸກ Session ຜູກມັດໃນ Cloud SQL ພ້ອມ X-LHSE-Session-Id ໃນ Memory ເທົ່ານັ້ນ (ບໍ່ໃຊ້ localStorage).',
+    notesEn: 'Replaced volatile in-memory revocation map with PostgreSQL user_sessions; session IDs stay strictly in JS memory (never localStorage).',
   },
   {
     id: 'SEC-04',
-    categoryLo: 'ການຄວບຄຸມບັນຊີ (Hotfix V2.1)',
-    categoryEn: 'Account Governance (V2.1)',
-    controlLo: 'ປິດ Automatic Unauthorized User Registration',
-    controlEn: 'Automatic Unauthorized User Registration Disabled',
+    categoryLo: 'MFA Cryptography (V2.2)',
+    categoryEn: 'MFA AES-256-GCM Encryption & Local QR (V2.2)',
+    controlLo: 'ເຂົ້າລະຫັດ MFA Secret ດ້ວຍ AES-256-GCM Envelope + AAD ແລະ ສ້າງ QR Code ພາຍໃນ Browser',
+    controlEn: 'AES-256-GCM Envelope Encryption (AAD User-Bound) & 100% Local QR',
     status: 'PASS',
-    methodLo: 'ທົດສອບ Policy + Auth Middleware 403',
-    methodEn: 'Automated Policy + 403 Middleware Check',
-    notesLo: 'ບັນຊີ Google ທີ່ບໍ່ໄດ້ລົງທະບຽນລ່ວງໜ້າໃນ IAM ຖືກປະຕິເສດທັນທີ (403 UNAUTHORIZED_USER_REGISTRATION_DISABLED), ບັນທຶກ Audit Log ແລະ Sign-Out ອັດຕະໂນມັດ.',
-    notesEn: 'Unregistered Google accounts are blocked with 403 UNAUTHORIZED_USER_REGISTRATION_DISABLED, audited, and immediately signed out client-side.',
+    methodLo: 'Unit Crypto + Cross-User Tamper Test',
+    methodEn: 'Envelope Crypto & Tamper Detection Tests',
+    notesLo: 'ເກັບ mfa_secret_encrypted ດ້ວຍ Per-Record DEK + User AAD, ບໍ່ເຄີຍເກັບ Plaintext ແລະ ບໍ່ສົ່ງ Secret ໄປ Third-Party QR API.',
+    notesEn: 'Secrets use per-record DEK wrapped by MFA_ENCRYPTION_KEY with user-ID AAD; QR codes render locally via qrcode package with zero external calls.',
   },
   {
     id: 'SEC-05',
-    categoryLo: 'ການຢືນຢັນ 2 ຂັ້ນຕອນ (V2.1)',
-    categoryEn: 'Real MFA Enforcement (V2.1)',
-    controlLo: 'MFA ມີການຢືນຢັນຈິງດ້ວຍ RFC 6238 TOTP (Fail-Closed)',
-    controlEn: 'Real RFC 6238 TOTP MFA Verification (Fail-Closed on Approvals)',
+    categoryLo: 'MFA State Machine & Replay (V2.2)',
+    categoryEn: 'Session-Bound MFA, Step-Up, Rate Limit & Replay Guard',
+    controlLo: 'ຜູກມັດ MFA ຕາມ Session, ບັງຄັບ Step-Up 15 ນາທີ, ປ້ອງກັນ TOTP Replay & Rate Limit ໃນ DB',
+    controlEn: 'Session-Bound MFA Isolation, 15-Min Step-Up, Atomic DB Replay & Rate Limit',
     status: 'PASS',
-    methodLo: 'ທົດສອບ TOTP Crypto + Approval Gate',
-    methodEn: 'RFC 6238 TOTP Unit Suite + Approval Guard',
-    notesLo: 'ໃຊ້ HMAC-SHA1 TOTP 6 ຕົວເລກພ້ອມ constant-time compare & ປ້ອງກັນ Replay; ການອະນຸມັດ/ປະຕິເສດຖືກບລັອກ (DENY_MFA_REQUIRED) ຫາກບໍ່ໄດ້ຢືນຢັນ MFA.',
-    notesEn: 'Constant-time HMAC-SHA1 6-digit TOTP with replay protection and 12-hour window; APPROVE/REJECT/COMPLETE fail closed with DENY_MFA_REQUIRED without real MFA.',
+    methodLo: 'Automated Security Test Suite (17 Scenarios)',
+    methodEn: '17-Scenario Automated Security Suite',
+    notesLo: 'Session B ບໍ່ສືບທອດ MFA ຈາກ Session A; ປ້ອນຜິດ 5 ຄັ້ງ/5 ນາທີ -> Lockout 60s/300s/900s + ບັນທຶກ security_events + ແຈ້ງເຕືອນ Admin.',
+    notesEn: 'MFA verification is stored per user_sessions row; atomic mfa_last_accepted_step blocks replay; persistent security_rate_limits enforces escalating cooldowns.',
   },
   {
     id: 'SEC-06',
-    categoryLo: 'ການຄວບຄຸມການເຂົ້າເຖິງ',
-    categoryEn: 'Access Control',
-    controlLo: 'ປ້ອງກັນ API ທຸກເສັ້ນທາງ (Phase 1 & Phase 2) ໂດຍບໍ່ໄດ້ເຂົ້າສູ່ລະບົບ',
-    controlEn: 'Unauthorized API Access Protection Across All Phase 1 & 2 Routes',
+    categoryLo: 'No Hardcoded Owner (V2.2)',
+    categoryEn: 'Bootstrap Owner Governance & Last-Admin Guard',
+    controlLo: 'ລຶບອີເມວສ່ວນຕົວທີ່ Hardcode ອອກຈາກ Source Code -> BOOTSTRAP_OWNER_EMAIL + ກັນ Last-Admin Lockout',
+    controlEn: 'Removed Hardcoded Owner Email -> BOOTSTRAP_OWNER_EMAIL & Last-Admin Guard',
     status: 'PASS',
-    methodLo: 'ທົດສອບ HTTP ຕົວຈິງ',
-    methodEn: 'Live HTTP Verification',
-    notesLo: 'ທຸກເສັ້ນທາງ /api/* ລວມທັງ correspondence, vault-documents, meetings, notifications ແລະ mfa ຕອບ 401 ເມື່ອບໍ່ມີ Token.',
-    notesEn: 'All protected /api/* routes including Correspondence, Document Vault, Meetings, Notifications, and MFA return 401 when unauthenticated.',
+    methodLo: 'Static Source Verification + Unit Tests',
+    methodEn: 'Static Code Audit + IAM Policy Tests',
+    notesLo: 'ບໍ່ມີອີເມວສ່ວນຕົວໃນ Source Code; ປິດ First-User Auto Promotion & Self-Registration ແລະ ຫ້າມປິດບັນຊີ Executive/Admin ຄົນສຸດທ້າຍ.',
+    notesEn: 'Zero hardcoded personal emails in repository; bootstrap owner requires explicit env var; repository blocks deactivating the final active executive/admin.',
   },
   {
     id: 'SEC-07',
-    categoryLo: 'ການແຍກຂອບເຂດຂໍ້ມູນ (RBAC/ABAC)',
-    categoryEn: 'RBAC & ABAC Isolation',
-    controlLo: 'ປ້ອງກັນການເຂົ້າເຖິງຂ້າມພະແນກ ແລະ ຂ້າມຫ້ອງການ (VTE-HQ ↔ HSA-OFFICE)',
-    controlEn: 'Cross-Department & Cross-Office Isolation Across All Modules',
+    categoryLo: 'Auth Error Classification (V2.2)',
+    categoryEn: 'Strict Auth & Infrastructure Error Classification',
+    controlLo: 'ແຍກ 401 (Invalid Token) / 403 (Unauthorized) / 429 (Rate Limit) / 503 (DB/Provider) + X-Correlation-Id',
+    controlEn: 'Distinct 401 / 403 / 429 / 503 Responses with X-Correlation-Id',
     status: 'PASS',
-    methodLo: 'ທົດສອບ Policy + Server Scoping',
-    methodEn: 'Automated Policy Suite + Server Scoping',
-    notesLo: 'ບັງຄັບໃຊ້ ABAC ຂອບເຂດພະແນກ/ຫ້ອງການທັງ HR, Workflow, ໜັງສືເຂົ້າ-ອອກ, ຄັງເອກະສານ ແລະ ກອງປະຊຸມ.',
-    notesEn: 'Enforces department and office boundaries across HR, Approvals, Official Correspondence, Document Vault, and Meeting Management.',
+    methodLo: 'Unit + Live HTTP Probe',
+    methodEn: 'Unit Tests + Live HTTP Verification',
+    notesLo: 'ຄວາມຂັດຂ້ອງຂອງຖານຂໍ້ມູນ ຫຼື Identity Provider ຕອບ 503 ພ້ອມ Correlation ID ຢ່າງຊັດເຈນ, ບໍ່ປອມເປັນ 401 ຫຼື 403.',
+    notesEn: 'Database connectivity or identity provider outages return 503 with X-Correlation-Id rather than misleading 401/403 authentication errors.',
   },
   {
     id: 'SEC-08',
-    categoryLo: 'ການອະນຸຍາດລະດັບຂໍ້ມູນ',
-    categoryEn: 'Object Authorization',
-    controlLo: 'ປ້ອງກັນ IDOR/BOLA ໃນ HR, Workflow, ຄັງເອກະສານ & Notification Center',
-    controlEn: 'Object-Level Ownership & Classification Guards (IDOR/BOLA)',
+    categoryLo: 'RBAC / ABAC & SoD',
+    categoryEn: 'RBAC/ABAC Isolation, SoD & Classification Downgrade Guard',
+    controlLo: 'ປ້ອງກັນຂ້າມພະແນກ/ຫ້ອງການ, SOD-01/02/03 ແລະ ຫ້າມຫຼຸດລະດັບຄວາມລັບ RESTRICTED ໂດຍບໍ່ມີສິດ',
+    controlEn: 'Cross-Dept/Office Isolation, SoD & Document Classification Downgrade Guard',
     status: 'PASS',
-    methodLo: 'ທົດສອບ Unit + Server Ownership Checks',
-    methodEn: 'Automated Policy Tests + Route Guards',
-    notesLo: 'RESTRICTED/CONFIDENTIAL ຈຳກັດສະເພາະບົດບາດທີ່ອະນຸຍາດ; ແຈ້ງເຕືອນອ່ານ/ໝາຍອ່ານໄດ້ສະເພາະເຈົ້າຂອງ (DENY_OWNERSHIP_MISMATCH).',
-    notesEn: 'Enforces 4-tier document classification and strict recipient ownership on Notifications (DENY_OWNERSHIP_MISMATCH).',
+    methodLo: 'Automated Policy Suite',
+    methodEn: 'Automated Policy Suite',
+    notesLo: 'ບັງຄັບ canChangeDocumentClassification ປ້ອງກັນການຫຼຸດລະດັບ CONFIDENTIAL/RESTRICTED ເປັນ PUBLIC ໂດຍບຸກຄົນທີ່ບໍ່ແມ່ນ Executive/Admin.',
+    notesEn: 'Enforces department/office ABAC boundaries, all 3 SoD rules, and prevents unauthorized downgrade of CONFIDENTIAL/RESTRICTED vault classifications.',
   },
   {
     id: 'SEC-09',
-    categoryLo: 'ການຄວບຄຸມບົດບາດ',
-    categoryEn: 'Role Governance',
-    controlLo: 'ປ້ອງກັນການຍົກລະດັບສິດຕົນເອງ & ການກຳນົດສິດລະດັບສູງ',
-    controlEn: 'Privilege Escalation & Self-Role Modification Protection',
+    categoryLo: 'Document Vault Binary Pipeline (V2.2)',
+    categoryEn: 'Real Binary Upload, Magic-Byte/EICAR Check & Signed Downloads',
+    controlLo: 'ອັບໂຫຼດໄຟລ໌ຈິງ, ກວດ Magic Bytes/Spoof/EICAR, ເຂົ້າລະຫັດ AES-256-GCM, ດາວໂຫຼດ Signed Token 60s & Versioning',
+    controlEn: 'Multipart Binary Upload, Magic-Byte/EICAR Rejection, Signed Tokens & Versioning',
     status: 'PASS',
-    methodLo: 'ທົດສອບ Policy + IAM UI & API',
-    methodEn: 'Policy Suite + IAM UI/API Enforcement',
-    notesLo: 'ຫ້າມປ່ຽນບົດບາດ/ສະຖານະຕົນເອງທັງຝັ່ງ UI ແລະ API; HR_MANAGER ບໍ່ສາມາດມອບສິດ EXECUTIVE_MD, SUPER_ADMIN ຫຼື INTERNAL_AUDITOR.',
-    notesEn: 'Self-role and self-status edits are blocked in both UI and API; HR_MANAGER cannot escalate to EXECUTIVE_MD, SUPER_ADMIN, or INTERNAL_AUDITOR.',
+    methodLo: 'Unit Binary Inspector + Live HTTP Probe',
+    methodEn: 'Binary Inspector Suite + Live Token Tests',
+    notesLo: 'ປະຕິເສດ EXE/ELF/HTML/SVG/EICAR/ໄຟລ໌ປອມນາມສະກຸນ; ຄຳນວນ SHA-256 ຈາກ Raw Bytes; ບັນທຶກ vault_document_versions & vault_document_access_logs.',
+    notesEn: 'Rejects executables, HTML/SVG scripts, spoofed PDFs, and EICAR signatures; computes raw-byte SHA-256; issues 60s session-bound download tokens.',
   },
   {
     id: 'SEC-10',
-    categoryLo: 'ການແຍກໜ້າທີ່ (SoD)',
-    categoryEn: 'Separation of Duties',
-    controlLo: 'SOD-01 ຫ້າມອະນຸມັດຕົນເອງ, SOD-02 ແຍກ Super Admin, SOD-03 Auditor Read-Only',
-    controlEn: 'SOD-01 No Self-Approval, SOD-02 Super Admin Isolation & SOD-03 Auditor Read-Only',
+    categoryLo: 'Audit & Security Headers (V2.2)',
+    categoryEn: 'Advisory-Locked Audit Hash Chain, CSP & Production Headers',
+    controlLo: 'pg_advisory_xact_lock ປ້ອງກັນ Race Condition ໃນ Hash Chain + Firebase-Compatible CSP + HSTS + TRUSTED_ORIGINS',
+    controlEn: 'Serialized Audit Hash Chain, Firebase-Safe CSP, HSTS & Explicit TRUSTED_ORIGINS',
     status: 'PASS',
-    methodLo: 'ທົດສອບ Unit + ທົດສອບ Middleware',
-    methodEn: 'Automated Unit Tests + Middleware',
-    notesLo: 'ບັງຄັບໃຊ້ກົດ SoD ທັງ 3 ຂໍ້ຝັ່ງ Server ພ້ອມ Optimistic Concurrency (409 WORKFLOW_VERSION_CONFLICT).',
-    notesEn: 'Enforces all 3 SoD rules server-side along with optimistic version locking (409 WORKFLOW_VERSION_CONFLICT).',
+    methodLo: 'Unit + Live HTTP Header Inspection',
+    methodEn: 'Unit Tests + Live HTTP Header Audit',
+    notesLo: 'ຕິດຕັ້ງ CSP, frame-ancestors, Referrer-Policy, Permissions-Policy, X-Content-Type-Options ແລະ HSTS (Prod HTTPS); Redact ຄ່າລັບໃນ Audit Log.',
+    notesEn: 'Serializes SHA-256 audit hash-chain appends via pg_advisory_xact_lock; sets Firebase-compatible CSP, HSTS on HTTPS prod, and strict TRUSTED_ORIGINS CSRF checks.',
   },
   {
-    id: 'SEC-11',
-    categoryLo: 'ຄວາມປອດໄພຖານຂໍ້ມູນ',
-    categoryEn: 'Query Safety',
-    controlLo: 'ປ້ອງກັນ SQL Injection, UUID Validation & Manager Cycle Check',
-    controlEn: 'Parameterized Drizzle Queries, UUID Regex & Cycle Guard',
-    status: 'PASS',
-    methodLo: 'ກວດໂຄ້ດ + ທົດສອບ HTTP Probe',
-    methodEn: 'Static Audit + Live HTTP Probe',
-    notesLo: 'ໃຊ້ Drizzle ORM Parameterized Query ທັງໝົດ, ກວດ UUID (400) ແລະ ປ້ອງກັນ Self-Manager Cycle.',
-    notesEn: 'Parameterized Drizzle queries across all 13 tables, strict UUID validation (400), and self-manager cycle blocking.',
+    id: 'INFRA-01',
+    categoryLo: 'GCP Cloud Storage (Infrastructure)',
+    categoryEn: 'Private Google Cloud Storage Bucket (VAULT_GCS_BUCKET)',
+    controlLo: 'ຍ້າຍ Object Storage ຈາກ Private Server Vault ໄປຍັງ GCS Private Bucket + IAM Workload Identity',
+    controlEn: 'Provision Private GCS Bucket (Uniform Bucket-Level Access, No Public ACL)',
+    status: 'BLOCKED',
+    methodLo: 'ຕ້ອງການ Provision ໃນ Google Cloud Project',
+    methodEn: 'Requires GCP Bucket Provisioning',
+    notesLo: 'ຍັງບໍ່ໄດ້ຕັ້ງຄ່າ VAULT_GCS_BUCKET ໃນສະພາບແວດລ້ອມ Sandbox; ປັດຈຸບັນໃຊ້ Private AES-256-GCM Vault (.private-vault/) ຊົ່ວຄາວ.',
+    notesEn: 'VAULT_GCS_BUCKET is not provisioned in this workspace; files currently use encrypted private server storage until GCP bucket IAM is configured.',
   },
   {
-    id: 'SEC-12',
-    categoryLo: 'ຄວາມປອດໄພໜ້າເວັບ',
-    categoryEn: 'Browser Safety',
-    controlLo: 'ປ້ອງກັນ XSS, ກວດ Origin+Referer (CSRF), Rate Limit & No-Cache API',
-    controlEn: 'XSS Safety, Origin+Referer CSRF Check, Rate Limiting & No-Store Headers',
-    status: 'PASS',
-    methodLo: 'ທົດສອບ Unit + Live Cross-Origin POST',
-    methodEn: 'Unit Tests + Live HTTP Verification',
-    notesLo: 'ບລັອກ Origin ຫຼື Referer ຂ້າມໂດເມນ (403), ຈຳກັດອັດຕາຄຳຂໍ (429), ກວດລິ້ງ https:// ໃນກອງປະຊຸມ ແລະ ຕັ້ງ Cache-Control: no-store.',
-    notesEn: 'Blocks cross-origin Origin/Referer mutations (403), enforces sliding-window rate limits (429), validates https:// URLs, and sets no-store.',
+    id: 'INFRA-02',
+    categoryLo: 'External Malware Scanner (Infrastructure)',
+    categoryEn: 'External Antivirus Engine (ClamAV / Cloud Security Scanner)',
+    controlLo: 'ເຊື່ອມຕໍ່ External Antivirus Engine ຜ່ານ VAULT_MALWARE_SCANNER_URL',
+    controlEn: 'Connect Dedicated Antivirus Engine (ClamAV / Managed AV API)',
+    status: 'BLOCKED',
+    methodLo: 'ຕ້ອງການ Deploy ບໍລິການ AV ພາຍນອກ',
+    methodEn: 'Requires External AV Service Deployment',
+    notesLo: 'ການກວດ Magic Bytes, ປະເພດໄຟລ໌ອັນຕະລາຍ ແລະ EICAR Signature ເຮັດວຽກແລ້ວ; ແຕ່ External AV Engine ຍັງຢູ່ໃນສະຖານະ BLOCKED.',
+    notesEn: 'Static magic-byte, spoof, and EICAR signature blocking are active; dedicated external antivirus scanning remains BLOCKED until provisioned.',
   },
   {
-    id: 'SEC-13',
-    categoryLo: 'ຄວາມສົມບູນຂອງບັນທຶກ',
-    categoryEn: 'Audit Integrity',
-    controlLo: 'ບັນທຶກກວດສອບ Append-Only ພ້ອມ SHA-256 Hash Chain & Redaction',
-    controlEn: 'Append-Only Audit Trail with SHA-256 Hash Chain & Secret Redaction',
-    status: 'PASS',
-    methodLo: 'ທົດສອບ Tamper Detection + API Verify',
-    methodEn: 'Tamper Detection Test + Live Chain Verification',
-    notesLo: 'ທຸກການເຄື່ອນໄຫວ Phase 1 & Phase 2 ເຊື່ອມ SHA-256 Hash Chain ແລະ ກັ່ນຕອງຄ່າລັບອອກກ່ອນບັນທຶກ.',
-    notesEn: 'Every Phase 1 and Phase 2 audit entry links via SHA-256 chain and redacts secrets/tokens before storage.',
+    id: 'INFRA-03',
+    categoryLo: 'Cloud KMS & DB Append-Only Role',
+    categoryEn: 'Google Cloud KMS Key & PostgreSQL Append-Only Audit Role',
+    controlLo: 'ເຊື່ອມຕໍ່ Cloud KMS ສຳລັບ MFA KEK ແລະ ແຍກ DB Role ຫ້າມ UPDATE/DELETE audit_logs',
+    controlEn: 'Cloud KMS Key Binding & Dedicated Non-Owner Append-Only DB Role',
+    status: 'BLOCKED',
+    methodLo: 'ຕ້ອງການ IAM / DBA Role ໃນ GCP Production',
+    methodEn: 'Requires GCP Production IAM & DBA Setup',
+    notesLo: 'SHA-256 Hash Chain ເປັນ Tamper-Evident (ກວດພົບການແກ້ໄຂ), ແຕ່ Immutability ແທ້ຈິງຕ້ອງການ DB Role ທີ່ຖອນສິດ UPDATE/DELETE ແລະ Cloud KMS.',
+    notesEn: 'Hash chain provides tamper-evidence and AES-256-GCM supports external KEK; true storage immutability and KMS key rotation require production GCP IAM/DBA setup.',
   },
-  {
-    id: 'SEC-14',
-    categoryLo: 'ໂມດູນ Phase 2 (V2.1)',
-    categoryEn: 'Phase 2 Modules (V2.1)',
-    controlLo: 'ໜັງສືເຂົ້າ-ອອກ, ຄັງເອກະສານ SHA-256, Meeting Management & Notification Center',
-    controlEn: 'Correspondence, SHA-256 Document Vault, Meetings & Notification Center',
-    status: 'PASS',
-    methodLo: 'ທົດສອບ Cloud SQL Schema + Browser E2E',
-    methodEn: 'Cloud SQL Migration + Live Browser Verification',
-    notesLo: 'ທັງ 4 ໂມດູນເຊື່ອມຕໍ່ REST API, Cloud SQL PostgreSQL 13 ຕາຕະລາງ, RBAC/ABAC ແລະ SweetAlert2 ຄົບຖ້ວນ.',
-    notesEn: 'All 4 Phase 2 modules connected end-to-end with Cloud SQL PostgreSQL, ABAC authorization, SHA-256 checksums, and SweetAlert2.',
-  },
-  {
-    id: 'SEC-15',
-    categoryLo: 'ການແຍກສະພາບແວດລ້ອມ',
-    categoryEn: 'Environment Isolation',
-    controlLo: 'ແຍກໂໝດ Demo Preview ອອກຈາກ Production & ປິດ localStorage Token',
-    controlEn: 'Demo Preview Isolation & Zero localStorage Auth Storage',
-    status: 'PASS',
-    methodLo: 'ທົດສອບ Browser Storage Inspection',
-    methodEn: 'Playwright Storage Verification',
-    notesLo: 'Firebase Auth ໃຊ້ browserSessionPersistence/inMemoryPersistence; ບໍ່ມີຂໍ້ມູນລັບໃນ localStorage.',
-    notesEn: 'Firebase Auth configured with session/in-memory persistence; verified zero auth tokens in localStorage.',
-  },
-  {
-    id: 'SEC-16',
-    categoryLo: 'ຄວາມທົນທານຂອງຖານຂໍ້ມູນ',
-    categoryEn: 'Database Migration',
-    controlLo: 'Non-Destructive Cloud SQL Migration (13 ຕາຕະລາງ, ຂໍ້ມູນເດີມຄົບຖ້ວນ)',
-    controlEn: 'Non-Destructive Cloud SQL Migration (13 Tables, Existing Data Preserved)',
-    status: 'PASS',
-    methodLo: 'ກວດສອບ SQL ຕົວຈິງເທິງ Cloud SQL',
-    methodEn: 'Direct Cloud SQL Verification',
-    notesLo: 'ເພີ່ມຄໍລຳ MFA ແລະ 4 ຕາຕະລາງ Phase 2 ແບບບໍ່ລຶບຂໍ້ມູນເດີມ (LHSE, 2 ຫ້ອງການ, 5 ພະແນກ, ບັນຊີເຈົ້າຂອງລະບົບຄົບຖ້ວນ).',
-    notesEn: 'Additive migration applied cleanly with all 13 tables live and all existing LHSE master records preserved.',
-  },
+];
+
+const OWNER_UAT_CHECKLIST: Array<{ id: string; labelLo: string; labelEn: string }> = [
+  { id: 'UAT-01', labelLo: 'Logout ອອກຈາກລະບົບ', labelEn: 'Logout from active session (revokes PostgreSQL session)' },
+  { id: 'UAT-02', labelLo: 'Login ຄືນດ້ວຍ Google Account ທີ່ອະນຸຍາດ', labelEn: 'Sign in again with authorized Google account' },
+  { id: 'UAT-03', labelLo: 'ກວດສອບ Dashboard ຫຼັງ Login', labelEn: 'Verify Executive Dashboard KPIs & master data after login' },
+  { id: 'UAT-04', labelLo: 'ກົດ Verify MFA ຢູ່ມຸມຂວາເທິງ', labelEn: 'Open Verify MFA modal from top-right header' },
+  { id: 'UAT-05', labelLo: 'ຕັ້ງຄ່າ Authenticator ແລະ ຢືນຢັນ MFA', labelEn: 'Scan local QR in Google Authenticator / Authy & verify 6-digit TOTP' },
+  { id: 'UAT-06', labelLo: 'ທົດສອບ Login ຈາກອີກ Browser ໜຶ່ງ', labelEn: 'Sign in from a second browser / incognito profile' },
+  { id: 'UAT-07', labelLo: 'ກວດສອບການແຍກ MFA ແຕ່ລະ Session', labelEn: 'Confirm Browser B requires independent session-bound MFA verification' },
+  { id: 'UAT-08', labelLo: 'ກວດສອບສິດ Employee ແລະ Executive', labelEn: 'Verify Employee vs Executive RBAC/ABAC & SoD boundaries' },
+  { id: 'UAT-09', labelLo: 'ທົດສອບໜັງສືເຂົ້າ-ອອກ', labelEn: 'Register and transition Official Correspondence record' },
+  { id: 'UAT-10', labelLo: 'ທົດສອບ Upload ແລະ Download ເອກະສານຈິງ', labelEn: 'Upload real binary file, inspect SHA-256, & download via signed token' },
+  { id: 'UAT-11', labelLo: 'ທົດສອບການປະຊຸມ', labelEn: 'Create meeting, agenda, minutes & action items' },
+  { id: 'UAT-12', labelLo: 'ທົດສອບ Notification', labelEn: 'Send & mark read notifications in Notification Center' },
+  { id: 'UAT-13', labelLo: 'ກວດສອບ Audit Hash Chain', labelEn: 'Run live SHA-256 Audit Hash Chain verification' },
+  { id: 'UAT-14', labelLo: 'ກວດ Test Report ໃຫ້ກົງກັບ V2.2', labelEn: 'Confirm docs/TEST_REPORT.md matches V2.2 verification results' },
 ];
 
 interface SecurityVerificationPageProps {
@@ -227,13 +209,14 @@ interface SecurityVerificationPageProps {
 }
 
 export function SecurityVerificationPage({ lang, api }: SecurityVerificationPageProps) {
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PASS' | 'PARTIAL'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | VerificationStatus>('ALL');
   const [chainResult, setChainResult] = useState<AuditChainVerificationResult | null>(null);
   const [verifyingChain, setVerifyingChain] = useState(false);
   const [chainError, setChainError] = useState<string | null>(null);
 
   const passCount = VERIFICATION_ITEMS.filter((i) => i.status === 'PASS').length;
   const partialCount = VERIFICATION_ITEMS.filter((i) => i.status === 'PARTIAL').length;
+  const blockedCount = VERIFICATION_ITEMS.filter((i) => i.status === 'BLOCKED').length;
 
   const filteredItems = useMemo(() => {
     if (statusFilter === 'ALL') return VERIFICATION_ITEMS;
@@ -256,16 +239,16 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
   return (
     <div className="space-y-6">
       <PageHeader
-        kicker={lang === 'lo' ? 'ກຸ່ມ 10 · ການກວດສອບຄວາມປອດໄພ V2.1' : 'GROUP 10 · V2.1 SECURITY VERIFICATION & PHASE 2 UAT'}
+        kicker={lang === 'lo' ? 'ກຸ່ມ 10 · ການກວດສອບຄວາມປອດໄພ V2.2' : 'GROUP 10 · V2.2 FINAL SECURITY HARDENING & UAT GATE'}
         title={
           lang === 'lo'
-            ? 'ສູນກວດສອບຄວາມປອດໄພ & ຄວາມສົມບູນຂອງລະບົບ V2.1'
-            : 'V2.1 Security Verification & Integrity Center'
+            ? 'ສູນກວດສອບຄວາມປອດໄພ & Phase 2 Final UAT Gate (V2.2)'
+            : 'V2.2 Security Hardening & Phase 2 Final UAT Gate'
         }
         description={
           lang === 'lo'
-            ? 'ລາຍງານຜົນການທົດສອບຕົວຈິງແບບໂປ່ງໃສ ກວມເອົາ Hotfix Google Sign-In 401, ປິດ First-User Promotion/Self-Registration, MFA TOTP ຈິງ, RBAC/ABAC, 4 ໂມດູນ Phase 2 ແລະ Hash Chain.'
-            : 'Transparent verification matrix covering Google Sign-In 401 hotfix, disabled auto-promotion/self-registration, real TOTP MFA, RBAC/ABAC, all 4 Phase 2 modules, and audit hash chain integrity.'
+            ? 'ລາຍງານຕາມຄວາມຈິງແບບໂປ່ງໃສ 100%: ແຍກຢ່າງຊັດເຈນລະຫວ່າງການທົດສອບທີ່ຜ່ານ (PASS), ລໍຖ້າເຈົ້າຂອງລະບົບທົດສອບ Google OAuth ຈິງ (PARTIAL/PENDING), ແລະ ໂຄງສ້າງ GCP ທີ່ຍັງບໍ່ທັນ Provision (BLOCKED).'
+            : 'Transparent V2.2 evidence matrix distinguishing automated verified controls (PASS), owner-operated Google OAuth UAT steps (PARTIAL / PENDING), and unprovisioned GCP production infrastructure (BLOCKED).'
         }
         actions={
           <button
@@ -284,33 +267,33 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard
-          label={lang === 'lo' ? 'ລາຍການກວດສອບທັງໝົດ' : 'Total Verification Controls'}
-          value={VERIFICATION_ITEMS.length}
-          caption={lang === 'lo' ? 'ກວມເອົາ V2.1 Hotfix & Phase 2 UAT' : 'Covers V2.1 Hotfix & Phase 2 UAT'}
-          icon={ClipboardCheck}
-          tone="primary"
-        />
-        <KpiCard
-          label={lang === 'lo' ? 'ຜ່ານການທົດສອບຕົວຈິງ (PASS)' : 'Verified Passing (PASS)'}
+          label={lang === 'lo' ? 'ຜ່ານການທົດສອບລະດັບໂຄ້ດ/API (PASS)' : 'Verified Controls (PASS)'}
           value={passCount}
           subValue={`/ ${VERIFICATION_ITEMS.length}`}
-          caption={lang === 'lo' ? 'ຢືນຢັນດ້ວຍ Unit + HTTP + DB + E2E' : 'Confirmed via unit, HTTP, DB & E2E'}
+          caption={lang === 'lo' ? 'Unit + HTTP + Cloud SQL 18 ຕາຕະລາງ' : 'Unit, HTTP & 18 Cloud SQL tables'}
           icon={CheckCircle2}
           tone="success"
         />
         <KpiCard
-          label={lang === 'lo' ? 'ກວດສອບບາງສ່ວນ (PARTIAL)' : 'Partial Sandbox Coverage'}
+          label={lang === 'lo' ? 'ລໍຖ້າ Owner UAT (PARTIAL)' : 'Owner OAuth UAT (PARTIAL)'}
           value={partialCount}
-          caption={lang === 'lo' ? 'ຕ້ອງກົດ Google OAuth Popup ຕົວຈິງ' : 'Live Google popup needs human login'}
+          caption={lang === 'lo' ? '14 ຂັ້ນຕອນ UAT ດ້ານລຸ່ມ (PENDING)' : '14 owner UAT steps below (PENDING)'}
           icon={ShieldAlert}
           tone="warning"
         />
         <KpiCard
-          label={lang === 'lo' ? 'ບັນຫາຮ້າຍແຮງທີ່ຍັງຄ້າງ (FAIL)' : 'Open Critical Failures'}
-          value={0}
-          caption={lang === 'lo' ? 'ພ້ອມອະນຸມັດ Phase 2 UAT' : 'All critical findings remediated'}
+          label={lang === 'lo' ? 'ໂຄງສ້າງ GCP ທີ່ຍັງຄ້າງ (BLOCKED)' : 'GCP Infra Prerequisites (BLOCKED)'}
+          value={blockedCount}
+          caption={lang === 'lo' ? 'GCS Bucket · External AV · Cloud KMS' : 'GCS Bucket · External AV · Cloud KMS'}
+          icon={AlertTriangle}
+          tone="danger"
+        />
+        <KpiCard
+          label={lang === 'lo' ? 'ສະຖານະ Phase 3' : 'Phase 3 Gate Status'}
+          value="PAUSED"
+          caption={lang === 'lo' ? 'ລໍຖ້າອະນຸມັດ Phase 2 UAT ຈາກເຈົ້າຂອງ' : 'Awaiting Phase 2 owner UAT sign-off'}
           icon={ShieldCheck}
-          tone="accent"
+          tone="primary"
         />
       </div>
 
@@ -322,42 +305,70 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
             <p className="text-sm text-[#DC2626]">{chainError}</p>
           ) : (
             chainResult && (
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <StatusText status={chainResult.valid ? 'VERIFIED' : 'FAIL'} />
-                    <span className="text-sm font-medium text-slate-900 dark:text-white">
-                      {chainResult.valid
-                        ? lang === 'lo'
-                          ? 'ບໍ່ພົບການແກ້ໄຂ ຫຼື ປອມແປງບັນທຶກການກວດສອບ'
-                          : 'No tampering detected across the verified audit chain.'
-                        : lang === 'lo'
-                          ? 'ພົບລາຍການທີ່ Hash ບໍ່ຕົງກັນ'
-                          : 'Hash mismatch detected in audit trail.'}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-                    {lang === 'lo' ? 'ກວດສອບແລ້ວ:' : 'Checked:'} {chainResult.checkedCount} ·{' '}
-                    {lang === 'lo' ? 'ລາຍການມີ Hash Chain:' : 'Hash-Chained:'} {chainResult.chainedCount} ·{' '}
-                    {lang === 'lo' ? 'ລາຍການຜິດປົກກະຕິ:' : 'Broken IDs:'} {chainResult.brokenIds.length}
-                  </p>
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <StatusText status={chainResult.valid ? 'VERIFIED' : 'FAIL'} />
+                  <span className="text-sm font-medium text-slate-900 dark:text-white">
+                    {chainResult.valid
+                      ? lang === 'lo'
+                        ? 'ບໍ່ພົບການແກ້ໄຂ ຫຼື ປອມແປງບັນທຶກການກວດສອບ (Tamper-Evident Chain Valid)'
+                        : 'No tampering detected across the verified audit chain (tamper-evident).'
+                      : lang === 'lo'
+                        ? 'ພົບລາຍການທີ່ Hash ບໍ່ຕົງກັນ'
+                        : 'Hash mismatch detected in audit trail.'}
+                  </span>
                 </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                  {lang === 'lo' ? 'ກວດສອບແລ້ວ:' : 'Checked:'} {chainResult.checkedCount} ·{' '}
+                  {lang === 'lo' ? 'ລາຍການມີ Hash Chain:' : 'Hash-Chained:'} {chainResult.chainedCount} ·{' '}
+                  {lang === 'lo' ? 'ລາຍການຜິດປົກກະຕິ:' : 'Broken IDs:'} {chainResult.brokenIds.length}
+                </p>
               </div>
             )
           )}
         </SectionCard>
       )}
 
+      {/* Owner-Operated 14-Step V2.2 UAT Checklist */}
       <SectionCard
-        title={lang === 'lo' ? 'ຕາຕະລາງຜົນກວດສອບຄວາມປອດໄພ V2.1 & Phase 2' : 'V2.1 Security & Phase 2 Verification Matrix'}
+        title={lang === 'lo' ? 'ລາຍການກວດສອບ UAT V2.2 ສຳລັບເຈົ້າຂອງລະບົບ (14 ຂັ້ນຕອນ — PENDING)' : 'Owner-Operated V2.2 Live UAT Checklist (14 Steps — PENDING)'}
         subtitle={
           lang === 'lo'
-            ? 'ກັ່ນຕອງເພື່ອກວດເບິ່ງລາຍການທີ່ຜ່ານ (PASS) ຫຼື ຕ້ອງທົດສອບເພີ່ມເຕີມດ້ວຍບັນຊີຜູ້ໃຊ້ຕົວຈິງ (PARTIAL)'
-            : 'Filter verified controls and honest partial-coverage boundaries.'
+            ? 'ຂັ້ນຕອນເຫຼົ່ານີ້ຕ້ອງປະຕິບັດດ້ວຍບັນຊີ Google ຕົວຈິງໂດຍເຈົ້າຂອງລະບົບ (ລະບົບບໍ່ໝາຍ PASS ອັດຕະໂນມັດແທນມະນຸດ).'
+            : 'These live interactive steps must be executed by the system owner with real Google accounts and authenticator apps (never auto-marked PASS).'
         }
+      >
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+          {OWNER_UAT_CHECKLIST.map((step) => (
+            <div
+              key={step.id}
+              className="flex items-start justify-between gap-3 p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30"
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <ClipboardCheck className="w-4 h-4 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-slate-900 dark:text-white">
+                    {lang === 'lo' ? step.labelLo : step.labelEn}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    {step.id} · {lang === 'lo' ? step.labelEn : step.labelLo}
+                  </div>
+                </div>
+              </div>
+              <span className="font-mono text-[11px] font-semibold text-amber-700 dark:text-amber-400 shrink-0">
+                [ ] PENDING
+              </span>
+            </div>
+          ))}
+        </div>
+      </SectionCard>
+
+      {/* V2.2 Verification Matrix */}
+      <SectionCard
+        title={lang === 'lo' ? 'ຕາຕະລາງຜົນກວດສອບຄວາມປອດໄພ V2.2' : 'V2.2 Security Hardening & Infrastructure Matrix'}
         action={
           <div className="inline-flex items-center p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg">
-            {(['ALL', 'PASS', 'PARTIAL'] as const).map((tab) => (
+            {(['ALL', 'PASS', 'PARTIAL', 'BLOCKED'] as const).map((tab) => (
               <button
                 key={tab}
                 type="button"

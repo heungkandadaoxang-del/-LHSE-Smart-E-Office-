@@ -1,10 +1,10 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { ShieldCheck, UserPlus, X } from 'lucide-react';
+import { KeyRound, LogOut, ShieldCheck, UserPlus, X } from 'lucide-react';
 import { Language } from '../../phase0/blueprintData';
 import { ROLE_DEFINITIONS, RoleCode } from '../../phase0/policyEngine';
 import { DepartmentRecord, OfficeRecord, UserAccountRecord } from '../../phase1/types';
 import { EnterpriseApi } from '../../services/apiClient';
-import { alertError, alertSuccess } from '../../services/alertService';
+import { alertError, alertSuccess, confirmAction } from '../../services/alertService';
 
 interface IamPageProps {
   lang: Language;
@@ -61,6 +61,60 @@ export function IamPage({ lang, currentUserId, offices, departments, api, onRefr
       await alertSuccess('ປັບປຸງສິດຜູ້ໃຊ້ສຳເລັດ', 'User RBAC role & status updated', lang);
     } catch (err) {
       await alertError(err instanceof Error ? err.message : 'Unable to update user role', lang);
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const handleAdminResetMfa = async (user: UserAccountRecord) => {
+    const ok = await confirmAction({
+      titleLo: `ຣີເຊັດ MFA ຂອງ ${user.displayName}?`,
+      titleEn: `Reset MFA for ${user.displayName}?`,
+      textLo: 'ລະບົບຈະລຶບ TOTP Secret ເດີມ, ຖອນທຸກ Session ຂອງຜູ້ໃຊ້ນີ້ ແລະ ບັງຄັບໃຫ້ຕັ້ງຄ່າ MFA ໃໝ່.',
+      textEn: 'This clears the enrolled TOTP secret, revokes all active sessions, and requires re-enrollment.',
+      confirmLo: 'ຢືນຢັນຣີເຊັດ MFA',
+      confirmEn: 'Confirm MFA Reset',
+      lang,
+      destructive: true,
+    });
+    if (!ok) return;
+    setSavingId(user.id);
+    try {
+      await api.adminResetUserMfa(user.id, 'Administrative MFA reset from IAM Governance console');
+      await loadUsers();
+      await onRefresh();
+      await alertSuccess('ຣີເຊັດ MFA & ຖອນ Session ສຳເລັດ', 'User MFA reset and sessions revoked', lang);
+    } catch (err) {
+      await alertError(err instanceof Error ? err.message : 'Unable to reset user MFA', lang);
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const handleAdminRevokeSessions = async (user: UserAccountRecord) => {
+    const ok = await confirmAction({
+      titleLo: `ຖອນທຸກ Session ຂອງ ${user.displayName}?`,
+      titleEn: `Revoke all sessions for ${user.displayName}?`,
+      textLo: 'ຜູ້ໃຊ້ຈະຖືກອອກຈາກລະບົບທຸກອຸປະກອນທັນທີ.',
+      textEn: 'The user will be signed out of all active devices immediately.',
+      confirmLo: 'ຖອນທຸກ Session',
+      confirmEn: 'Revoke All Sessions',
+      lang,
+      destructive: true,
+    });
+    if (!ok) return;
+    setSavingId(user.id);
+    try {
+      const res = await api.adminRevokeUserSessions(user.id);
+      await loadUsers();
+      await onRefresh();
+      await alertSuccess(
+        `ຖອນທຸກ Session ສຳເລັດ (${res.revokedCount})`,
+        `Revoked ${res.revokedCount} active session(s)`,
+        lang,
+      );
+    } catch (err) {
+      await alertError(err instanceof Error ? err.message : 'Unable to revoke user sessions', lang);
     } finally {
       setSavingId(null);
     }
@@ -143,7 +197,8 @@ export function IamPage({ lang, currentUserId, offices, departments, api, onRefr
                   <th className="px-3 py-3 text-left font-medium">{lang === 'lo' ? 'ພະແນກ' : 'Department'}</th>
                   <th className="px-3 py-3 text-left font-medium">{lang === 'lo' ? 'ຫ້ອງການ' : 'Office'}</th>
                   <th className="px-3 py-3 text-left font-medium">{lang === 'lo' ? 'ສະຖານະບັນຊີ' : 'Status'}</th>
-                  <th className="px-3 py-3 text-left font-medium whitespace-nowrap">MFA (TOTP)</th>
+                  <th className="px-3 py-3 text-left font-medium whitespace-nowrap">MFA State</th>
+                  <th className="px-3 py-3 text-right font-medium whitespace-nowrap">{lang === 'lo' ? 'ຄວາມປອດໄພ' : 'Security Actions'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -254,13 +309,39 @@ export function IamPage({ lang, currentUserId, offices, departments, api, onRefr
                       <td className="px-3 py-3 font-mono text-xs whitespace-nowrap">
                         <span
                           className={
-                            u.mfaEnabled || u.mfaVerified
+                            u.mfaState === 'ENROLLED' || u.mfaEnabled
                               ? 'text-[#16A34A] dark:text-emerald-400 font-semibold'
-                              : 'text-[#D97706] dark:text-amber-400'
+                              : u.mfaState === 'RESET_PENDING'
+                                ? 'text-[#DC2626] dark:text-red-400 font-semibold'
+                                : 'text-[#D97706] dark:text-amber-400'
                           }
                         >
-                          {u.mfaEnabled || u.mfaVerified ? 'TOTP ACTIVE' : 'PENDING'}
+                          {u.mfaState ?? (u.mfaEnabled ? 'ENROLLED' : 'NOT_ENROLLED')}
                         </span>
+                      </td>
+                      <td className="px-3 py-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isDisabled}
+                            onClick={() => handleAdminResetMfa(u)}
+                            title={isSelf ? 'Blocked on self (SOD-01)' : 'Admin Reset MFA & Revoke Sessions'}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+                          >
+                            <KeyRound className="w-3 h-3" />
+                            <span>{lang === 'lo' ? 'ຣີເຊັດ MFA' : 'Reset MFA'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isDisabled}
+                            onClick={() => handleAdminRevokeSessions(u)}
+                            title={isSelf ? 'Use Logout All in MFA Modal' : 'Force Revoke All Sessions'}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-red-200 dark:border-red-900 text-[#DC2626] dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-40"
+                          >
+                            <LogOut className="w-3 h-3" />
+                            <span>{lang === 'lo' ? 'ຖອນ Session' : 'Revoke'}</span>
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
