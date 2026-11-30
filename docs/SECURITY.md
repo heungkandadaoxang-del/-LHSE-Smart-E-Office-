@@ -1,45 +1,77 @@
-# LHSE Smart E-Office Enterprise — Security Architecture (V2.2)
+# LHSE Smart E-Office Enterprise — Security Architecture (V3.1)
 
-- **Version:** V2.2 Final Security Hardening
+- **Version:** V3.1 Super Security Hardening & Phase 3 Final UAT Gate
 - **Last Updated:** 2026-11-30
-- **Baseline Reviewed Commit:** `b18f4acda8e32b590cd0b82711b0d97d17beca28`
+- **Baseline Reviewed Commit:** `29e6e3ec4b351be088e2c648d857eee4edb67339`
+- **Compliance Statement:** Controls below reflect actual implemented and tested engineering safeguards. External infrastructure prerequisites not provisioned in the preview runtime are explicitly marked `BLOCKED`. No formal OWASP ASVS, ISO 27001, or penetration-test certification is claimed.
 
-## 1. Authentication & Firebase Token Revocation
-- **Server-side verification (`src/lib/firebase-admin.ts`):** Every protected `/api/*` request verifies the Firebase ID Token signature, `aud`, `iss`, `sub`, `exp`, `iat`, and `email_verified === true`.
-- **Fail-Closed Revocation in Production:** Calls `adminAuth.verifyIdToken(token, true)` directly without any permanent capability-downgrade cache. When `NODE_ENV === 'production'` (or `FIREBASE_STRICT_REVOCATION=true`), any IAM/ADC failure returns **`503 AUTH_PROVIDER_UNAVAILABLE`** with an `X-Correlation-Id` rather than silently downgrading revocation enforcement.
-- **No Hardcoded Personal Owner:** Account bootstrap uses `process.env.BOOTSTRAP_OWNER_EMAIL` exclusively. First-user auto-promotion and unauthorized self-registration remain permanently disabled (`403 UNAUTHORIZED_USER_REGISTRATION_DISABLED`).
-- **Strict Error Classification:**
-  - `401`: Missing, malformed, expired, invalid, or revoked Bearer token / revoked session.
-  - `403`: Authenticated identity lacks account pre-registration, account is `INACTIVE`, CSRF origin rejected, RBAC/ABAC/SoD denied, or MFA/step-up required.
-  - `429`: Rate limit or persistent MFA brute-force lockout active (`Retry-After` header included).
-  - `503`: PostgreSQL Cloud SQL (`DATABASE_UNAVAILABLE`) or identity provider (`AUTH_PROVIDER_UNAVAILABLE`) outage.
+---
 
-## 2. Multi-Instance Persistent Sessions (`user_sessions`)
-- Every authenticated login binds to a PostgreSQL `user_sessions` row tracking `user_id`, `firebase_uid`, `device_label`, `ip_address`, `expires_at`, `last_activity_at`, `mfa_verified_at`, `step_up_verified_at`, `revoked_at`, and `status`.
-- Supported operations: `GET /api/auth/sessions`, `POST /api/auth/logout`, `POST /api/auth/logout-all` (also triggers Firebase `revokeRefreshTokens` when credentials permit), `POST /api/auth/sessions/:id/revoke`, `POST /api/auth/sessions/rotate`, and admin `POST /api/users/:id/revoke-sessions`.
-- **Zero `localStorage` Secrets:** Firebase Auth uses session/in-memory persistence, and `X-LHSE-Session-Id` is held strictly in JavaScript module memory (`src/services/apiClient.ts`).
+## 1. Authentication, Firebase Token Revocation & Sessions
+- **Server-side verification (`src/lib/firebase-admin.ts`):** Every protected `/api/*` route verifies Firebase ID token signature, `aud`, `iss`, `sub`, `exp`, `iat`, and `email_verified === true`.
+- **Fail-Closed Revocation in Production:** Calls `adminAuth.verifyIdToken(token, true)` without permanent downgrade caching. In production (`APP_ENV=production` / `NODE_ENV=production` or `FIREBASE_STRICT_REVOCATION=true`), IAM/ADC lookup failures fail closed with `503 AUTH_PROVIDER_UNAVAILABLE` and `X-Correlation-Id`.
+- **No Auto-Promotion & No Unauthorized Self-Registration:** Bootstrap uses `process.env.BOOTSTRAP_OWNER_EMAIL` only. Unauthorized Google accounts receive `403 UNAUTHORIZED_USER_REGISTRATION_DISABLED`. Last active Executive/Admin lockout prevention is enforced.
+- **Persistent PostgreSQL Sessions (`user_sessions`):** Supports `GET /api/auth/sessions`, `POST /api/auth/logout`, `POST /api/auth/logout-all`, `POST /api/auth/sessions/:id/revoke`, `POST /api/auth/sessions/rotate`, and admin session revocation. Session tokens/IDs (`X-LHSE-Session-Id`) are held strictly in JS memory (zero `localStorage` secrets).
 
-## 3. Session-Bound TOTP MFA & AES-256-GCM Envelope Encryption
-- **Envelope Encryption (`src/lib/cryptoEnvelope.ts`):** TOTP secrets are never stored in plaintext. Each secret is encrypted with a unique 256-bit random DEK via AES-256-GCM bound to user identity via AAD (`mfa:<userId>`), and the DEK is wrapped by external `MFA_ENCRYPTION_KEY`. Production fails closed if `MFA_ENCRYPTION_KEY` is missing.
-- **100% Local QR Code Rendering:** Enrollment QR codes are generated locally in the browser using the `qrcode` library (`QRCode.toDataURL`) — secrets are never transmitted to any third-party QR service.
-- **5-State Enrollment Lifecycle:** `NOT_ENROLLED | PENDING_ENROLLMENT | ENROLLED | RESET_PENDING | DISABLED`. Pending enrollment secrets are stored in `mfa_pending_secret_encrypted` and promoted only after a valid 6-digit TOTP verification. Rotating an active secret requires recent authentication (15 min) AND valid current TOTP or active step-up MFA.
-- **Session-Bound Verification & 15-Min Step-Up:** MFA verification updates `user_sessions.mfa_verified_at` and `user_sessions.step_up_verified_at` — verifying on Browser A never unlocks Browser B. Sensitive IAM, organization settings, and classification downgrade routes require fresh 15-minute step-up verification (`requireStepUpMfa`).
-- **Atomic Replay Prevention & Persistent Brute-Force Lockout:** `users.mfa_last_accepted_step` prevents TOTP code reuse across instances. `security_rate_limits` enforces 5 failed attempts per 5 minutes -> escalating 60s / 300s / 900s cooldowns, writes `security_events`, and notifies administrators.
+---
 
-## 4. Secure Document Vault Pipeline
-- **Real Binary Upload (`multer` memory buffer):** Accepts `.pdf`, `.png`, `.jpg`, `.jpeg`, `.docx`, `.xlsx`, `.txt`, `.csv` up to 10 MB (`VAULT_MAX_FILE_BYTES`).
-- **Magic-Byte & Active Content Inspection (`src/lib/vaultStorage.ts`):** Never trusts client MIME types or sizes. Rejects zero-byte, oversized, mismatched extension/magic-byte spoofs, Windows PE (`MZ`), Linux ELF, Mach-O, shebang scripts, HTML/SVG active content, and EICAR antivirus test strings.
-- **Raw-Byte Integrity & Private Encrypted Storage:** Computes SHA-256 over the authentic uploaded byte buffer and encrypts blobs with AES-256-GCM inside `.private-vault/` (never exposed via static file middleware).
-- **Short-Lived Signed Downloads & Access Auditing:** Issues 60-second HMAC-SHA256 tokens bound to `(docId, versionNumber, userId, sessionId, disposition)`, verifies document quarantine status and active session on download, and records every event in `vault_document_versions` and `vault_document_access_logs`.
+## 2. Session-Bound TOTP MFA & 15-Minute Step-Up
+- **5-State Enrollment Machine:** `NOT_ENROLLED | PENDING_ENROLLMENT | ENROLLED | RESET_PENDING | DISABLED` with 100% local QR generation (`qrcode` library — zero third-party QR URLs) and scrypt-hashed one-time recovery codes.
+- **Session Isolation:** MFA status is recorded per `user_sessions` row (`mfa_verified_at`, `step_up_verified_at`). Verifying MFA in Browser A never authenticates Browser B.
+- **15-Min Step-Up MFA (`requireStepUpMfa`):** Mandatory on IAM administration, system settings, document classification downgrades, HR private profile reveal, ZKTeco agent create/rotate/revoke, and payroll `APPROVED` / `FINALIZED` / `PAID` transitions.
+- **Replay & Brute-Force Protection:** Atomic `users.mfa_last_accepted_step` blocks TOTP code reuse; PostgreSQL `security_rate_limits` enforces 5 failures / 5 min → 60s / 300s / 900s escalating lockouts + `security_events` + admin alerting.
 
-## 5. Audit Trail Integrity & HTTP Security Headers
-- **Tamper-Evident Audit Hash Chain:** `writeAuditLog` acquires a PostgreSQL transaction advisory lock (`pg_advisory_xact_lock`) to serialize concurrent SHA-256 hash-chain appends and redacts secret keys/tokens from metadata before persistence.
-- **Tamper-Evident vs. True Immutability Distinction:** The application-level SHA-256 hash chain makes post-hoc modification **tamper-evident** (`GET /api/audit-logs/verify`). True **storage immutability** in production additionally requires provisioning a dedicated non-owner PostgreSQL role with `REVOKE UPDATE, DELETE ON audit_logs` and exporting immutable audit logs to WORM/Cloud Logging storage.
-- **Production Headers:** Sets Firebase-compatible `Content-Security-Policy` with `frame-ancestors`, `Strict-Transport-Security` (HTTPS prod), `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, `Cross-Origin-Opener-Policy: same-origin-allow-popups`, `Cache-Control: no-store, private` on API responses, and `X-Correlation-Id`.
+---
 
-## 6. Explicit Remaining Production GCP Prerequisites (`BLOCKED` in Sandbox)
-1. **GCS Private Bucket (`GCS_VAULT_BUCKET`):** Provision private Google Cloud Storage bucket with Uniform Bucket-Level Access and service-account Workload Identity.
-2. **External Antivirus Engine (`MALWARE_SCANNER_ENDPOINT`):** Deploy ClamAV / managed AV scanning worker to complement active static magic-byte & EICAR screening.
-3. **Google Cloud KMS (`GCP_KMS_KEY_RESOURCE` & `MFA_ENCRYPTION_KEY`):** Supply externally managed 32-byte KEK via Secret Manager / Cloud KMS before enabling `NODE_ENV=production`.
-4. **PostgreSQL Append-Only Audit Role:** Provision non-owner runtime DB credentials that lack `UPDATE`/`DELETE` privileges on `audit_logs` and `security_events`.
-5. **Production Environment Variables:** Set `TRUSTED_ORIGINS`, `BOOTSTRAP_OWNER_EMAIL` (only during initial bootstrap), and `FIREBASE_STRICT_REVOCATION=true`.
+## 3. Five-Domain Key Separation & Cloud KMS Call-Site Integration
+- **Domain Key Isolation (`src/lib/cryptoEnvelope.ts`):** Five independent cryptographic domains (`SESSION_SIGNING_KEY`, `MFA_ENCRYPTION_KEY`, `AUDIT_CHECKPOINT_SIGNING_KEY`, `VAULT_DOWNLOAD_TOKEN_SECRET`, `PRIVATE_PROFILE_ENCRYPTION_KEY`).
+- **Cloud KMS Envelope Encryption (`v31:kms-aes256gcm` & `LHSE31` Binary):** Per-record 256-bit DEKs are generated locally and wrapped via Google Cloud KMS (`KMS_KEY_RESOURCE_NAME`) when configured, with strict Additional Authenticated Data (AAD) binding.
+- **All 3 Call-Sites Wired in V3.1:**
+  1. **MFA TOTP Secrets** (`src/db/repository.ts` — AAD `mfa:<userId>`)
+  2. **Employee Private Profiles** (`src/db/hrmRepository.ts` — AAD `private-profile:<orgId>:<employeeId>`)
+  3. **Document Vault Encrypted Blobs** (`src/lib/vaultStorage.ts` — AAD `vault:<orgId>:<docId>:v<version>`)
+- **Live Connectivity & Round-Trip Verification:** `verifyKmsConnectivity()` checks key metadata AND performs a live encrypt/decrypt DEK round-trip with AAD verification, reporting `VERIFIED`, `CONNECTED`, `BLOCKED`, or `FAILED` truthfully to `GET /api/security/status`.
+
+---
+
+## 4. Secure Document Vault, GCS & Antivirus Pipeline
+- **Real Binary Upload & Static Inspection:** Accepts allowed office/image extensions up to `VAULT_MAX_FILE_BYTES`; verifies magic bytes vs extension, rejects PE/ELF/Mach-O/shebang/HTML/SVG/EICAR active payloads, computes raw-byte SHA-256 checksums.
+- **External Adapters (Fail-Closed in Production):**
+  - `GcsVaultStorageAdapter` (`VAULT_STORAGE_BACKEND=gcs`, private bucket with UBLA + PAP).
+  - `ClamAvTcpScanner` & `HttpAntivirusScanner` (`ANTIVIRUS_MODE=clamav_tcp|http`) quarantining infected or unscannable blobs.
+- **60-Second Session-Bound Signed Downloads:** HMAC-SHA256 tokens bound to `(docId, versionNumber, userId, sessionId, disposition)`, audited in `vault_document_access_logs`.
+
+---
+
+## 5. Office-Scoped ZKTeco K50 Collector Agent Security (V3.1)
+- **Zero Public Port 4370 Exposure:** ZKTeco K50 devices remain on private office LANs (`VTE-HQ`, `HSA-OFFICE`). Only outbound HTTPS pushes from office-local collectors (`scripts/zkteco-local-agent.ts`) reach `POST /api/hrm/attendance/agent-push`.
+- **Canonical Raw-Body HMAC-SHA256 (`src/lib/zktecoAgentAuth.ts`):** Signs `POST\n/api/hrm/attendance/agent-push\n<timestamp>\n<nonce>\n<sha256_hex(req.rawBody)>` using per-agent secrets stored encrypted in `zkteco_agents` (legacy org-wide `ZKTECO_AGENT_SHARED_SECRET` deprecated).
+- **Persistent Replay Lock & Scope Enforcement:** Atomic `zkteco_agent_nonces` unique `(agent_id, nonce)` rejects replays (`409 AGENT_REPLAY_DETECTED`); enforces `±300s` clock skew, HTTPS in production, batch size limit (`ZKTECO_AGENT_MAX_BATCH_SIZE`), per-office & allowed-device isolation (`403`), key rotation with configurable grace window, immediate revocation, and AES-256-GCM encrypted offline disk spool with ack-only pruning.
+- **Zero Biometric Templates:** Biometric templates never leave the K50 device.
+
+---
+
+## 6. HRM / Payroll Authorization, IT Admin Isolation & Feature Gates
+- **Server-Side Feature Gates (`src/lib/featureGates.ts`):** In `APP_ENV=production`, `/api/hrm/*`, payroll, and ZKTeco agent routes fail closed (`503 FEATURE_GATE_LOCKED`) unless the module flag AND `PHASE2_UAT_APPROVED=true` AND `PHASE3_UAT_APPROVED=true` are enabled.
+- **IT Admin (`SUPER_ADMIN`) Privacy Isolation:** Explicitly denied access to HR private profiles, salaries, payroll runs, employee payslips, and HR/payroll reports (`SOD-02`).
+- **Attendance Infrastructure Isolation:** `EMPLOYEE` and `DEPT_MANAGER` cannot view or modify ZKTeco device metadata, mappings, batches, or collector agents.
+- **Private Profile & Report Auditing:** Every private profile read/reveal (`PRIVATE_PROFILE_READ`, `PRIVATE_PROFILE_REVEAL`) and report export (`HRM_REPORT_EXPORT`) writes an audit log entry.
+- **CSV/Excel Formula Injection Prevention:** Neutralizes leading `=`, `+`, `-`, `@`, `\t`, and `\r` characters across all tabular exports.
+
+---
+
+## 7. Tamper-Evident Audit Trail & Database Role Separation
+- **Serialized SHA-256 Hash Chain & Signed Checkpoints:** `writeAuditLog` uses `pg_advisory_xact_lock`, redacts secrets, and supports signed `audit_integrity_checkpoints`.
+- **Hardened Audit DB Role Provisioning (`migrations/0003_audit_roles_provision.sql`):** Contains zero literal placeholder passwords (`NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT`), documents Cloud SQL IAM / Secret Manager activation, and attaches append-only triggers across `audit_logs`, `security_events`, and `audit_integrity_checkpoints`.
+- **Live Role Privilege Audit (`inspectAuditDbRoleSeparation`):** Inspects `pg_roles` (`rolsuper`), table ownership, direct `UPDATE`/`DELETE`/`TRUNCATE` privileges, and inherited roles via `pg_auth_members`. In sandbox preview (`ai_studio_admin`), truthfully reports `BLOCKED`.
+
+---
+
+## 8. Remaining Production Prerequisites (`BLOCKED` in Preview)
+See `/docs/PRODUCTION_INFRASTRUCTURE_CHECKLIST.md` for step-by-step GCP provisioning of:
+1. Private GCS bucket (UBLA + PAP)
+2. External ClamAV / HTTP Antivirus engine
+3. Google Cloud KMS key + Secret Manager 5-domain keys
+4. Cloud SQL non-owner `lhse_app_runtime` role via `0003_audit_roles_provision.sql`
+5. Physical ZKTeco K50 collector deployment at `VTE-HQ` & `HSA-OFFICE`
+6. Owner Phase 2 & Phase 3 Final UAT sign-off before flipping production feature gates

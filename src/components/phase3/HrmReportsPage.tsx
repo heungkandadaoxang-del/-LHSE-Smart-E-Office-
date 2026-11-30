@@ -39,14 +39,14 @@ const REPORT_CATALOG: Array<{ code: HrmReportCode; group: string; lo: string; en
 
 function escapeCsvCell(val: unknown): string {
   const raw = String(val ?? '');
-  // Neutralize spreadsheet formula injection (=, +, -, @)
-  const safe = /^[=+\-@]/.test(raw) ? `'${raw}` : raw;
+  // Neutralize spreadsheet formula injection (=, +, -, @, leading tab/CR)
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
 function escapeXml(val: unknown): string {
   const raw = String(val ?? '');
-  const safe = /^[=+\-@]/.test(raw) ? `'${raw}` : raw;
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
   return safe
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')

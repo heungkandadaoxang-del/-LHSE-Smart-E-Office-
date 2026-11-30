@@ -1,10 +1,10 @@
-import crypto from 'crypto';
 import express, { Request, Response } from 'express';
 import { z } from 'zod';
 import { AuthRequest, requireAuth, requireRoles, requireStepUpMfa } from '../middleware/auth.ts';
-import { getEmployeeById, getPrimaryOrganization } from '../db/repository.ts';
+import { getEmployeeById, writeAuditLog, writeSecurityEvent } from '../db/repository.ts';
 import {
   adjustDailyAttendance,
+  consumeZktecoAgentNonce,
   createAndCalculatePayrollRun,
   createAttendanceDevice,
   createBusinessTripRequest,
@@ -32,6 +32,7 @@ import {
   deletePosition,
   findLinkedEmployeeIdByEmail,
   generateHrmReport,
+  getAttendanceDeviceById,
   getBusinessTripRequestById,
   getEmployeePrivateProfileForActor,
   getHrmDashboardData,
@@ -66,6 +67,11 @@ import {
   listTrainingPrograms,
   listTrainingRecords,
   listWelfareRequests,
+  listZktecoAgents,
+  loadZktecoAgentForVerification,
+  registerZktecoAgent,
+  revokeZktecoAgent,
+  rotateZktecoAgentCredential,
   transitionPayrollRunStatus,
   updatePerformanceEvaluation,
   upsertDeviceMapping,
@@ -74,19 +80,42 @@ import {
 import {
   canAccessHrmReport,
   canApproveHrmRequest,
+  canManageAttendanceInfrastructure,
   canMutateEmployeePrivateProfile,
+  canReadAttendanceInfrastructure,
   canReadEmployeePrivateProfile,
   HrmActorContext,
   isSensitiveCompensationAuthorized,
 } from '../phase3/hrmPolicy.ts';
+import {
+  evaluateFeatureGate,
+  requireFeatureGate,
+  resolveAppEnvironment,
+} from '../lib/featureGates.ts';
+import {
+  DEFAULT_AGENT_MAX_BATCH_SIZE,
+  DEFAULT_AGENT_MAX_SKEW_SECONDS,
+  validateAgentPushScope,
+  verifyAgentRequestSignature,
+} from '../lib/zktecoAgentAuth.ts';
+import { createRateLimiter } from '../phase1/securityPolicy.ts';
 import { HrmReportCode, PayrollRunStatus } from '../phase3/types.ts';
 import { RoleCode } from '../phase0/policyEngine.ts';
 
 export const hrmRouter = express.Router();
 
+// Server-side Phase 3 HRM feature gate (fails closed in APP_ENV=production until UAT approved)
+hrmRouter.use(requireFeatureGate('hrm'));
+
 const HR_ADMIN_ROLES: RoleCode[] = ['EXECUTIVE_MD', 'HR_MANAGER', 'HR_OFFICER'];
 const COMPENSATION_READ_ROLES: RoleCode[] = ['EXECUTIVE_MD', 'HR_MANAGER', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'PAYROLL_OFFICER', 'INTERNAL_AUDITOR'];
 const COMPENSATION_MUTATE_ROLES: RoleCode[] = ['EXECUTIVE_MD', 'HR_MANAGER', 'FINANCE_MANAGER'];
+const zktecoAgentPushLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 60 });
+const uuidParamSchema = z.string().uuid();
+
+interface RawBodyRequest extends Request {
+  rawBody?: Buffer;
+}
 
 async function buildHrmActor(req: AuthRequest): Promise<HrmActorContext> {
   const u = req.dbUser!;
@@ -119,7 +148,13 @@ function handleHrmError(res: Response, error: unknown, fallback: string) {
   if (code === 'NOT_FOUND') {
     return res.status(404).json({ code, error: msg, correlationId });
   }
-  if (code === 'WORKFLOW_VERSION_CONFLICT' || code === 'DB_UNIQUE_VIOLATION') {
+  if (
+    code === 'WORKFLOW_VERSION_CONFLICT' ||
+    code === 'DB_UNIQUE_VIOLATION' ||
+    code === 'PAYROLL_DUPLICATE_RUN' ||
+    code === 'PAYROLL_PERIOD_LOCKED' ||
+    code === 'AGENT_REPLAY_DETECTED'
+  ) {
     return res.status(409).json({ code, error: msg, correlationId });
   }
   if (
@@ -131,6 +166,7 @@ function handleHrmError(res: Response, error: unknown, fallback: string) {
       'LEAVE_OVERLAP_DETECTED',
       'INSUFFICIENT_LEAVE_BALANCE',
       'INVALID_PAYROLL_TRANSITION',
+      'PAYROLL_POLICY_INVALID',
     ].includes(code)
   ) {
     return res.status(400).json({ code, error: msg, correlationId });
@@ -155,9 +191,10 @@ hrmRouter.get('/dashboard', requireAuth, async (req: AuthRequest, res) => {
 // POSITIONS, CONTRACTS & PRIVATE PROFILES
 // ============================================================================
 
-hrmRouter.get('/positions', requireAuth, async (_req: AuthRequest, res) => {
+hrmRouter.get('/positions', requireAuth, async (req: AuthRequest, res) => {
   try {
-    return res.json(await listPositions());
+    const actor = await buildHrmActor(req);
+    return res.json(await listPositions(actor));
   } catch (error) {
     return handleHrmError(res, error, 'Failed to list positions');
   }
@@ -229,6 +266,9 @@ hrmRouter.post('/contracts', requireAuth, requireRoles(HR_ADMIN_ROLES), async (r
 });
 
 hrmRouter.get('/employees/:id/private-profile', requireAuth, async (req: AuthRequest, res) => {
+  if (!uuidParamSchema.safeParse(req.params.id).success) {
+    return res.status(400).json({ code: 'INVALID_UUID', error: 'Invalid employee identifier.' });
+  }
   try {
     const emp = await getEmployeeById(req.params.id);
     if (!emp) return res.status(404).json({ error: 'Employee not found' });
@@ -239,6 +279,21 @@ hrmRouter.get('/employees/:id/private-profile', requireAuth, async (req: AuthReq
     }
     const reveal = req.query.reveal === '1' && actor.stepUpVerified && isSensitiveCompensationAuthorized(actor.roleCode);
     const profile = await getEmployeePrivateProfileForActor(emp.id, reveal);
+    await writeAuditLog({
+      organizationId: actor.organizationId,
+      officeId: emp.officeId,
+      departmentId: emp.departmentId,
+      actorUserId: actor.id,
+      actorEmail: actor.email,
+      actorRole: actor.roleCode,
+      module: 'HRM_PRIVATE_PROFILE',
+      action: reveal ? 'PRIVATE_PROFILE_REVEAL' : 'PRIVATE_PROFILE_READ',
+      entityType: 'employee_private_profiles',
+      entityId: emp.id,
+      summaryLo: `ເຂົ້າເບິ່ງຂໍ້ມູນສ່ວນຕົວພະນັກງານ ${emp.employeeCode} (${reveal ? 'REVEAL' : 'MASKED'})`,
+      summaryEn: `Accessed private profile for employee ${emp.employeeCode} (${reveal ? 'UNMASKED_STEP_UP' : 'MASKED'})`,
+      metadataJson: { reveal, correlationId: req.correlationId },
+    });
     return res.json(profile ?? { employeeId: emp.id, empty: true });
   } catch (error) {
     return handleHrmError(res, error, 'Failed to load private employee profile');
@@ -280,12 +335,15 @@ hrmRouter.put('/employees/:id/private-profile', requireAuth, async (req: AuthReq
 });
 
 // ============================================================================
-// ATTENDANCE, ZKTECO K50 DEVICES, SHIFTS & HOLIDAYS
+// ATTENDANCE, ZKTECO K50 DEVICES, OFFICE-SCOPED AGENTS, SHIFTS & HOLIDAYS
 // ============================================================================
 
-hrmRouter.get('/attendance/devices', requireAuth, async (_req: AuthRequest, res) => {
+hrmRouter.get('/attendance/devices', requireAuth, async (req: AuthRequest, res) => {
   try {
-    return res.json(await listAttendanceDevices());
+    const actor = await buildHrmActor(req);
+    const authz = canReadAttendanceInfrastructure(actor);
+    if (!authz.allowed) return res.status(403).json({ code: authz.code, error: authz.reason });
+    return res.json(await listAttendanceDevices(actor));
   } catch (error) {
     return handleHrmError(res, error, 'Failed to list attendance devices');
   }
@@ -308,15 +366,20 @@ hrmRouter.post('/attendance/devices', requireAuth, requireRoles([...HR_ADMIN_ROL
   if (!parsed.success) return res.status(400).json({ error: 'Invalid attendance device payload' });
   try {
     const actor = await buildHrmActor(req);
+    const authz = canManageAttendanceInfrastructure(actor);
+    if (!authz.allowed) return res.status(403).json({ code: authz.code, error: authz.reason });
     return res.status(201).json(await createAttendanceDevice(actor, parsed.data));
   } catch (error) {
     return handleHrmError(res, error, 'Failed to register attendance device');
   }
 });
 
-hrmRouter.get('/attendance/device-mappings', requireAuth, async (_req: AuthRequest, res) => {
+hrmRouter.get('/attendance/device-mappings', requireAuth, async (req: AuthRequest, res) => {
   try {
-    return res.json(await listDeviceMappings());
+    const actor = await buildHrmActor(req);
+    const authz = canReadAttendanceInfrastructure(actor);
+    if (!authz.allowed) return res.status(403).json({ code: authz.code, error: authz.reason });
+    return res.json(await listDeviceMappings(actor));
   } catch (error) {
     return handleHrmError(res, error, 'Failed to list device mappings');
   }
@@ -338,6 +401,8 @@ hrmRouter.post(
     if (!parsed.success) return res.status(400).json({ error: 'Invalid mapping payload' });
     try {
       const actor = await buildHrmActor(req);
+      const authz = canManageAttendanceInfrastructure(actor);
+      if (!authz.allowed) return res.status(403).json({ code: authz.code, error: authz.reason });
       return res.status(201).json(await upsertDeviceMapping(actor, parsed.data));
     } catch (error) {
       return handleHrmError(res, error, 'Failed to save device mapping');
@@ -345,64 +410,272 @@ hrmRouter.post(
   },
 );
 
-hrmRouter.get('/attendance/batches', requireAuth, async (_req: AuthRequest, res) => {
+hrmRouter.get('/attendance/batches', requireAuth, async (req: AuthRequest, res) => {
   try {
-    return res.json(await listImportBatches());
+    const actor = await buildHrmActor(req);
+    const authz = canReadAttendanceInfrastructure(actor);
+    if (!authz.allowed) return res.status(403).json({ code: authz.code, error: authz.reason });
+    return res.json(await listImportBatches(actor));
   } catch (error) {
     return handleHrmError(res, error, 'Failed to list attendance import batches');
   }
 });
 
-// Office-Local ZKTeco K50 Collector Agent Push Endpoint (HMAC-SHA256 authenticated via ZKTECO_AGENT_SHARED_SECRET)
-hrmRouter.post('/attendance/agent-push', async (req: Request, res: Response) => {
-  const secret = (process.env.ZKTECO_AGENT_SHARED_SECRET || '').trim();
-  if (!secret || secret.length < 24) {
-    return res.status(503).json({
-      code: 'ZKTECO_AGENT_UNPROVISIONED',
-      error: 'ZKTeco collector agent shared secret (ZKTECO_AGENT_SHARED_SECRET) is not configured.',
-    });
-  }
-  const sigHeader = String(req.headers['x-lhse-agent-signature'] || '').trim();
-  const rawBody = JSON.stringify(req.body ?? {});
-  const expected = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
-  const sigBuf = Buffer.from(sigHeader, 'utf8');
-  const expBuf = Buffer.from(expected, 'utf8');
-  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-    return res.status(401).json({ code: 'INVALID_AGENT_SIGNATURE', error: 'Invalid ZKTeco agent HMAC signature.' });
-  }
-
-  const parsed = z
-    .object({
-      officeId: z.string().uuid(),
-      deviceId: z.string().uuid().optional(),
-      events: z.array(
-        z.object({
-          deviceCode: z.string().min(1),
-          deviceUserPin: z.string().min(1),
-          punchTimestampIso: z.string().min(10),
-          punchType: z.enum(['CHECK_IN', 'CHECK_OUT', 'BREAK_OUT', 'BREAK_IN', 'OT_IN', 'OT_OUT']).optional(),
-          verifyMethod: z.enum(['FINGERPRINT', 'FACE', 'CARD', 'PIN', 'WEB_PORTAL']).optional(),
-        }),
-      ),
-    })
-    .safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: 'Invalid ZKTeco agent payload' });
-
+// V3.1 Office-Scoped ZKTeco Collector Agent Credential Management (Step-Up MFA on mutations)
+hrmRouter.get('/attendance/agents', requireAuth, requireFeatureGate('zkteco_agent'), async (req: AuthRequest, res) => {
   try {
-    const org = await getPrimaryOrganization();
-    const batch = await ingestAttendanceBatch({
-      organizationId: org.id,
-      officeId: parsed.data.officeId,
-      deviceId: parsed.data.deviceId ?? null,
-      sourceType: 'ZKTECO_AGENT',
-      events: parsed.data.events,
-      actor: { id: null, email: 'zkteco-agent@lhse.la', roleCode: 'SYSTEM_AGENT' },
-    });
-    return res.status(201).json(batch);
+    const actor = await buildHrmActor(req);
+    const authz = canReadAttendanceInfrastructure(actor);
+    if (!authz.allowed) return res.status(403).json({ code: authz.code, error: authz.reason });
+    return res.json(await listZktecoAgents(actor));
   } catch (error) {
-    return handleHrmError(res, error, 'Failed to process ZKTeco agent push');
+    return handleHrmError(res, error, 'Failed to list ZKTeco collector agents');
   }
 });
+
+hrmRouter.post(
+  '/attendance/agents',
+  requireAuth,
+  requireFeatureGate('zkteco_agent'),
+  requireRoles(['EXECUTIVE_MD', 'HR_MANAGER', 'SUPER_ADMIN']),
+  requireStepUpMfa('registering an office-scoped ZKTeco collector agent'),
+  async (req: AuthRequest, res) => {
+    const parsed = z
+      .object({
+        officeId: z.string().uuid(),
+        agentCode: z.string().trim().min(3).max(60),
+        agentName: z.string().trim().min(3).max(160),
+        authorizedDeviceIds: z.array(z.string().uuid()).max(50).default([]),
+        allowedCidr: z.string().trim().max(120).optional(),
+        validityDays: z.coerce.number().int().min(7).max(365).default(180),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'Invalid ZKTeco agent registration payload', details: parsed.error.flatten() });
+    try {
+      const actor = await buildHrmActor(req);
+      const authz = canManageAttendanceInfrastructure(actor);
+      if (!authz.allowed) return res.status(403).json({ code: authz.code, error: authz.reason });
+      return res.status(201).json(await registerZktecoAgent(actor, parsed.data));
+    } catch (error) {
+      return handleHrmError(res, error, 'Failed to register ZKTeco collector agent');
+    }
+  },
+);
+
+hrmRouter.post(
+  '/attendance/agents/:id/rotate',
+  requireAuth,
+  requireFeatureGate('zkteco_agent'),
+  requireRoles(['EXECUTIVE_MD', 'HR_MANAGER', 'SUPER_ADMIN']),
+  requireStepUpMfa('rotating a ZKTeco collector agent credential'),
+  async (req: AuthRequest, res) => {
+    if (!uuidParamSchema.safeParse(req.params.id).success) {
+      return res.status(400).json({ code: 'INVALID_UUID', error: 'Invalid agent identifier.' });
+    }
+    const parsed = z.object({ graceHours: z.coerce.number().int().min(1).max(168).default(24) }).safeParse(req.body ?? {});
+    if (!parsed.success) return res.status(400).json({ error: 'Invalid rotation payload' });
+    try {
+      const actor = await buildHrmActor(req);
+      const authz = canManageAttendanceInfrastructure(actor);
+      if (!authz.allowed) return res.status(403).json({ code: authz.code, error: authz.reason });
+      return res.json(await rotateZktecoAgentCredential(actor, req.params.id, parsed.data.graceHours));
+    } catch (error) {
+      return handleHrmError(res, error, 'Failed to rotate ZKTeco agent credential');
+    }
+  },
+);
+
+hrmRouter.post(
+  '/attendance/agents/:id/revoke',
+  requireAuth,
+  requireFeatureGate('zkteco_agent'),
+  requireRoles(['EXECUTIVE_MD', 'HR_MANAGER', 'SUPER_ADMIN']),
+  requireStepUpMfa('revoking a ZKTeco collector agent'),
+  async (req: AuthRequest, res) => {
+    if (!uuidParamSchema.safeParse(req.params.id).success) {
+      return res.status(400).json({ code: 'INVALID_UUID', error: 'Invalid agent identifier.' });
+    }
+    const parsed = z.object({ reason: z.string().trim().min(5).max(300) }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'Revocation reason (>= 5 chars) is required.' });
+    try {
+      const actor = await buildHrmActor(req);
+      const authz = canManageAttendanceInfrastructure(actor);
+      if (!authz.allowed) return res.status(403).json({ code: authz.code, error: authz.reason });
+      return res.json(await revokeZktecoAgent(actor, req.params.id, parsed.data.reason));
+    } catch (error) {
+      return handleHrmError(res, error, 'Failed to revoke ZKTeco collector agent');
+    }
+  },
+);
+
+// V3.1 Office-Scoped ZKTeco K50 Collector Agent Push Endpoint
+// Canonical HMAC-SHA256 + Timestamp Skew + Persistent Nonce Replay Protection + Office/Device Isolation
+hrmRouter.post(
+  '/attendance/agent-push',
+  requireFeatureGate('zkteco_agent'),
+  async (req: RawBodyRequest, res: Response) => {
+    const agentIdHeader = String(req.headers['x-lhse-agent-id'] || '').trim();
+    const limitResult = zktecoAgentPushLimiter.consume(`${agentIdHeader || 'anon'}:${req.ip || 'unknown'}`);
+    if (!limitResult.allowed) {
+      res.setHeader('Retry-After', String(limitResult.retryAfterSeconds));
+      return res.status(429).json({
+        code: 'AGENT_RATE_LIMITED',
+        error: 'Too many attendance push requests from this agent.',
+      });
+    }
+
+    if (!agentIdHeader) {
+      return res.status(401).json({
+        code: 'AGENT_AUTH_HEADERS_MISSING',
+        error: 'Missing X-LHSE-Agent-Id and canonical agent authentication headers.',
+      });
+    }
+
+    try {
+      const agent = await loadZktecoAgentForVerification(agentIdHeader);
+      if (!agent) {
+        return res.status(401).json({
+          code: 'AGENT_UNKNOWN',
+          error: 'Unregistered or unknown ZKTeco collector agent identity.',
+        });
+      }
+
+      const maxSkew = Number(process.env.ZKTECO_AGENT_MAX_SKEW_SECONDS) || DEFAULT_AGENT_MAX_SKEW_SECONDS;
+      const maxBatchSize = Number(process.env.ZKTECO_AGENT_MAX_BATCH_SIZE) || DEFAULT_AGENT_MAX_BATCH_SIZE;
+      const isProd = resolveAppEnvironment() === 'production';
+      const isHttps = Boolean(req.secure || req.headers['x-forwarded-proto'] === 'https');
+      const rawBodyBuf = req.rawBody ?? Buffer.from(JSON.stringify(req.body ?? {}), 'utf8');
+      const normalizedPath = req.originalUrl.split('?')[0];
+
+      const sigResult = verifyAgentRequestSignature({
+        method: req.method,
+        path: normalizedPath,
+        headers: req.headers,
+        bodyBuffer: rawBodyBuf,
+        agent,
+        isProduction: isProd,
+        isHttps,
+        maxSkewSeconds: maxSkew,
+      });
+
+      if (!sigResult.allowed) {
+        await writeSecurityEvent({
+          organizationId: agent.organizationId,
+          eventType: 'ZKTECO_AGENT_AUTH_REJECTED',
+          severity: 'WARNING',
+          actorEmail: `agent:${agent.agentCode.toLowerCase()}@lhse.la`,
+          ipAddress: req.ip || 'unknown',
+          detailsJson: { agentCode: agent.agentCode, code: sigResult.code, reason: sigResult.reason },
+        }).catch(() => {});
+        return res.status(sigResult.statusCode).json({
+          code: sigResult.code,
+          error: sigResult.reason,
+        });
+      }
+
+      const parsed = z
+        .object({
+          officeId: z.string().uuid(),
+          deviceId: z.string().uuid().optional(),
+          events: z.array(
+            z.object({
+              deviceCode: z.string().min(1).max(60),
+              deviceUserPin: z.string().min(1).max(60),
+              punchTimestampIso: z.string().min(10).max(40),
+              punchType: z.enum(['CHECK_IN', 'CHECK_OUT', 'BREAK_OUT', 'BREAK_IN', 'OT_IN', 'OT_OUT']).optional(),
+              verifyMethod: z.enum(['FINGERPRINT', 'FACE', 'CARD', 'PIN', 'WEB_PORTAL']).optional(),
+            }),
+          ),
+        })
+        .safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Invalid ZKTeco agent payload' });
+      }
+
+      let deviceOfficeId: string | null = null;
+      if (parsed.data.deviceId) {
+        const device = await getAttendanceDeviceById(parsed.data.deviceId);
+        if (!device) {
+          return res.status(404).json({ code: 'NOT_FOUND', error: 'Target attendance device not found.' });
+        }
+        deviceOfficeId = device.officeId;
+      }
+
+      const scopeResult = validateAgentPushScope({
+        agent,
+        requestedOfficeId: parsed.data.officeId,
+        requestedDeviceId: parsed.data.deviceId ?? null,
+        deviceOfficeId,
+        eventCount: parsed.data.events.length,
+        maxBatchSize,
+      });
+
+      if (!scopeResult.allowed) {
+        await writeSecurityEvent({
+          organizationId: agent.organizationId,
+          eventType: 'ZKTECO_AGENT_SCOPE_REJECTED',
+          severity: 'HIGH',
+          actorEmail: `agent:${agent.agentCode.toLowerCase()}@lhse.la`,
+          ipAddress: req.ip || 'unknown',
+          detailsJson: {
+            agentCode: agent.agentCode,
+            code: scopeResult.code,
+            requestedOfficeId: parsed.data.officeId,
+            agentOfficeId: agent.officeId,
+            requestedDeviceId: parsed.data.deviceId ?? null,
+          },
+        }).catch(() => {});
+        return res.status(scopeResult.statusCode).json({
+          code: scopeResult.code,
+          error: scopeResult.reason,
+        });
+      }
+
+      const nonceCheck = await consumeZktecoAgentNonce({
+        organizationId: agent.organizationId,
+        agentId: agent.id,
+        nonce: sigResult.nonce!,
+        requestTimestampSec: sigResult.timestampSec!,
+        bodySha256: sigResult.bodySha256!,
+      });
+
+      if (!nonceCheck.accepted) {
+        await writeSecurityEvent({
+          organizationId: agent.organizationId,
+          eventType: 'ZKTECO_AGENT_REPLAY_BLOCKED',
+          severity: 'HIGH',
+          actorEmail: `agent:${agent.agentCode.toLowerCase()}@lhse.la`,
+          ipAddress: req.ip || 'unknown',
+          detailsJson: { agentCode: agent.agentCode, nonce: sigResult.nonce },
+        }).catch(() => {});
+        return res.status(409).json({
+          code: 'AGENT_REPLAY_DETECTED',
+          error: 'Replay detected: agent request nonce was already consumed.',
+        });
+      }
+
+      const batch = await ingestAttendanceBatch({
+        organizationId: agent.organizationId,
+        officeId: agent.officeId,
+        deviceId: parsed.data.deviceId ?? null,
+        sourceType: 'ZKTECO_AGENT',
+        events: parsed.data.events,
+        actor: {
+          id: null,
+          email: `agent:${agent.agentCode.toLowerCase()}@lhse.la`,
+          roleCode: 'SYSTEM_AGENT',
+        },
+      });
+      return res.status(201).json({
+        ...batch,
+        verifiedAgentCode: agent.agentCode,
+        verifiedKeyId: sigResult.matchedKeyId,
+      });
+    } catch (error) {
+      return handleHrmError(res, error, 'Failed to process ZKTeco agent push');
+    }
+  },
+);
 
 // Authorized HR CSV / Synthetic Staging Attendance Batch Ingestion
 hrmRouter.post('/attendance/import', requireAuth, requireRoles(HR_ADMIN_ROLES), async (req: AuthRequest, res) => {
@@ -662,8 +935,8 @@ hrmRouter.post('/leave/requests', requireAuth, async (req: AuthRequest, res) => 
     if (actor.roleCode === 'INTERNAL_AUDITOR') {
       return res.status(403).json({ code: 'DENY_SOD_AUDITOR_READ_ONLY', error: 'Internal Auditor is read-only.' });
     }
-    if (actor.roleCode === 'EMPLOYEE' && actor.linkedEmployeeId && actor.linkedEmployeeId !== parsed.data.employeeId) {
-      return res.status(403).json({ code: 'DENY_SELF_ONLY', error: 'Employees may only submit leave requests for themselves.' });
+    if (actor.roleCode === 'SUPER_ADMIN') {
+      return res.status(403).json({ code: 'DENY_SOD_SUPER_ADMIN_ISOLATION', error: 'IT Admin cannot submit operational HR leave requests.' });
     }
     return res.status(201).json(await createLeaveRequest(actor, parsed.data));
   } catch (error) {
@@ -733,6 +1006,9 @@ hrmRouter.post('/overtime/requests', requireAuth, async (req: AuthRequest, res) 
     if (actor.roleCode === 'INTERNAL_AUDITOR') {
       return res.status(403).json({ code: 'DENY_SOD_AUDITOR_READ_ONLY', error: 'Internal Auditor is read-only.' });
     }
+    if (actor.roleCode === 'SUPER_ADMIN') {
+      return res.status(403).json({ code: 'DENY_SOD_SUPER_ADMIN_ISOLATION', error: 'IT Admin cannot submit operational overtime requests.' });
+    }
     return res.status(201).json(await createOvertimeRequest(actor, parsed.data));
   } catch (error) {
     return handleHrmError(res, error, 'Failed to submit overtime request');
@@ -763,8 +1039,11 @@ hrmRouter.post('/overtime/requests/:id/decide', requireAuth, async (req: AuthReq
 });
 
 // ============================================================================
-// PAYROLL, SALARY STRUCTURES & PAYSLIPS (IT ADMIN EXPLICITLY BLOCKED)
+// PAYROLL, SALARY STRUCTURES & PAYSLIPS (IT ADMIN BLOCKED + PAYROLL FEATURE GATE)
 // ============================================================================
+
+hrmRouter.use('/payroll', requireFeatureGate('payroll'));
+hrmRouter.use('/payslips', requireFeatureGate('payroll'));
 
 hrmRouter.get(
   '/payroll/salary-structures',
@@ -1039,6 +1318,9 @@ hrmRouter.post('/performance/evaluations', requireAuth, async (req: AuthRequest,
     if (actor.roleCode === 'INTERNAL_AUDITOR') {
       return res.status(403).json({ code: 'DENY_SOD_AUDITOR_READ_ONLY', error: 'Internal Auditor is read-only.' });
     }
+    if (actor.roleCode === 'SUPER_ADMIN') {
+      return res.status(403).json({ code: 'DENY_SOD_SUPER_ADMIN_ISOLATION', error: 'IT Admin cannot create employee performance evaluations.' });
+    }
     return res.status(201).json(await createPerformanceEvaluation(actor, parsed.data));
   } catch (error) {
     return handleHrmError(res, error, 'Failed to create performance evaluation');
@@ -1157,6 +1439,9 @@ hrmRouter.post('/welfare', requireAuth, async (req: AuthRequest, res) => {
     if (actor.roleCode === 'INTERNAL_AUDITOR') {
       return res.status(403).json({ code: 'DENY_SOD_AUDITOR_READ_ONLY', error: 'Internal Auditor is read-only.' });
     }
+    if (actor.roleCode === 'SUPER_ADMIN') {
+      return res.status(403).json({ code: 'DENY_SOD_SUPER_ADMIN_ISOLATION', error: 'IT Admin cannot submit employee welfare requests.' });
+    }
     return res.status(201).json(await createWelfareRequest(actor, parsed.data));
   } catch (error) {
     return handleHrmError(res, error, 'Failed to submit welfare request');
@@ -1210,6 +1495,9 @@ hrmRouter.post('/business-trips', requireAuth, async (req: AuthRequest, res) => 
     const actor = await buildHrmActor(req);
     if (actor.roleCode === 'INTERNAL_AUDITOR') {
       return res.status(403).json({ code: 'DENY_SOD_AUDITOR_READ_ONLY', error: 'Internal Auditor is read-only.' });
+    }
+    if (actor.roleCode === 'SUPER_ADMIN') {
+      return res.status(403).json({ code: 'DENY_SOD_SUPER_ADMIN_ISOLATION', error: 'IT Admin cannot submit employee business trip requests.' });
     }
     return res.status(201).json(await createBusinessTripRequest(actor, parsed.data));
   } catch (error) {
@@ -1266,6 +1554,18 @@ hrmRouter.get('/reports/:reportCode', requireAuth, async (req: AuthRequest, res)
   if (!parsedCode.success) {
     return res.status(400).json({ code: 'INVALID_REPORT_CODE', error: 'Unknown HRM report code.' });
   }
+  if (parsedCode.data === 'MONTHLY_PAYROLL_SUMMARY' || parsedCode.data === 'PAYROLL_TAX_SSO_REPORT') {
+    const payrollGate = evaluateFeatureGate('payroll');
+    if (!payrollGate.allowed) {
+      return res.status(503).json({
+        code: payrollGate.code,
+        feature: payrollGate.feature,
+        environment: payrollGate.appEnv,
+        error: payrollGate.reason,
+        correlationId: res.getHeader('X-Correlation-Id'),
+      });
+    }
+  }
   try {
     const actor = await buildHrmActor(req);
     const isExport = req.query.export === '1';
@@ -1273,15 +1573,20 @@ hrmRouter.get('/reports/:reportCode', requireAuth, async (req: AuthRequest, res)
     if (!authz.allowed) {
       return res.status(403).json({ code: authz.code, error: authz.reason });
     }
-    const report = await generateHrmReport(actor, parsedCode.data, {
-      officeId: typeof req.query.officeId === 'string' && req.query.officeId ? req.query.officeId : null,
-      departmentId: typeof req.query.departmentId === 'string' && req.query.departmentId ? req.query.departmentId : null,
-      employeeId: typeof req.query.employeeId === 'string' && req.query.employeeId ? req.query.employeeId : null,
-      status: typeof req.query.status === 'string' && req.query.status ? req.query.status : null,
-      dateFrom: typeof req.query.dateFrom === 'string' && req.query.dateFrom ? req.query.dateFrom : null,
-      dateTo: typeof req.query.dateTo === 'string' && req.query.dateTo ? req.query.dateTo : null,
-      periodId: typeof req.query.periodId === 'string' && req.query.periodId ? req.query.periodId : null,
-    });
+    const report = await generateHrmReport(
+      actor,
+      parsedCode.data,
+      {
+        officeId: typeof req.query.officeId === 'string' && req.query.officeId ? req.query.officeId : null,
+        departmentId: typeof req.query.departmentId === 'string' && req.query.departmentId ? req.query.departmentId : null,
+        employeeId: typeof req.query.employeeId === 'string' && req.query.employeeId ? req.query.employeeId : null,
+        status: typeof req.query.status === 'string' && req.query.status ? req.query.status : null,
+        dateFrom: typeof req.query.dateFrom === 'string' && req.query.dateFrom ? req.query.dateFrom : null,
+        dateTo: typeof req.query.dateTo === 'string' && req.query.dateTo ? req.query.dateTo : null,
+        periodId: typeof req.query.periodId === 'string' && req.query.periodId ? req.query.periodId : null,
+      },
+      isExport,
+    );
     return res.json(report);
   } catch (error) {
     return handleHrmError(res, error, 'Failed to generate HRM report');

@@ -56,7 +56,7 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
       setSnapshot(statusRes);
       setCheckpoints(checkpointRes);
     } catch (err) {
-      setChainError(err instanceof Error ? err.message : 'Unable to load V3.0 security status.');
+      setChainError(err instanceof Error ? err.message : 'Unable to load V3.1 security status.');
     } finally {
       setLoading(false);
     }
@@ -123,13 +123,13 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
       <PageHeader
         kicker={
           lang === 'lo'
-            ? 'ກຸ່ມ 10 · ຄວາມປອດໄພ V3.0 & Phase 3 Staging UAT Gate'
-            : 'GROUP 10 · V3.0 PRODUCTION SECURITY INTEGRATION & STAGING UAT GATE'
+            ? 'ກຸ່ມ 10 · ຄວາມປອດໄພ V3.1 & Phase 3 Final UAT Gate'
+            : 'GROUP 10 · V3.1 SUPER SECURITY HARDENING & PHASE 3 FINAL UAT GATE'
         }
         title={
           lang === 'lo'
-            ? 'ສູນກວດສອບຄວາມປອດໄພ V3.0 (Live Probes · Key Separation · Audit Checkpoints)'
-            : 'V3.0 Security Readiness & Live Infrastructure Probe Center'
+            ? 'ສູນກວດສອບຄວາມປອດໄພ V3.1 (Live Probes · KMS · Feature Gates · Audit Checkpoints)'
+            : 'V3.1 Security Readiness & Live Infrastructure Probe Center'
         }
         description={
           lang === 'lo'
@@ -174,7 +174,7 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
           label={lang === 'lo' ? 'ກົນໄກລະດັບໂຄ້ດ/API ພ້ອມໃຊ້' : 'Implemented / Verified Controls'}
           value={verifiedOrImplementedCount}
           subValue={`/ ${items.length}`}
-          caption={lang === 'lo' ? `V3.0 (${snapshot?.environment ?? 'staging'})` : `V3.0 (${snapshot?.environment ?? 'staging'})`}
+          caption={lang === 'lo' ? `V3.1 (${snapshot?.environment ?? 'staging'})` : `V3.1 (${snapshot?.environment ?? 'staging'})`}
           icon={CheckCircle2}
           tone="success"
         />
@@ -238,7 +238,7 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
 
       {/* Live Infrastructure & Security Probe Table */}
       <SectionCard
-        title={lang === 'lo' ? 'ຕາຕະລາງ Live Security & Infrastructure Probes (V3.0)' : 'Live V3.0 Security & Infrastructure Readiness Probes'}
+        title={lang === 'lo' ? 'ຕາຕະລາງ Live Security & Infrastructure Probes (V3.1)' : 'Live V3.1 Security & Infrastructure Readiness Probes'}
         subtitle={
           snapshot
             ? `${lang === 'lo' ? 'ກວດສອບລ່າສຸດ:' : 'Last probed:'} ${new Date(snapshot.checkedAt).toLocaleString()}`
@@ -304,7 +304,7 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
       {/* Two-column: 5-Domain Crypto Key Matrix & PostgreSQL Audit DB Role Separation */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <SectionCard
-          title={lang === 'lo' ? 'ການແຍກກະແຈ 5 ໂດເມນ (V3.0 Cryptographic Key Separation)' : '5-Domain Cryptographic Key Separation'}
+          title={lang === 'lo' ? 'ການແຍກກະແຈ 5 ໂດເມນ (V3.1 Cryptographic Key Separation)' : '5-Domain Cryptographic Key Separation'}
           subtitle={lang === 'lo' ? 'ຮອງຮັບ Key Rotation (*_PREVIOUS) ແລະ Fail-Closed ໃນ Production' : 'Supports *_PREVIOUS key rotation and fails closed in production'}
         >
           <div className="space-y-2.5">
@@ -356,27 +356,42 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
                   <div className="font-semibold text-slate-900 dark:text-white mt-0.5">{snapshot.auditDbRole.auditTableOwner}</div>
                 </div>
                 <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800">
-                  <div className="text-slate-500">canUpdateAuditLogs</div>
-                  <div className={snapshot.auditDbRole.canUpdateAuditLogs ? 'font-semibold text-[#DC2626]' : 'font-semibold text-[#16A34A]'}>
-                    {String(snapshot.auditDbRole.canUpdateAuditLogs)}
+                  <div className="text-slate-500">canUpdate / canDelete / canTruncate</div>
+                  <div className={snapshot.auditDbRole.canUpdateAuditLogs || snapshot.auditDbRole.canDeleteAuditLogs || snapshot.auditDbRole.canTruncateAuditLogs ? 'font-semibold text-[#DC2626]' : 'font-semibold text-[#16A34A]'}>
+                    {String(snapshot.auditDbRole.canUpdateAuditLogs)} / {String(snapshot.auditDbRole.canDeleteAuditLogs)} / {String(Boolean(snapshot.auditDbRole.canTruncateAuditLogs))}
                   </div>
                 </div>
                 <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800">
-                  <div className="text-slate-500">canDeleteAuditLogs</div>
-                  <div className={snapshot.auditDbRole.canDeleteAuditLogs ? 'font-semibold text-[#DC2626]' : 'font-semibold text-[#16A34A]'}>
-                    {String(snapshot.auditDbRole.canDeleteAuditLogs)}
+                  <div className="text-slate-500">Inherited Roles / Superuser</div>
+                  <div className={snapshot.auditDbRole.runtimeIsSuperuser || (snapshot.auditDbRole.inheritedRoles?.length ?? 0) > 0 ? 'font-semibold text-amber-600 dark:text-amber-400' : 'font-semibold text-[#16A34A]'}>
+                    {snapshot.auditDbRole.inheritedRoles && snapshot.auditDbRole.inheritedRoles.length > 0
+                      ? snapshot.auditDbRole.inheritedRoles.join(', ')
+                      : snapshot.auditDbRole.runtimeIsSuperuser
+                        ? 'SUPERUSER'
+                        : 'NONE'}
                   </div>
                 </div>
               </div>
 
+              {snapshot.featureGates && (
+                <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 font-mono text-[11px]">
+                  <div className="text-slate-500 mb-1">Server-Side Phase 3 Feature Gates ({snapshot.featureGates.appEnv})</div>
+                  <div className="flex flex-wrap gap-3 text-slate-800 dark:text-slate-200">
+                    <span>HRM: <strong>{snapshot.featureGates.gates.hrm.status}</strong></span>
+                    <span>PAYROLL: <strong>{snapshot.featureGates.gates.payroll.status}</strong></span>
+                    <span>ZKTECO_AGENT: <strong>{snapshot.featureGates.gates.zkteco_agent.status}</strong></span>
+                  </div>
+                </div>
+              )}
+
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                 {snapshot.auditDbRole.trueDbImmutabilityEnforced
                   ? lang === 'lo'
-                    ? 'ແຍກ Runtime Role ທີ່ບໍ່ແມ່ນເຈົ້າຂອງຕາຕະລາງ ແລະ ຖອນສິດ UPDATE/DELETE ພ້ອມ Trigger ແລ້ວ.'
-                    : 'Non-owner runtime role with revoked UPDATE/DELETE and immutable triggers verified.'
+                    ? 'ແຍກ Runtime Role ທີ່ບໍ່ແມ່ນເຈົ້າຂອງຕາຕະລາງ ແລະ ຖອນສິດ UPDATE/DELETE/TRUNCATE ພ້ອມ Trigger ແລ້ວ.'
+                    : 'Non-owner runtime role with revoked UPDATE/DELETE/TRUNCATE and immutable triggers verified.'
                   : lang === 'lo'
-                    ? 'ຍັງເຊື່ອມຕໍ່ດ້ວຍ Table Owner (ai_studio_admin). ກະລຸນາໃຫ້ DBA ຣັນ migrations/0003_audit_roles_provision.sql ໃນ Cloud SQL ເພື່ອບັນລຸ DB-Enforced Immutability.'
-                    : 'Currently running as table owner (ai_studio_admin). Run migrations/0003_audit_roles_provision.sql as Cloud SQL DBA and switch DATABASE_URL to lhse_app_runtime.'}
+                    ? 'ຍັງເຊື່ອມຕໍ່ດ້ວຍ Table Owner ຫຼື Role ທີ່ສືບທອດສິດເຈົ້າຂອງ. ກະລຸນາໃຫ້ DBA ຣັນ migrations/0003_audit_roles_provision.sql ໃນ Cloud SQL ດ້ວຍ IAM ຫຼື Secret Manager password.'
+                    : 'Currently running as table owner or privileged role. Run migrations/0003_audit_roles_provision.sql as Cloud SQL DBA (using IAM or Secret Manager password) and switch DATABASE_URL to lhse_app_runtime.'}
               </p>
             </div>
           ) : (

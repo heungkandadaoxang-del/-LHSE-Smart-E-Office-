@@ -1,11 +1,11 @@
-# LHSE Smart E-Office — Central Workflow Engine & Action Rules
+# LHSE Smart E-Office — Central Workflow Engine & Action Rules (V3.1)
 
-- **Document Version:** 1.0 (Phase 0 Baseline)
-- **Status:** WAITING_FOR_USER_APPROVAL
+- **Document Version:** V3.1 (Phase 0 Baseline Preserved + Phase 1–3 Live Workflow & Payroll SoD Rules)
+- **Enforcement Source:** `src/phase1/securityPolicy.ts`, `src/phase3/hrmPolicy.ts`, `src/db/repository.ts`, `src/db/hrmRepository.ts`, `src/services/alertService.ts`
 
 ---
 
-## 1. Canonical Workflow State Machine
+## 1. Canonical Workflow State Machine (Phase 0–3 Preserved)
 
 ### Primary Lifecycle
 `DRAFT` → `SUBMITTED` → `UNDER_REVIEW` → `APPROVED` → `COMPLETED`
@@ -30,94 +30,69 @@
 | `UNDER_REVIEW` | `EXPIRED` | `EXPIRE` | System SLA | Workflow Scheduler |
 | `RETURNED` | `SUBMITTED` | `RESUBMIT` | No | Owner |
 | `RETURNED` | `CANCELLED` | `CANCEL` | **Yes** | Owner |
-| `APPROVED` | `COMPLETED` | `COMPLETE` | No | Fulfilling Domain Service (e.g. GL Post / Payment / GRN) |
+| `APPROVED` | `COMPLETED` | `COMPLETE` | No | Fulfilling Domain Service |
 | `APPROVED` | `CANCELLED` | `PRIVILEGED_CANCEL` | **Yes** | Authorized Override Role (Audited) |
 
-*Terminal states (`COMPLETED`, `REJECTED`, `CANCELLED`, `EXPIRED`) accept zero forward transitions. Financial corrections after `COMPLETED` must create a separate Reversal workflow.*
+*Terminal states (`COMPLETED`, `REJECTED`, `CANCELLED`, `EXPIRED`) accept zero forward transitions. Financial or payroll corrections after completion must create a separate reversal or retroactive adjustment record.*
 
 ---
 
-## 2. Configurable Approval Rule Dimensions
+## 2. Phase 3 / V3.1 HRM & Payroll Workflow Extensions (Live)
 
-Approval routing definitions (`workflow_definitions` + `workflow_versions`) evaluate:
-1. **Request Type:** Leave, Overtime, Attendance Correction, Payroll Run, Payment Request, Advance Settlement, Purchase Request, Purchase Order, Fly Ash Dispatch Override, Asset Disposal, Confidential Document Release.
-2. **Department Scope:** `ADM-FIN`, `BIZ-PLAN`, `FLY-ASH`, `DEV`, `AUDIT`.
-3. **Office Location Scope:** `VTE-HQ`, `HSA-OFFICE`.
-4. **Monetary Threshold (LAK):** Configurable brackets (e.g., `< 10,000,000 LAK`, `10M–50M LAK`, `> 50,000,000 LAK` requiring Executive sign-off).
-5. **Risk Level:** `LOW`, `MEDIUM`, `HIGH`, `CRITICAL` (triggers parallel review or Internal Audit notification).
-6. **Execution Pattern:** Sequential chain, Parallel Quorum (all-of or M-of-N), SLA Escalation after configurable hours, and time-bounded `delegation_rules` (audited, never bypassing SoD).
+### 2.1 Central Approval Linking (`workflow_requests`)
+All HRM employee operational requests automatically create and synchronize a linked record in the Central Approval Center (`workflow_requests` / `workflow_actions`):
+- **Leave Requests (`leave_requests`):** Checks remaining leave balance, office-specific holidays (`VTE-HQ` vs `HSA-OFFICE`), and locked payroll period guards (`409 PAYROLL_PERIOD_LOCKED`).
+- **Overtime Requests (`overtime_requests`):** Enforces locked payroll period guard, calculates weekday/weekend/holiday/night rate tiers, and prevents self-approval (`SOD-01`).
+- **Business Trip Requests (`business_trip_requests`):** Routes through department/executive approval with per-diem/travel justification.
+- **Welfare & Benefit Requests (`welfare_benefit_requests`):** Routes through HR & Finance approval with audit linkage.
+
+### 2.2 Seven-State Payroll Separation-of-Duties Lifecycle
+Payroll runs follow a dedicated 7-state state machine enforced in `src/phase3/hrmPolicy.ts` and `src/db/hrmRepository.ts`:
+
+```text
+DRAFT ──► CALCULATED ──► HR_REVIEWED ──► FINANCE_REVIEWED ──► APPROVED (MFA) ──► FINALIZED (MFA) ──► PAID (MFA)
+```
+
+| Transition | Eligible Roles | Additional V3.1 Controls |
+| --- | --- | --- |
+| Create `DRAFT` | `PAYROLL_OFFICER`, `HR_ADMIN` | Atomic duplicate-run prevention per `(organizationId, payrollPeriodId)` (`409 PAYROLL_DUPLICATE_RUN`) |
+| `DRAFT → CALCULATED` | `PAYROLL_OFFICER` | Strict fail-closed `validatePayrollPolicyConfig` & `validatePitBrackets` (`400 PAYROLL_POLICY_INVALID`); BigInt LAK arithmetic |
+| `CALCULATED → HR_REVIEWED` | `HR_ADMIN` | SoD check (`actor !== calculatedBy`) |
+| `HR_REVIEWED → FINANCE_REVIEWED` | `FINANCE_MANAGER` | SoD check (`actor !== hrReviewedBy`) |
+| `FINANCE_REVIEWED → APPROVED` | `EXECUTIVE` | **15-min Step-Up MFA required** + SoD check |
+| `APPROVED → FINALIZED` | `HR_ADMIN`, `FINANCE_MANAGER`, `EXECUTIVE` (distinct actor) | **15-min Step-Up MFA required**; automatically locks `payroll_periods` (`status = LOCKED`); releases employee payslips; generates balanced GL journal (`debit === credit`) |
+| `FINALIZED → PAID` | `FINANCE_MANAGER`, `EXECUTIVE` | **15-min Step-Up MFA required**; records disbursement timestamp & audit entry |
+
+### 2.3 Locked Payroll Period Guard
+Once a payroll period is `LOCKED` (automatically triggered on `FINALIZED`/`PAID`):
+- `PATCH /api/hrm/attendance/daily/:id` returns `409 PAYROLL_PERIOD_LOCKED`.
+- Leave and Overtime submission or approval overlapping locked period dates returns `409 PAYROLL_PERIOD_LOCKED`.
+- Prior-month corrections must be recorded as `payroll_adjustments` applied to the next open payroll period.
 
 ---
 
-## 3. Concurrency, Versioning & Transactional Integrity
+## 3. Configurable Approval Dimensions & Concurrency Rules (Preserved)
 
-1. **Immutable Workflow Versioning:** Editing an approval rule creates a new `workflow_versions` record (`version + 1`). In-flight `workflow_instances` stay pinned to the exact `workflow_version_id` captured at submission.
-2. **Idempotency & Race Condition Guard:** Every approval endpoint requires an `Idempotency-Key` header and checks `workflow_instances.version` (optimistic locking) inside a `SELECT ... FOR UPDATE` PostgreSQL transaction. Duplicate clicks or concurrent approvals fail safely with `409 Conflict`.
-3. **Transactional Outbox Notifications:** In-app, email, and Web Push notifications are enqueued into `outbox_events` inside the same database transaction and dispatched **only after** commit succeeds.
+1. **Dimensions:** Request Type, Department (`ADM-FIN`, `BIZ-PLAN`, `FLY-ASH`, `DEV`, `AUDIT`), Office (`VTE-HQ`, `HSA-OFFICE`), Monetary Threshold (LAK), Risk Level (`LOW`–`CRITICAL`), Sequential/Parallel Quorum & Time-Bounded Delegation (never bypassing SoD).
+2. **Concurrency & Audit Integrity:** State transitions execute inside PostgreSQL transactions with serialized `pg_advisory_xact_lock` audit hash-chain appends so concurrent clicks cannot double-approve or corrupt the audit chain.
 
 ---
 
-## 4. SweetAlert2 Enterprise Action Policy (`alertService`)
+## 4. SweetAlert2 Enterprise Action Policy (`src/services/alertService.ts`)
 
-All business mutations route through a centralized `alertService` supporting Lao default copy with optional English subtitle:
+All business mutations route through centralized `alertService` (never raw `window.alert` / `window.confirm`) using Lao primary copy with English support:
 
 | Function | Usage Context | Reason Input Required | Pending Lock |
 | :--- | :--- | :---: | :---: |
 | `confirmCreate` | Creating master/transactional record | No | Yes |
-| `confirmUpdate` | Saving edits to existing record | Only for sensitive/override edits | Yes |
-| `confirmDelete` | Archiving/soft-deleting draft record | Yes for operational records | Yes |
+| `confirmUpdate` | Saving edits to existing record | Sensitive/override edits | Yes |
+| `confirmDelete` | Archiving/soft-deleting draft record | Operational records | Yes |
 | `confirmSubmit` | `DRAFT → SUBMITTED` workflow action | No | Yes |
-| `confirmApprove` | `UNDER_REVIEW → APPROVED` action | Optional note | Yes + Idempotency Key |
-| `confirmReject` | `UNDER_REVIEW → REJECTED` action | **Mandatory** | Yes + Idempotency Key |
-| `confirmCancel` | Cancelling submitted/approved record | **Mandatory** | Yes + Idempotency Key |
+| `confirmApprove` | Approval / Payroll stage advance | Optional note | Yes |
+| `confirmReject` | Rejection action | **Mandatory** | Yes |
+| `confirmCancel` | Cancelling submitted/approved record | **Mandatory** | Yes |
 | `confirmRestore` | Restoring archived/returned record | **Mandatory** | Yes |
 | `confirmExport` | Exporting authorized PDF/Excel/CSV | No (logs audit export) | Yes |
 | `showSuccess` | Displayed **only after** backend HTTP 2xx confirms transaction | — | — |
-| `showError` / `showWarning` / `showValidationError` / `showLoading` | Unified error, warning, Zod validation, and pending states | — | — |
 
-*Harmless navigation, searching, pagination, sorting, and filtering NEVER trigger confirmation dialogs.*
-
-### 4.1 Canonical `confirmDelete` Implementation Contract (`apps/web/src/services/alertService.ts`)
-
-All destructive or state-changing confirmations follow the backend-verified `preConfirm` + loader-lock pattern:
-
-```ts
-import Swal from 'sweetalert2';
-
-export async function confirmDelete(
-  onDelete: () => Promise<void>
-) {
-  const result = await Swal.fire({
-    title: 'ຢືນຢັນການລຶບ?',
-    text: 'ກະລຸນາກວດສອບກ່ອນດຳເນີນການ',
-    icon: 'warning',
-    showCancelButton: true,
-    confirmButtonText: 'ຢືນຢັນລຶບ',
-    cancelButtonText: 'ຍົກເລີກ',
-    confirmButtonColor: '#DC2626',
-    focusCancel: true,
-    showLoaderOnConfirm: true,
-    preConfirm: async () => {
-      try {
-        await onDelete();
-        return true;
-      } catch {
-        Swal.showValidationMessage('ບໍ່ສາມາດດຳເນີນການໄດ້');
-        return false;
-      }
-    },
-    allowOutsideClick: () => !Swal.isLoading(),
-  });
-
-  if (result.isConfirmed) {
-    await Swal.fire({
-      icon: 'success',
-      title: 'ດຳເນີນການສຳເລັດ',
-      timer: 1600,
-      showConfirmButton: false,
-    });
-  }
-}
-```
-
-- **Safety Guarantees Enforced:** `focusCancel: true` prevents accidental Enter-key deletion; `showLoaderOnConfirm: true` + `allowOutsideClick: () => !Swal.isLoading()` prevents duplicate submissions; success modal fires **only after** `await onDelete()` resolves with backend confirmation; rejection/cancellation/override helpers extend this pattern with mandatory reason input validation (`input: 'textarea'`).
+- **Safety Guarantees:** `focusCancel: true`, `showLoaderOnConfirm: true`, `allowOutsideClick: () => !Swal.isLoading()`, and zero confirmation dialogs on harmless navigation, search, pagination, or filtering.

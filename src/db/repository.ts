@@ -42,8 +42,8 @@ import {
   verifyTotpCode,
 } from '../phase1/securityPolicy.ts';
 import {
-  decryptSecretEnvelope,
-  encryptSecretEnvelope,
+  decryptSecretEnvelopeAsync,
+  encryptSecretEnvelopeAsync,
   generateRecoveryCode,
   hashRecoveryCode,
   SecurityCheckState,
@@ -819,13 +819,16 @@ export async function preRegisterAuthorizedUser(
   }
 }
 
-function decryptUserSecretSafe(
+async function decryptUserSecretSafeAsync(
   encryptedEnvelope: string | null | undefined,
   legacyPlaintext: string | null | undefined,
   userId: string,
-): { secret: string | null; isLegacyPlaintext: boolean } {
+): Promise<{ secret: string | null; isLegacyPlaintext: boolean }> {
   if (encryptedEnvelope) {
-    return { secret: decryptSecretEnvelope(encryptedEnvelope, `mfa:${userId}`), isLegacyPlaintext: false };
+    return {
+      secret: await decryptSecretEnvelopeAsync(encryptedEnvelope, `mfa:${userId}`, { domain: 'mfa' }),
+      isLegacyPlaintext: false,
+    };
   }
   if (legacyPlaintext) {
     return { secret: legacyPlaintext, isLegacyPlaintext: true };
@@ -834,10 +837,10 @@ function decryptUserSecretSafe(
 }
 
 /**
- * V2.2 Secure MFA Enrollment & Rotation:
+ * V3.1 Secure MFA Enrollment & Rotation (Cloud KMS-aware AES-256-GCM envelope):
  * - Requires recent authentication (`auth_time` <= 15 min)
  * - If already ENROLLED, requires active session step-up MFA OR valid current TOTP code
- * - Encrypts the new secret into `mfa_pending_secret_encrypted` using AES-256-GCM envelope encryption
+ * - Encrypts the new secret into `mfa_pending_secret_encrypted` using KMS-aware AES-256-GCM envelope encryption
  * - NEVER overwrites an active `mfa_secret_encrypted` before verification succeeds
  */
 export async function beginUserMfaSetup(
@@ -870,7 +873,7 @@ export async function beginUserMfaSetup(
 
     let currentTotpVerified = false;
     if (currentMfaState === 'ENROLLED' && options.currentTotpCode) {
-      const active = decryptUserSecretSafe(row.mfaSecretEncrypted, row.mfaSecret, actor.id);
+      const active = await decryptUserSecretSafeAsync(row.mfaSecretEncrypted, row.mfaSecret, actor.id);
       if (active.secret) {
         const check = verifyTotpCode(active.secret, options.currentTotpCode);
         currentTotpVerified = check.valid;
@@ -903,7 +906,7 @@ export async function beginUserMfaSetup(
 
     const secret = generateBase32Secret(20);
     const otpauthUri = buildOtpAuthUri(actor.email, secret, 'LHSE Smart E-Office');
-    const encryptedPending = encryptSecretEnvelope(secret, `mfa:${actor.id}`);
+    const encryptedPending = await encryptSecretEnvelopeAsync(secret, `mfa:${actor.id}`, { domain: 'mfa' });
     const recoveryCode = generateRecoveryCode();
     const recoveryCodeHash = hashRecoveryCode(recoveryCode);
     const nextState: MfaLifecycleState = currentMfaState === 'ENROLLED' ? 'ENROLLED' : 'PENDING_ENROLLMENT';
@@ -1109,9 +1112,9 @@ export async function verifyUserMfaTotp(
     }
 
     const pendingSecret = row.mfaPendingSecretEncrypted
-      ? decryptSecretEnvelope(row.mfaPendingSecretEncrypted, `mfa:${actor.id}`)
+      ? await decryptSecretEnvelopeAsync(row.mfaPendingSecretEncrypted, `mfa:${actor.id}`, { domain: 'mfa' })
       : null;
-    const activeDecrypted = decryptUserSecretSafe(row.mfaSecretEncrypted, row.mfaSecret, actor.id);
+    const activeDecrypted = await decryptUserSecretSafeAsync(row.mfaSecretEncrypted, row.mfaSecret, actor.id);
 
     if (!pendingSecret && !activeDecrypted.secret) {
       const err = new Error('MFA setup has not been initiated for this account. Run MFA setup first.');
@@ -1235,12 +1238,15 @@ export async function verifyUserMfaTotp(
 
     // Atomic PostgreSQL replay check & secret promotion in a single transaction
     const verifiedAt = new Date();
+    const migratedEncryptedSecret =
+      !promotedPending && migratedLegacy && activeDecrypted.secret
+        ? await encryptSecretEnvelopeAsync(activeDecrypted.secret, `mfa:${actor.id}`, { domain: 'mfa' })
+        : null;
+
     const atomicResult = await db.transaction(async (tx) => {
       const nextEncryptedSecret = promotedPending
         ? row.mfaPendingSecretEncrypted
-        : migratedLegacy && activeDecrypted.secret
-          ? encryptSecretEnvelope(activeDecrypted.secret, `mfa:${actor.id}`)
-          : row.mfaSecretEncrypted;
+        : migratedEncryptedSecret ?? row.mfaSecretEncrypted;
 
       const [updatedUser] = await tx
         .update(users)
@@ -3755,15 +3761,104 @@ export interface AuditDbRoleInspection {
   expectedRuntimeRole: string;
   auditTableOwner: string;
   runtimeIsOwner: boolean;
+  runtimeIsSuperuser: boolean;
+  inheritedRoles: string[];
   canUpdateAuditLogs: boolean;
   canDeleteAuditLogs: boolean;
+  canTruncateAuditLogs: boolean;
   canUpdateSecurityEvents: boolean;
   canDeleteSecurityEvents: boolean;
+  canUpdateCheckpoints: boolean;
+  canDeleteCheckpoints: boolean;
   immutableTriggersInstalled: boolean;
   trueDbImmutabilityEnforced: boolean;
   status: SecurityCheckState;
   detail: string;
   checkedAt: string;
+}
+
+export function evaluateAuditRolePrivilegeSnapshot(params: {
+  runtimeRole: string;
+  expectedRuntimeRole: string;
+  auditTableOwner: string;
+  securityEventsOwner?: string;
+  checkpointsOwner?: string;
+  runtimeIsSuperuser?: boolean;
+  inheritedRoles?: string[];
+  canUpdateAuditLogs: boolean;
+  canDeleteAuditLogs: boolean;
+  canTruncateAuditLogs?: boolean;
+  canUpdateSecurityEvents: boolean;
+  canDeleteSecurityEvents: boolean;
+  canUpdateCheckpoints?: boolean;
+  canDeleteCheckpoints?: boolean;
+  immutableTriggersInstalled: boolean;
+  checkedAt?: string;
+}): AuditDbRoleInspection {
+  const checkedAt = params.checkedAt ?? new Date().toISOString();
+  const inheritedRoles = params.inheritedRoles ?? [];
+  const runtimeIsSuperuser = Boolean(params.runtimeIsSuperuser);
+  const canTruncateAuditLogs = Boolean(params.canTruncateAuditLogs);
+  const canUpdateCheckpoints = Boolean(params.canUpdateCheckpoints);
+  const canDeleteCheckpoints = Boolean(params.canDeleteCheckpoints);
+
+  const ownsAnyAuditTable =
+    params.runtimeRole === params.auditTableOwner ||
+    (params.securityEventsOwner ? params.runtimeRole === params.securityEventsOwner : false) ||
+    (params.checkpointsOwner ? params.runtimeRole === params.checkpointsOwner : false);
+  const inheritsOwnerRole = inheritedRoles.some(
+    (r) =>
+      r === params.auditTableOwner ||
+      r === 'lhse_schema_migrator' ||
+      r === 'cloudsqlsuperuser' ||
+      r === 'postgres',
+  );
+  const runtimeIsOwner = ownsAnyAuditTable || inheritsOwnerRole;
+
+  const trueDbImmutabilityEnforced =
+    !runtimeIsOwner &&
+    !runtimeIsSuperuser &&
+    !params.canUpdateAuditLogs &&
+    !params.canDeleteAuditLogs &&
+    !canTruncateAuditLogs &&
+    !params.canUpdateSecurityEvents &&
+    !params.canDeleteSecurityEvents &&
+    !canUpdateCheckpoints &&
+    !canDeleteCheckpoints;
+
+  let status: SecurityCheckState = 'BLOCKED';
+  let detail =
+    `Connected PostgreSQL runtime role "${params.runtimeRole}" owns/inherits audit table privileges or holds UPDATE/DELETE/TRUNCATE permissions. ` +
+    `Run migrations/0003_audit_roles_provision.sql as DBA and switch runtime connection to non-owner role "${params.expectedRuntimeRole}".`;
+
+  if (trueDbImmutabilityEnforced && params.immutableTriggersInstalled) {
+    status = 'VERIFIED';
+    detail = `Non-owner role "${params.runtimeRole}" verified strictly append-only across audit_logs, security_events, and audit_integrity_checkpoints with immutability triggers active.`;
+  } else if (trueDbImmutabilityEnforced || params.immutableTriggersInstalled) {
+    status = 'PARTIAL';
+    detail = `Partial database audit protection on role "${params.runtimeRole}" (nonOwner=${!runtimeIsOwner}, triggers=${params.immutableTriggersInstalled}).`;
+  }
+
+  return {
+    runtimeRole: params.runtimeRole,
+    expectedRuntimeRole: params.expectedRuntimeRole,
+    auditTableOwner: params.auditTableOwner,
+    runtimeIsOwner,
+    runtimeIsSuperuser,
+    inheritedRoles,
+    canUpdateAuditLogs: params.canUpdateAuditLogs,
+    canDeleteAuditLogs: params.canDeleteAuditLogs,
+    canTruncateAuditLogs,
+    canUpdateSecurityEvents: params.canUpdateSecurityEvents,
+    canDeleteSecurityEvents: params.canDeleteSecurityEvents,
+    canUpdateCheckpoints,
+    canDeleteCheckpoints,
+    immutableTriggersInstalled: params.immutableTriggersInstalled,
+    trueDbImmutabilityEnforced,
+    status,
+    detail,
+    checkedAt,
+  };
 }
 
 export async function inspectAuditDbRoleSeparation(): Promise<AuditDbRoleInspection> {
@@ -3773,73 +3868,88 @@ export async function inspectAuditDbRoleSeparation(): Promise<AuditDbRoleInspect
     const result = await db.execute(sql`
       SELECT
         current_user::text AS runtime_role,
+        COALESCE((SELECT rolsuper FROM pg_roles WHERE rolname = current_user), false) AS is_superuser,
+        COALESCE(
+          (
+            SELECT array_agg(r.rolname::text)
+            FROM pg_auth_members m
+            JOIN pg_roles r ON r.oid = m.roleid
+            JOIN pg_roles u ON u.oid = m.member
+            WHERE u.rolname = current_user
+          ),
+          ARRAY[]::text[]
+        ) AS inherited_roles,
         COALESCE((SELECT tableowner::text FROM pg_tables WHERE schemaname = 'public' AND tablename = 'audit_logs'), 'unknown') AS audit_owner,
+        COALESCE((SELECT tableowner::text FROM pg_tables WHERE schemaname = 'public' AND tablename = 'security_events'), 'unknown') AS sec_owner,
+        COALESCE((SELECT tableowner::text FROM pg_tables WHERE schemaname = 'public' AND tablename = 'audit_integrity_checkpoints'), 'unknown') AS chk_owner,
         has_table_privilege(current_user, 'audit_logs', 'UPDATE') AS can_update_audit,
         has_table_privilege(current_user, 'audit_logs', 'DELETE') AS can_delete_audit,
+        has_table_privilege(current_user, 'audit_logs', 'TRUNCATE') AS can_truncate_audit,
         has_table_privilege(current_user, 'security_events', 'UPDATE') AS can_update_sec,
         has_table_privilege(current_user, 'security_events', 'DELETE') AS can_delete_sec,
-        EXISTS(
-          SELECT 1 FROM pg_trigger t
-          JOIN pg_class c ON t.tgrelid = c.oid
-          WHERE c.relname = 'audit_logs' AND t.tgname = 'trg_audit_logs_immutable' AND NOT t.tgisinternal
-        ) AS has_immutable_trigger
+        has_table_privilege(current_user, 'audit_integrity_checkpoints', 'UPDATE') AS can_update_chk,
+        has_table_privilege(current_user, 'audit_integrity_checkpoints', 'DELETE') AS can_delete_chk,
+        (
+          EXISTS(
+            SELECT 1 FROM pg_trigger t JOIN pg_class c ON t.tgrelid = c.oid
+            WHERE c.relname = 'audit_logs' AND t.tgname = 'trg_audit_logs_immutable' AND NOT t.tgisinternal
+          )
+          AND EXISTS(
+            SELECT 1 FROM pg_trigger t JOIN pg_class c ON t.tgrelid = c.oid
+            WHERE c.relname = 'security_events' AND t.tgname = 'trg_security_events_immutable' AND NOT t.tgisinternal
+          )
+          AND EXISTS(
+            SELECT 1 FROM pg_trigger t JOIN pg_class c ON t.tgrelid = c.oid
+            WHERE c.relname = 'audit_integrity_checkpoints' AND t.tgname = 'trg_audit_checkpoints_immutable' AND NOT t.tgisinternal
+          )
+        ) AS has_immutable_triggers
     `);
 
     const row = (result.rows?.[0] ?? {}) as Record<string, unknown>;
-    const runtimeRole = String(row.runtime_role || 'unknown');
-    const auditTableOwner = String(row.audit_owner || 'unknown');
-    const runtimeIsOwner = runtimeRole === auditTableOwner;
-    const canUpdateAuditLogs = Boolean(row.can_update_audit);
-    const canDeleteAuditLogs = Boolean(row.can_delete_audit);
-    const canUpdateSecurityEvents = Boolean(row.can_update_sec);
-    const canDeleteSecurityEvents = Boolean(row.can_delete_sec);
-    const immutableTriggersInstalled = Boolean(row.has_immutable_trigger);
+    const rawInherited = row.inherited_roles;
+    const inheritedRoles = Array.isArray(rawInherited)
+      ? rawInherited.map(String)
+      : typeof rawInherited === 'string' && rawInherited.startsWith('{')
+        ? rawInherited
+            .slice(1, -1)
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [];
 
-    const trueDbImmutabilityEnforced =
-      !runtimeIsOwner &&
-      !canUpdateAuditLogs &&
-      !canDeleteAuditLogs &&
-      !canUpdateSecurityEvents &&
-      !canDeleteSecurityEvents;
-
-    let status: SecurityCheckState = 'BLOCKED';
-    let detail =
-      `Connected PostgreSQL runtime role "${runtimeRole}" still owns audit_logs or holds UPDATE/DELETE privileges. ` +
-      `Run migrations/0003_audit_roles_provision.sql as DBA and switch runtime connection to "${expectedRuntimeRole}".`;
-
-    if (trueDbImmutabilityEnforced && immutableTriggersInstalled) {
-      status = 'VERIFIED';
-      detail = `Non-owner role "${runtimeRole}" verified append-only (NO UPDATE/DELETE on audit_logs & security_events) with immutability triggers active.`;
-    } else if (trueDbImmutabilityEnforced || immutableTriggersInstalled) {
-      status = 'PARTIAL';
-      detail = `Partial database audit protection on role "${runtimeRole}" (nonOwner=${!runtimeIsOwner}, triggers=${immutableTriggersInstalled}).`;
-    }
-
-    return {
-      runtimeRole,
+    return evaluateAuditRolePrivilegeSnapshot({
+      runtimeRole: String(row.runtime_role || 'unknown'),
       expectedRuntimeRole,
-      auditTableOwner,
-      runtimeIsOwner,
-      canUpdateAuditLogs,
-      canDeleteAuditLogs,
-      canUpdateSecurityEvents,
-      canDeleteSecurityEvents,
-      immutableTriggersInstalled,
-      trueDbImmutabilityEnforced,
-      status,
-      detail,
+      auditTableOwner: String(row.audit_owner || 'unknown'),
+      securityEventsOwner: String(row.sec_owner || 'unknown'),
+      checkpointsOwner: String(row.chk_owner || 'unknown'),
+      runtimeIsSuperuser: Boolean(row.is_superuser),
+      inheritedRoles,
+      canUpdateAuditLogs: Boolean(row.can_update_audit),
+      canDeleteAuditLogs: Boolean(row.can_delete_audit),
+      canTruncateAuditLogs: Boolean(row.can_truncate_audit),
+      canUpdateSecurityEvents: Boolean(row.can_update_sec),
+      canDeleteSecurityEvents: Boolean(row.can_delete_sec),
+      canUpdateCheckpoints: Boolean(row.can_update_chk),
+      canDeleteCheckpoints: Boolean(row.can_delete_chk),
+      immutableTriggersInstalled: Boolean(row.has_immutable_triggers),
       checkedAt,
-    };
+    });
   } catch (error) {
     return {
       runtimeRole: 'unknown',
       expectedRuntimeRole,
       auditTableOwner: 'unknown',
       runtimeIsOwner: true,
+      runtimeIsSuperuser: false,
+      inheritedRoles: [],
       canUpdateAuditLogs: true,
       canDeleteAuditLogs: true,
+      canTruncateAuditLogs: true,
       canUpdateSecurityEvents: true,
       canDeleteSecurityEvents: true,
+      canUpdateCheckpoints: true,
+      canDeleteCheckpoints: true,
       immutableTriggersInstalled: false,
       trueDbImmutabilityEnforced: false,
       status: 'FAILED',

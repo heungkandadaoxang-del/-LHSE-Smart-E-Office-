@@ -1,12 +1,14 @@
 import { relations } from 'drizzle-orm';
 import {
   boolean,
+  index,
   integer,
   jsonb,
   numeric,
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
   varchar,
 } from 'drizzle-orm/pg-core';
@@ -1645,4 +1647,67 @@ export const businessTripRequests = pgTable('business_trip_requests', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   version: integer('version').notNull().default(1),
 });
+
+// ============================================================================
+// V3.1 SECURITY HARDENING TABLES (2 TABLES — TOTAL LIVE SCHEMA: 53 TABLES)
+// ============================================================================
+
+// 33. zkteco_agents — Office-scoped individual ZKTeco collector agent identities & rotatable credentials
+export const zktecoAgents = pgTable(
+  'zkteco_agents',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    organizationId: uuid('organization_id')
+      .references(() => organizations.id)
+      .notNull(),
+    officeId: uuid('office_id')
+      .references(() => offices.id)
+      .notNull(),
+    agentCode: varchar('agent_code', { length: 60 }).notNull().unique(),
+    agentName: varchar('agent_name', { length: 160 }).notNull(),
+    authorizedDeviceIdsJson: jsonb('authorized_device_ids_json').$type<string[]>().notNull().default([]),
+    credentialKeyId: varchar('credential_key_id', { length: 60 }).notNull(),
+    secretEncrypted: text('secret_encrypted').notNull(),
+    previousCredentialKeyId: varchar('previous_credential_key_id', { length: 60 }),
+    previousSecretEncrypted: text('previous_secret_encrypted'),
+    previousSecretExpiresAt: timestamp('previous_secret_expires_at', { withTimezone: true }),
+    allowedCidr: varchar('allowed_cidr', { length: 120 }).notNull().default(''),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    lastHeartbeatAt: timestamp('last_heartbeat_at', { withTimezone: true }),
+    lastSyncAt: timestamp('last_sync_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    revocationReason: text('revocation_reason').notNull().default(''),
+    createdBy: uuid('created_by'),
+    updatedBy: uuid('updated_by'),
+    status: varchar('status', { length: 30 }).notNull().default('ACTIVE'), // ACTIVE | ROTATING | REVOKED | EXPIRED
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+    version: integer('version').notNull().default(1),
+  },
+  (table) => [index('idx_zkteco_agents_org_office').on(table.organizationId, table.officeId, table.status)],
+);
+
+// 34. zkteco_agent_nonces — Persistent per-agent replay protection nonces
+export const zktecoAgentNonces = pgTable(
+  'zkteco_agent_nonces',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    organizationId: uuid('organization_id')
+      .references(() => organizations.id)
+      .notNull(),
+    agentId: uuid('agent_id')
+      .references(() => zktecoAgents.id, { onDelete: 'cascade' })
+      .notNull(),
+    nonce: varchar('nonce', { length: 128 }).notNull(),
+    requestTimestampSec: integer('request_timestamp_sec').notNull(),
+    bodySha256: varchar('body_sha256', { length: 64 }).notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('uq_zkteco_agent_nonce').on(table.agentId, table.nonce),
+    index('idx_zkteco_agent_nonces_expires_at').on(table.expiresAt),
+  ],
+);
+
 

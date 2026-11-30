@@ -437,9 +437,247 @@ export function canAccessHrmReport(
   return { allowed: true, code: 'ALLOW_HRM_REPORT', reason: 'Authorized HRM report access.' };
 }
 
+/**
+ * V3.1 P0 — Restricts ZKTeco device LAN IPs, ports, serial numbers, agent endpoints,
+ * device user PIN mappings, and batch import infrastructure strictly to authorized HR/IT/Exec/Audit.
+ * Employees and unrelated department managers are DENIED by default.
+ */
+export function canReadAttendanceInfrastructure(actor: HrmActorContext): HrmPolicyDecision {
+  if (
+    actor.roleCode === 'EXECUTIVE_MD' ||
+    actor.roleCode === 'HR_MANAGER' ||
+    actor.roleCode === 'HR_OFFICER' ||
+    actor.roleCode === 'SUPER_ADMIN' ||
+    actor.roleCode === 'INTERNAL_AUDITOR'
+  ) {
+    return {
+      allowed: true,
+      code: 'ALLOW_ATTENDANCE_INFRA_READ',
+      reason: 'Authorized HR/IT/Executive/Auditor access to attendance device infrastructure.',
+    };
+  }
+  return {
+    allowed: false,
+    code: 'DENY_ATTENDANCE_INFRA_SCOPE',
+    reason: `Role ${actor.roleCode} is not authorized to view internal ZKTeco device IPs, ports, agent URLs, or biometric PIN mappings.`,
+  };
+}
+
+export function canManageAttendanceInfrastructure(actor: HrmActorContext): HrmPolicyDecision {
+  if (actor.roleCode === 'INTERNAL_AUDITOR') {
+    return { allowed: false, code: 'DENY_SOD_AUDITOR_READ_ONLY', reason: 'Internal Auditor is read-only (SOD-03).' };
+  }
+  if (
+    actor.roleCode === 'EXECUTIVE_MD' ||
+    actor.roleCode === 'HR_MANAGER' ||
+    actor.roleCode === 'HR_OFFICER' ||
+    actor.roleCode === 'SUPER_ADMIN'
+  ) {
+    return {
+      allowed: true,
+      code: 'ALLOW_ATTENDANCE_INFRA_MANAGE',
+      reason: 'Authorized HR/IT/Executive attendance infrastructure administration.',
+    };
+  }
+  return {
+    allowed: false,
+    code: 'DENY_ATTENDANCE_INFRA_SCOPE',
+    reason: `Role ${actor.roleCode} cannot modify ZKTeco attendance devices, collector agents, or device PIN mappings.`,
+  };
+}
+
+/**
+ * V3.1 P0 — Deny-by-default target employee scope check for creating HRM requests
+ * (Leave, Overtime, Welfare, Business Trips, Performance Evaluations).
+ */
+export function canSubmitHrmRequestForTarget(
+  actor: HrmActorContext,
+  targetEmployee: { id: string; email?: string; organizationId: string; officeId: string; departmentId: string },
+): HrmPolicyDecision {
+  if (actor.organizationId !== targetEmployee.organizationId) {
+    return { allowed: false, code: 'DENY_ORG_MISMATCH', reason: 'Cross-organization submission is denied.' };
+  }
+  if (actor.roleCode === 'INTERNAL_AUDITOR') {
+    return { allowed: false, code: 'DENY_SOD_AUDITOR_READ_ONLY', reason: 'Internal Auditor is read-only (SOD-03).' };
+  }
+  if (actor.roleCode === 'SUPER_ADMIN') {
+    return {
+      allowed: false,
+      code: 'DENY_IT_ADMIN_HR_MUTATION',
+      reason: 'IT Administrator cannot submit personal HR requests on behalf of employees.',
+    };
+  }
+  if (actor.roleCode === 'EXECUTIVE_MD' || actor.roleCode === 'HR_MANAGER' || actor.roleCode === 'HR_OFFICER') {
+    return { allowed: true, code: 'ALLOW_ORG_HR_SUBMIT', reason: 'Authorized HR/Executive submission.' };
+  }
+  const isSelf =
+    (actor.linkedEmployeeId && actor.linkedEmployeeId === targetEmployee.id) ||
+    (targetEmployee.email && targetEmployee.email.toLowerCase() === actor.email.toLowerCase());
+  if (isSelf) {
+    return { allowed: true, code: 'ALLOW_SELF_SUBMIT', reason: 'Employee submitting own HRM request.' };
+  }
+  if (actor.roleCode === 'DEPT_MANAGER') {
+    if (actor.departmentId && actor.departmentId === targetEmployee.departmentId) {
+      return {
+        allowed: true,
+        code: 'ALLOW_DEPT_MANAGER_SUBMIT',
+        reason: 'Department Manager submitting request within assigned department.',
+      };
+    }
+    return {
+      allowed: false,
+      code: 'DENY_CROSS_DEPARTMENT',
+      reason: 'Department Manager cannot submit HRM requests for employees outside their department.',
+    };
+  }
+  return {
+    allowed: false,
+    code: 'DENY_SELF_ONLY',
+    reason: 'Users may only submit HRM requests for their own employee profile.',
+  };
+}
+
+/**
+ * V3.1 P0 — Validates scope for manual attendance adjustments (validates both actor role & target department).
+ */
+export function canAdjustAttendanceRecord(
+  actor: HrmActorContext,
+  record: { organizationId: string; officeId: string; departmentId: string; employeeId: string },
+): HrmPolicyDecision {
+  if (actor.organizationId !== record.organizationId) {
+    return { allowed: false, code: 'DENY_ORG_MISMATCH', reason: 'Cross-organization attendance adjustment denied.' };
+  }
+  if (actor.roleCode === 'INTERNAL_AUDITOR') {
+    return { allowed: false, code: 'DENY_SOD_AUDITOR_READ_ONLY', reason: 'Internal Auditor is read-only (SOD-03).' };
+  }
+  if (actor.roleCode === 'SUPER_ADMIN') {
+    return { allowed: false, code: 'DENY_IT_ADMIN_HR_MUTATION', reason: 'IT Administrator cannot adjust employee attendance.' };
+  }
+  if (actor.linkedEmployeeId && actor.linkedEmployeeId === record.employeeId && actor.roleCode !== 'EXECUTIVE_MD') {
+    return {
+      allowed: false,
+      code: 'DENY_SOD_SELF_ATTENDANCE_ADJUST',
+      reason: 'Separation of duties: users cannot adjust their own attendance record.',
+    };
+  }
+  if (actor.roleCode === 'EXECUTIVE_MD' || actor.roleCode === 'HR_MANAGER' || actor.roleCode === 'HR_OFFICER') {
+    return { allowed: true, code: 'ALLOW_HR_ATTENDANCE_ADJUST', reason: 'Authorized HR/Executive attendance adjustment.' };
+  }
+  if (actor.roleCode === 'DEPT_MANAGER') {
+    if (actor.departmentId && actor.departmentId === record.departmentId) {
+      return { allowed: true, code: 'ALLOW_DEPT_ATTENDANCE_ADJUST', reason: 'Department Manager within department scope.' };
+    }
+    return {
+      allowed: false,
+      code: 'DENY_CROSS_DEPARTMENT',
+      reason: 'Department Manager cannot adjust attendance for employees in another department.',
+    };
+  }
+  return {
+    allowed: false,
+    code: 'DENY_ROLE_SCOPE',
+    reason: `Role ${actor.roleCode} is not permitted to adjust attendance records.`,
+  };
+}
+
+/**
+ * V3.1 P0 — Enforces that employees may ONLY view their own payslip AND ONLY after the payroll run is
+ * officially released (`FINALIZED` or `PAID`). Authorized compensation roles may review in-flight runs.
+ */
+export function canViewPayslipForRunStatus(
+  actor: HrmActorContext,
+  target: { employeeId: string; employeeEmail?: string; organizationId: string; officeId?: string; departmentId?: string },
+  runOrItemStatus: string,
+): HrmPolicyDecision {
+  const base = canReadCompensationOrPayslip(actor, target);
+  if (!base.allowed) return base;
+
+  const isCompRole = isSensitiveCompensationAuthorized(actor.roleCode);
+  if (!isCompRole) {
+    const released = runOrItemStatus === 'FINALIZED' || runOrItemStatus === 'PAID';
+    if (!released) {
+      return {
+        allowed: false,
+        code: 'DENY_UNRELEASED_PAYSLIP',
+        reason: 'Payslips are only accessible to employees after the payroll run is FINALIZED or PAID.',
+      };
+    }
+  }
+  return base;
+}
+
+/**
+ * V3.1 P0 — Enforces server-side scoping on report filter parameters so DEPT_MANAGER cannot
+ * override `departmentId` to inspect another department, and blocks unauthorized roles.
+ */
+export function resolveScopedReportFilters(
+  actor: HrmActorContext,
+  reportCode: HrmReportCode,
+  isExport: boolean,
+  requested: {
+    officeId?: string | null;
+    departmentId?: string | null;
+    employeeId?: string | null;
+    status?: string | null;
+    dateFrom?: string | null;
+    dateTo?: string | null;
+    periodId?: string | null;
+  },
+): {
+  allowed: boolean;
+  code: string;
+  reason: string;
+  effectiveFilters: {
+    officeId: string | null;
+    departmentId: string | null;
+    employeeId: string | null;
+    status: string | null;
+    dateFrom: string | null;
+    dateTo: string | null;
+    periodId: string | null;
+  };
+} {
+  const base = canAccessHrmReport(actor, reportCode, isExport);
+  const effectiveFilters = {
+    officeId: requested.officeId ?? null,
+    departmentId: requested.departmentId ?? null,
+    employeeId: requested.employeeId ?? null,
+    status: requested.status ?? null,
+    dateFrom: requested.dateFrom ?? null,
+    dateTo: requested.dateTo ?? null,
+    periodId: requested.periodId ?? null,
+  };
+  if (!base.allowed) {
+    return { allowed: false, code: base.code, reason: base.reason, effectiveFilters };
+  }
+
+  if (actor.roleCode === 'DEPT_MANAGER') {
+    if (!actor.departmentId) {
+      return {
+        allowed: false,
+        code: 'DENY_DEPT_SCOPE_UNASSIGNED',
+        reason: 'Department Manager has no assigned department scope.',
+        effectiveFilters,
+      };
+    }
+    if (requested.departmentId && requested.departmentId !== actor.departmentId) {
+      return {
+        allowed: false,
+        code: 'DENY_CROSS_DEPARTMENT',
+        reason: 'Department Manager cannot filter HRM reports for another department.',
+        effectiveFilters,
+      };
+    }
+    effectiveFilters.departmentId = actor.departmentId;
+  }
+
+  return { allowed: true, code: base.code, reason: base.reason, effectiveFilters };
+}
+
 export function maskSensitiveString(value: string | null | undefined, visibleTail = 4): string {
   const clean = (value || '').trim();
   if (!clean) return '—';
   if (clean.length <= visibleTail) return '••••';
   return `${'•'.repeat(Math.min(8, clean.length - visibleTail))}${clean.slice(-visibleTail)}`;
 }
+

@@ -130,15 +130,214 @@ export interface ComputedEmployeePayslip {
   details: ComputedPayrollDetailLine[];
 }
 
+export interface PayrollPolicyValidationResult {
+  valid: boolean;
+  code: string;
+  errors: string[];
+}
+
 /**
- * Progressive Personal Income Tax calculation strictly from configurable brackets (NO hardcoded rates).
- * Expects brackets sorted ascending by `upToLak`, with final bracket having `upToLak: null`.
+ * Strictly validates progressive PIT brackets so missing, empty, negative, unsorted,
+ * duplicate, or malformed brackets NEVER silently produce 0 tax.
+ */
+export function validatePitBrackets(
+  brackets: OrganizationTaxPayrollConfig['pitBracketsLak'] | null | undefined,
+): PayrollPolicyValidationResult {
+  const errors: string[] = [];
+  if (!Array.isArray(brackets) || brackets.length === 0) {
+    errors.push('Progressive income tax brackets (pitBracketsLak) are missing or empty.');
+    return { valid: false, code: 'PAYROLL_POLICY_INVALID', errors };
+  }
+
+  let prevUpper: number | null = -1;
+  let openTopCount = 0;
+
+  for (let idx = 0; idx < brackets.length; idx++) {
+    const b = brackets[idx];
+    if (!b || typeof b !== 'object') {
+      errors.push(`PIT bracket #${idx + 1} is malformed.`);
+      continue;
+    }
+    if (typeof b.ratePercent !== 'number' || !Number.isFinite(b.ratePercent) || b.ratePercent < 0 || b.ratePercent > 100) {
+      errors.push(`PIT bracket #${idx + 1} has invalid ratePercent (${String(b.ratePercent)}). Expected 0..100.`);
+    }
+    if (b.upToLak === null) {
+      openTopCount += 1;
+      if (idx !== brackets.length - 1) {
+        errors.push(`Open-ended top PIT bracket (upToLak: null) must be the final bracket.`);
+      }
+    } else {
+      if (typeof b.upToLak !== 'number' || !Number.isFinite(b.upToLak) || b.upToLak <= 0) {
+        errors.push(`PIT bracket #${idx + 1} upToLak must be a positive number or null.`);
+      } else if (prevUpper !== null && b.upToLak <= prevUpper) {
+        errors.push(`PIT bracket #${idx + 1} upToLak (${b.upToLak}) must strictly exceed previous bound (${prevUpper}).`);
+      } else {
+        prevUpper = b.upToLak;
+      }
+    }
+  }
+
+  if (openTopCount !== 1) {
+    errors.push('PIT brackets must terminate with exactly one top open-ended bracket (upToLak: null).');
+  }
+
+  return {
+    valid: errors.length === 0,
+    code: errors.length === 0 ? 'PAYROLL_POLICY_VALID' : 'PAYROLL_POLICY_INVALID',
+    errors,
+  };
+}
+
+export function validatePayrollPolicyConfig(
+  config: Partial<OrganizationTaxPayrollConfig> | null | undefined,
+): PayrollPolicyValidationResult {
+  const errors: string[] = [];
+  if (!config || typeof config !== 'object') {
+    return { valid: false, code: 'PAYROLL_POLICY_INVALID', errors: ['Organization tax/payroll policy configuration is missing.'] };
+  }
+
+  const bracketCheck = validatePitBrackets(config.pitBracketsLak);
+  errors.push(...bracketCheck.errors);
+
+  if (
+    typeof config.ssoEmployeePercent !== 'number' ||
+    !Number.isFinite(config.ssoEmployeePercent) ||
+    config.ssoEmployeePercent < 0 ||
+    config.ssoEmployeePercent > 30
+  ) {
+    errors.push('ssoEmployeePercent must be a number between 0 and 30.');
+  }
+  if (
+    typeof config.ssoEmployerPercent !== 'number' ||
+    !Number.isFinite(config.ssoEmployerPercent) ||
+    config.ssoEmployerPercent < 0 ||
+    config.ssoEmployerPercent > 30
+  ) {
+    errors.push('ssoEmployerPercent must be a number between 0 and 30.');
+  }
+  if (
+    typeof config.workingHoursPerDay !== 'number' ||
+    !Number.isFinite(config.workingHoursPerDay) ||
+    config.workingHoursPerDay < 4 ||
+    config.workingHoursPerDay > 16
+  ) {
+    errors.push('workingHoursPerDay must be between 4 and 16.');
+  }
+
+  return {
+    valid: errors.length === 0,
+    code: errors.length === 0 ? 'PAYROLL_POLICY_VALID' : 'PAYROLL_POLICY_INVALID',
+    errors,
+  };
+}
+
+export function validatePayrollPeriodDates(period: {
+  startDate: string;
+  endDate: string;
+  cutoffDate: string;
+  payDate: string;
+}): PayrollPolicyValidationResult {
+  const errors: string[] = [];
+  const isoRe = /^\d{4}-\d{2}-\d{2}$/;
+  for (const [k, v] of Object.entries(period)) {
+    if (!isoRe.test(v)) errors.push(`Payroll period ${k} must be YYYY-MM-DD.`);
+  }
+  if (errors.length === 0) {
+    if (period.startDate > period.endDate) errors.push('Payroll period startDate cannot be after endDate.');
+    if (period.cutoffDate < period.startDate) errors.push('Payroll period cutoffDate cannot precede startDate.');
+    if (period.payDate < period.cutoffDate) errors.push('Payroll period payDate cannot precede cutoffDate.');
+  }
+  return {
+    valid: errors.length === 0,
+    code: errors.length === 0 ? 'PAYROLL_PERIOD_VALID' : 'PAYROLL_POLICY_INVALID',
+    errors,
+  };
+}
+
+export function validateEmployeePayrollInput(input: EmployeePayrollInput): PayrollPolicyValidationResult {
+  const errors: string[] = [];
+
+  const bracketCheck = validatePitBrackets(input.pitBracketsLak);
+  errors.push(...bracketCheck.errors);
+
+  try {
+    const baseCents = parseDecimalToCents(input.baseSalaryLak);
+    if (baseCents < 0n) errors.push(`Base salary cannot be negative (${input.baseSalaryLak}).`);
+  } catch (e) {
+    errors.push(e instanceof Error ? e.message : 'Invalid baseSalaryLak');
+  }
+
+  if (!Number.isInteger(input.workingDaysPerMonth) || input.workingDaysPerMonth < 1 || input.workingDaysPerMonth > 31) {
+    errors.push(`workingDaysPerMonth (${input.workingDaysPerMonth}) must be an integer between 1 and 31.`);
+  }
+
+  try {
+    const wh = parseDecimalToCents(input.workingHoursPerDay);
+    if (wh < 100n || wh > 2400n) errors.push('workingHoursPerDay must be between 1.00 and 24.00.');
+  } catch (e) {
+    errors.push(e instanceof Error ? e.message : 'Invalid workingHoursPerDay');
+  }
+
+  try {
+    const unpaid = parseDecimalToCents(input.unpaidAbsenceDays);
+    if (unpaid < 0n) errors.push('unpaidAbsenceDays cannot be negative.');
+  } catch (e) {
+    errors.push(e instanceof Error ? e.message : 'Invalid unpaidAbsenceDays');
+  }
+
+  try {
+    const cap = parseDecimalToCents(input.ssoCapLak);
+    const empRate = parseDecimalToCents(input.ssoEmployeeRatePercent);
+    const erRate = parseDecimalToCents(input.ssoEmployerRatePercent);
+    if (cap < 0n) errors.push('ssoCapLak cannot be negative.');
+    if (empRate < 0n || empRate > 3000n) errors.push('ssoEmployeeRatePercent must be between 0% and 30%.');
+    if (erRate < 0n || erRate > 3000n) errors.push('ssoEmployerRatePercent must be between 0% and 30%.');
+  } catch (e) {
+    errors.push(e instanceof Error ? e.message : 'Invalid SSO configuration');
+  }
+
+  for (const comp of input.components || []) {
+    try {
+      const amt = parseDecimalToCents(comp.amountLak);
+      if (amt < 0n) errors.push(`Salary component ${comp.componentCode} amount cannot be negative.`);
+    } catch (e) {
+      errors.push(`Salary component ${comp.componentCode}: ${e instanceof Error ? e.message : 'invalid decimal'}`);
+    }
+  }
+
+  for (const ot of input.verifiedOvertimes || []) {
+    try {
+      const hrs = parseDecimalToCents(ot.verifiedHours);
+      const mult = parseDecimalToCents(ot.rateMultiplier);
+      if (hrs < 0n) errors.push(`OT ${ot.rateCategory} verifiedHours cannot be negative.`);
+      if (mult < 100n || mult > 500n) errors.push(`OT ${ot.rateCategory} rateMultiplier must be between 1.00x and 5.00x.`);
+    } catch (e) {
+      errors.push(`OT ${ot.rateCategory}: ${e instanceof Error ? e.message : 'invalid decimal'}`);
+    }
+  }
+
+  return {
+    valid: errors.length === 0,
+    code: errors.length === 0 ? 'PAYROLL_INPUT_VALID' : 'PAYROLL_POLICY_INVALID',
+    errors,
+  };
+}
+
+/**
+ * Progressive Personal Income Tax calculation strictly from validated configurable brackets (NO hardcoded rates).
+ * Throws `PAYROLL_POLICY_INVALID` when brackets are missing or invalid (NEVER silently returns 0 tax).
  */
 export function calculateProgressiveIncomeTaxCents(
   taxableIncomeCents: bigint,
   brackets: OrganizationTaxPayrollConfig['pitBracketsLak'],
 ): bigint {
-  if (taxableIncomeCents <= 0n || !brackets || brackets.length === 0) return 0n;
+  const check = validatePitBrackets(brackets);
+  if (!check.valid) {
+    const err = new Error(`Invalid PIT tax policy: ${check.errors.join(' ')}`);
+    (err as Error & { code?: string }).code = 'PAYROLL_POLICY_INVALID';
+    throw err;
+  }
+  if (taxableIncomeCents <= 0n) return 0n;
 
   const sorted = [...brackets].sort((a, b) => {
     if (a.upToLak === null) return 1;
@@ -164,14 +363,21 @@ export function calculateProgressiveIncomeTaxCents(
 }
 
 /**
- * Computes a complete, deterministic, zero-float-drift employee payslip.
+ * Computes a complete, deterministic, zero-float-drift employee payslip after strict policy validation.
  */
 export function calculateEmployeePayslip(input: EmployeePayrollInput): ComputedEmployeePayslip {
+  const validation = validateEmployeePayrollInput(input);
+  if (!validation.valid) {
+    const err = new Error(`Payroll policy validation failed: ${validation.errors.join(' ')}`);
+    (err as Error & { code?: string }).code = 'PAYROLL_POLICY_INVALID';
+    throw err;
+  }
+
   const details: ComputedPayrollDetailLine[] = [];
 
   const baseSalaryCents = parseDecimalToCents(input.baseSalaryLak);
-  const workingDays = Math.max(1, input.workingDaysPerMonth || 22);
-  const workingHoursPerDayScaled = parseDecimalToCents(input.workingHoursPerDay || 8); // e.g., 800n
+  const workingDays = input.workingDaysPerMonth;
+  const workingHoursPerDayScaled = parseDecimalToCents(input.workingHoursPerDay); // e.g., 800n
   const totalMonthlyHoursScaled = BigInt(workingDays) * workingHoursPerDayScaled; // e.g., 22 * 800 = 17600n
 
   details.push({

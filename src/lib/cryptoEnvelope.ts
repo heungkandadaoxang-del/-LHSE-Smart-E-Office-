@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { KeyManagementServiceClient } from '@google-cloud/kms';
 
 /**
- * LHSE Smart E-Office V3.0 — Domain-Separated Cryptographic Key Management & Cloud KMS Envelope Encryption.
+ * LHSE Smart E-Office V3.1 — Domain-Separated Cryptographic Key Management & Cloud KMS Envelope Encryption.
  *
  * Production security guarantees:
  * 1. Strict key separation across 5 domains:
@@ -11,11 +11,17 @@ import { KeyManagementServiceClient } from '@google-cloud/kms';
  *    - 'download_token'   -> DOWNLOAD_TOKEN_SIGNING_KEY (+ DOWNLOAD_TOKEN_SIGNING_KEY_PREVIOUS)
  *    - 'audit_checkpoint' -> AUDIT_CHECKPOINT_KEY (+ AUDIT_CHECKPOINT_KEY_PREVIOUS)
  *    - 'session_binding'  -> SESSION_BINDING_SECRET (+ SESSION_BINDING_SECRET_PREVIOUS)
- * 2. Authentic Google Cloud KMS (`@google-cloud/kms`) DEK wrapping/unwrapping when `GCP_KMS_KEY_RESOURCE` is provisioned.
- * 3. Live connectivity verification (`verifyKmsConnectivity`) — NEVER claims KMS active just because an env var is set.
- * 4. Fails closed in production (`NODE_ENV === 'production'`) if required external keys are missing.
- * 5. Supports zero-downtime key rotation via version tags and `*_PREVIOUS` fallback verification/decryption.
- * 6. Backward-compatible decryption of V2.2 envelopes (`v22:aes256gcm`) and blobs (`LHSE22`).
+ * 2. Authentic Google Cloud KMS (`@google-cloud/kms`) DEK wrapping/unwrapping wired directly into
+ *    async secret & binary envelope helpers (`encryptSecretEnvelopeAsync` / `decryptSecretEnvelopeAsync` /
+ *    `encryptBinaryBufferAsync` / `decryptBinaryBufferAsync`) whenever `GCP_KMS_KEY_RESOURCE` is active.
+ * 3. Versioned envelope formats:
+ *    - Text V3.1 KMS:  `v31:kms-aes256gcm:<provider>:<keyVersionB64>:<wrappedDekB64>:<dataIvB64>:<dataTagB64>:<dataCtB64>`
+ *    - Text V3.0 KEK:  `v30:aes256gcm:<keyVersion>:<wrapIv>:<wrapTag>:<wrappedDek>:<dataIv>:<dataTag>:<dataCt>`
+ *    - Text V2.2 KEK:  `v22:aes256gcm:...` (read-only backward compatibility)
+ *    - Binary V3.1 KMS: `LHSE31` + uint16(headerJsonLen) + headerJson + uint16(wrappedDekLen) + wrappedDek + dataIv(12) + dataTag(16) + ciphertext
+ *    - Binary V3.0/V2.2: `LHSE30` / `LHSE22` (backward compatible decryption)
+ * 4. Live connectivity + round-trip verification (`verifyKmsConnectivity`) distinguishing CONFIGURED, CONNECTED, and VERIFIED.
+ * 5. Fails closed in production (`NODE_ENV === 'production'`) — NEVER silently downgrades to dev-derived keys.
  */
 
 export type CryptoKeyDomain = 'mfa' | 'vault' | 'download_token' | 'audit_checkpoint' | 'session_binding';
@@ -29,8 +35,15 @@ export type SecurityCheckState =
   | 'BLOCKED'
   | 'FAILED';
 
+export interface KmsClientLike {
+  getCryptoKey?: KeyManagementServiceClient['getCryptoKey'];
+  encrypt: KeyManagementServiceClient['encrypt'];
+  decrypt: KeyManagementServiceClient['decrypt'];
+}
+
 const ENVELOPE_PREFIX_V22 = 'v22:aes256gcm';
 const ENVELOPE_PREFIX_V30 = 'v30:aes256gcm';
+const ENVELOPE_PREFIX_V31_KMS = 'v31:kms-aes256gcm';
 
 const DOMAIN_ENV_MAP: Record<CryptoKeyDomain, { primary: string; previous: string }> = {
   mfa: { primary: 'MFA_ENCRYPTION_KEY', previous: 'MFA_ENCRYPTION_KEY_PREVIOUS' },
@@ -52,6 +65,10 @@ function getKmsClient(): KeyManagementServiceClient {
 
 export function getConfiguredKmsResource(env: NodeJS.ProcessEnv = process.env): string {
   return (env.GCP_KMS_KEY_RESOURCE || '').trim();
+}
+
+export function isValidKmsResourceFormat(resourceName: string): boolean {
+  return /^projects\/[^/]+\/locations\/[^/]+\/keyRings\/[^/]+\/cryptoKeys\/[^/]+$/.test(resourceName);
 }
 
 export function parseExternalKeyMaterial(raw: string, envVarLabel = 'ENCRYPTION_KEY'): Buffer {
@@ -142,7 +159,6 @@ export function resolveDomainKey(
     devKey = crypto.createHash('sha256').update(runtimeSeed, 'utf8').digest();
     cachedDevKeys.set(domain, devKey);
   }
-  // For V2.2 backward compatibility on 'mfa' and 'vault' in dev mode, include legacy v22 dev key in previousKeys
   if (domain === 'mfa' || domain === 'vault' || domain === 'download_token') {
     const legacySeed = `${env.DATABASE_URL || 'lhse-dev'}:${env.APP_URL || 'local'}:v22-kek`;
     previousList.push(crypto.createHash('sha256').update(legacySeed, 'utf8').digest());
@@ -177,7 +193,9 @@ export interface DomainKeyStatus {
 export interface KmsConnectivityResult {
   configured: boolean;
   connected: boolean;
+  roundTripVerified: boolean;
   resourceName: string | null;
+  primaryKeyVersion: string | null;
   status: SecurityCheckState;
   detail: string;
   checkedAt: string;
@@ -213,7 +231,7 @@ export function getEncryptionKeyConfigurationStatus(env: NodeJS.ProcessEnv = pro
   const kmsConfigured = getConfiguredKmsResource(env).length > 0;
 
   let mode: 'GCP_KMS' | 'EXTERNAL_ENV_KEK' | 'DEV_FALLBACK_ONLY' = 'DEV_FALLBACK_ONLY';
-  if (kmsConfigured && allProductionDomainsConfigured) {
+  if (kmsConfigured) {
     mode = 'GCP_KMS';
   } else if (anyConfigured) {
     mode = 'EXTERNAL_ENV_KEK';
@@ -221,7 +239,7 @@ export function getEncryptionKeyConfigurationStatus(env: NodeJS.ProcessEnv = pro
 
   let status: SecurityCheckState = 'BLOCKED';
   if (allProductionDomainsConfigured && kmsConfigured) {
-    status = 'CONFIGURED'; // Must run verifyKmsConnectivity() to promote to CONNECTED
+    status = 'CONFIGURED'; // Must run verifyKmsConnectivity() to promote to CONNECTED / VERIFIED
   } else if (anyConfigured || kmsConfigured) {
     status = 'PARTIAL';
   }
@@ -237,12 +255,17 @@ export function getEncryptionKeyConfigurationStatus(env: NodeJS.ProcessEnv = pro
 }
 
 /**
- * Performs a real Google Cloud KMS API metadata probe (`getCryptoKey`) to verify credentials & IAM access.
- * Never claims CONNECTED merely because `GCP_KMS_KEY_RESOURCE` is present in environment variables.
+ * Performs a real Google Cloud KMS API metadata probe (`getCryptoKey`) AND live encrypt/decrypt round-trip probe.
+ * Clearly distinguishes:
+ * - BLOCKED: GCP_KMS_KEY_RESOURCE not provisioned
+ * - FAILED: Invalid resource format or API call/IAM error
+ * - CONNECTED: CryptoKey metadata verified ENABLED, round-trip probe skipped or unavailable
+ * - VERIFIED: CryptoKey metadata ENABLED AND live KMS encrypt+decrypt round-trip with AAD succeeded
  */
 export async function verifyKmsConnectivity(options?: {
   env?: NodeJS.ProcessEnv;
-  client?: Pick<KeyManagementServiceClient, 'getCryptoKey'>;
+  client?: Partial<KmsClientLike>;
+  skipRoundTrip?: boolean;
 }): Promise<KmsConnectivityResult> {
   const env = options?.env ?? process.env;
   const checkedAt = new Date().toISOString();
@@ -252,18 +275,22 @@ export async function verifyKmsConnectivity(options?: {
     return {
       configured: false,
       connected: false,
+      roundTripVerified: false,
       resourceName: null,
+      primaryKeyVersion: null,
       status: 'BLOCKED',
       detail: 'GCP_KMS_KEY_RESOURCE is not configured. Cloud KMS envelope wrapping is not active in this runtime.',
       checkedAt,
     };
   }
 
-  if (!/^projects\/[^/]+\/locations\/[^/]+\/keyRings\/[^/]+\/cryptoKeys\/[^/]+$/.test(resourceName)) {
+  if (!isValidKmsResourceFormat(resourceName)) {
     return {
       configured: true,
       connected: false,
+      roundTripVerified: false,
       resourceName,
+      primaryKeyVersion: null,
       status: 'FAILED',
       detail: 'GCP_KMS_KEY_RESOURCE format is invalid. Expected projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>.',
       checkedAt,
@@ -271,25 +298,69 @@ export async function verifyKmsConnectivity(options?: {
   }
 
   try {
-    const client = options?.client ?? getKmsClient();
+    const client = (options?.client ?? getKmsClient()) as KmsClientLike;
+    if (!client.getCryptoKey) {
+      throw new Error('KMS client does not implement getCryptoKey.');
+    }
     const [cryptoKey] = await client.getCryptoKey({ name: resourceName });
     const primaryState = cryptoKey?.primary?.state ?? 'UNKNOWN';
+    const primaryKeyVersion = cryptoKey?.primary?.name ? String(cryptoKey.primary.name) : null;
+
     if (String(primaryState) !== 'ENABLED') {
       return {
         configured: true,
         connected: false,
+        roundTripVerified: false,
         resourceName,
+        primaryKeyVersion,
         status: 'FAILED',
         detail: `Cloud KMS key reachable but primary version state is ${String(primaryState)} (expected ENABLED).`,
         checkedAt,
       };
     }
+
+    if (options?.skipRoundTrip || !client.encrypt || !client.decrypt) {
+      return {
+        configured: true,
+        connected: true,
+        roundTripVerified: false,
+        resourceName,
+        primaryKeyVersion,
+        status: 'CONNECTED',
+        detail: 'Cloud KMS CryptoKey verified ENABLED via metadata API; encrypt/decrypt round-trip not yet executed.',
+        checkedAt,
+      };
+    }
+
+    // Real encrypt/decrypt round-trip probe using a fresh random 32-byte synthetic probe key and AAD
+    const probePlaintext = crypto.randomBytes(32);
+    const probeAad = `lhse-kms-probe:${checkedAt}`;
+    const wrapped = await wrapDekWithCloudKms(probePlaintext, probeAad, { env, client });
+    const unwrapped = await unwrapDekWithCloudKms(wrapped.wrappedDek, probeAad, { env, client });
+    const matched =
+      unwrapped.length === probePlaintext.length && crypto.timingSafeEqual(unwrapped, probePlaintext);
+
+    if (!matched) {
+      return {
+        configured: true,
+        connected: true,
+        roundTripVerified: false,
+        resourceName,
+        primaryKeyVersion: wrapped.keyVersionName || primaryKeyVersion,
+        status: 'FAILED',
+        detail: 'Cloud KMS round-trip probe returned mismatched plaintext.',
+        checkedAt,
+      };
+    }
+
     return {
       configured: true,
       connected: true,
+      roundTripVerified: true,
       resourceName,
-      status: 'CONNECTED',
-      detail: 'Cloud KMS CryptoKey verified ENABLED via live GCP API call.',
+      primaryKeyVersion: wrapped.keyVersionName || primaryKeyVersion,
+      status: 'VERIFIED',
+      detail: 'Cloud KMS CryptoKey verified ENABLED and live encrypt/decrypt DEK round-trip succeeded.',
       checkedAt,
     };
   } catch (error: unknown) {
@@ -297,7 +368,9 @@ export async function verifyKmsConnectivity(options?: {
     return {
       configured: true,
       connected: false,
+      roundTripVerified: false,
       resourceName,
+      primaryKeyVersion: null,
       status: 'FAILED',
       detail: `Cloud KMS live verification failed: ${msg.slice(0, 180)}`,
       checkedAt,
@@ -313,7 +386,7 @@ export async function wrapDekWithCloudKms(
   aadContext: string,
   options?: {
     env?: NodeJS.ProcessEnv;
-    client?: Pick<KeyManagementServiceClient, 'encrypt'>;
+    client?: Pick<KmsClientLike, 'encrypt'>;
   },
 ): Promise<{ wrappedDek: Buffer; keyVersionName: string }> {
   const env = options?.env ?? process.env;
@@ -343,11 +416,12 @@ export async function unwrapDekWithCloudKms(
   aadContext: string,
   options?: {
     env?: NodeJS.ProcessEnv;
-    client?: Pick<KeyManagementServiceClient, 'decrypt'>;
+    client?: Pick<KmsClientLike, 'decrypt'>;
+    resourceNameOverride?: string;
   },
 ): Promise<Buffer> {
   const env = options?.env ?? process.env;
-  const resourceName = getConfiguredKmsResource(env);
+  const resourceName = options?.resourceNameOverride || getConfiguredKmsResource(env);
   if (!resourceName) {
     const err = new Error('Cloud KMS key resource is not configured.');
     (err as Error & { code?: string }).code = 'KMS_NOT_CONFIGURED';
@@ -365,17 +439,18 @@ export async function unwrapDekWithCloudKms(
   return Buffer.from(result.plaintext as Uint8Array);
 }
 
-/**
- * Encrypts a UTF-8 secret (e.g. Base32 TOTP secret) using AES-256-GCM envelope encryption
- * bound to record identity via AAD and isolated to the specified key domain (default 'mfa').
- */
+// ============================================================================
+// SYNCHRONOUS LOCAL KEK ENVELOPE HELPERS (V3.0 / V2.2 COMPATIBLE)
+// ============================================================================
+
 export function encryptSecretEnvelope(
   plaintext: string,
   aadContext: string,
   overrideKey?: string,
   domain: CryptoKeyDomain = 'mfa',
+  env: NodeJS.ProcessEnv = process.env,
 ): string {
-  const resolved = resolveDomainKey(domain, { overrideKey });
+  const resolved = resolveDomainKey(domain, { overrideKey, env });
   const dek = crypto.randomBytes(32);
 
   const dataIv = crypto.randomBytes(12);
@@ -430,6 +505,7 @@ export function decryptSecretEnvelope(
   overrideKey?: string,
   domain: CryptoKeyDomain = 'mfa',
   previousOverrideKeys?: string[],
+  env: NodeJS.ProcessEnv = process.env,
 ): string {
   const parts = envelope.split(':');
   const prefix = `${parts[0]}:${parts[1]}`;
@@ -442,7 +518,7 @@ export function decryptSecretEnvelope(
     throw err;
   }
 
-  const resolved = resolveDomainKey(domain, { overrideKey, previousOverrideKeys });
+  const resolved = resolveDomainKey(domain, { overrideKey, previousOverrideKeys, env });
   const candidateKeys = [resolved.key, ...resolved.previousKeys];
 
   let lastError: unknown;
@@ -456,17 +532,134 @@ export function decryptSecretEnvelope(
   throw lastError instanceof Error ? lastError : new Error('Failed to decrypt secret envelope.');
 }
 
+// ============================================================================
+// V3.1 ASYNC CLOUD KMS-AWARE SECRET & BINARY ENVELOPE ENCRYPTION
+// ============================================================================
+
+export interface EnvelopeEncryptionOptions {
+  domain?: CryptoKeyDomain;
+  overrideKey?: string;
+  previousOverrideKeys?: string[];
+  env?: NodeJS.ProcessEnv;
+  kmsClient?: Pick<KmsClientLike, 'encrypt' | 'decrypt'>;
+}
+
 /**
- * Encrypts binary file buffers for private storage at rest using AES-256-GCM
- * with domain-isolated VAULT_ENCRYPTION_KEY and per-blob DEK envelope.
+ * Encrypts a UTF-8 secret with AES-256-GCM using a fresh 32-byte random DEK.
+ * When `GCP_KMS_KEY_RESOURCE` is configured, wraps the DEK directly through Google Cloud KMS
+ * and emits a versioned `v31:kms-aes256gcm:...` envelope with provider & keyVersion metadata.
+ * Otherwise falls back to domain-separated external KEK (`v30:aes256gcm`), failing closed in production.
+ */
+export async function encryptSecretEnvelopeAsync(
+  plaintext: string,
+  aadContext: string,
+  options?: EnvelopeEncryptionOptions,
+): Promise<string> {
+  const env = options?.env ?? process.env;
+  const domain = options?.domain ?? 'mfa';
+  const kmsResource = getConfiguredKmsResource(env);
+
+  if (kmsResource) {
+    const dek = crypto.randomBytes(32);
+    const dataIv = crypto.randomBytes(12);
+    const dataCipher = crypto.createCipheriv('aes-256-gcm', dek, dataIv);
+    dataCipher.setAAD(Buffer.from(aadContext, 'utf8'));
+    const dataCiphertext = Buffer.concat([dataCipher.update(plaintext, 'utf8'), dataCipher.final()]);
+    const dataTag = dataCipher.getAuthTag();
+
+    const wrapAad = `dek:${domain}:${aadContext}`;
+    const wrapped = await wrapDekWithCloudKms(dek, wrapAad, { env, client: options?.kmsClient });
+    const keyVersionB64 = Buffer.from(wrapped.keyVersionName, 'utf8').toString('base64url');
+
+    return [
+      ENVELOPE_PREFIX_V31_KMS,
+      'gcp-kms',
+      keyVersionB64,
+      wrapped.wrappedDek.toString('base64url'),
+      dataIv.toString('base64url'),
+      dataTag.toString('base64url'),
+      dataCiphertext.toString('base64url'),
+    ].join(':');
+  }
+
+  return encryptSecretEnvelope(plaintext, aadContext, options?.overrideKey, domain, env);
+}
+
+/**
+ * Decrypts `v31:kms-aes256gcm` (via Google Cloud KMS `unwrapDekWithCloudKms`),
+ * as well as backward-compatible `v30:aes256gcm` and `v22:aes256gcm` envelopes.
+ */
+export async function decryptSecretEnvelopeAsync(
+  envelope: string,
+  aadContext: string,
+  options?: EnvelopeEncryptionOptions,
+): Promise<string> {
+  const env = options?.env ?? process.env;
+  const domain = options?.domain ?? 'mfa';
+
+  if (envelope.startsWith(`${ENVELOPE_PREFIX_V31_KMS}:`)) {
+    const parts = envelope.split(':');
+    if (parts.length !== 8) {
+      const err = new Error('Malformed v31 KMS encryption envelope.');
+      (err as Error & { code?: string }).code = 'ENCRYPTION_ENVELOPE_INVALID';
+      throw err;
+    }
+    const [, , provider, keyVersionB64, wrappedDekB64, dataIvB64, dataTagB64, dataCtB64] = parts;
+    if (provider !== 'gcp-kms') {
+      const err = new Error(`Unsupported KMS envelope provider: ${provider}`);
+      (err as Error & { code?: string }).code = 'ENCRYPTION_ENVELOPE_INVALID';
+      throw err;
+    }
+    const keyVersionName = Buffer.from(keyVersionB64, 'base64url').toString('utf8');
+    // Extract CryptoKey resource name (strip optional /cryptoKeyVersions/<n> suffix for KMS decrypt call)
+    const cryptoKeyResource = keyVersionName.replace(/\/cryptoKeyVersions\/[^/]+$/, '') || getConfiguredKmsResource(env);
+    const wrapAad = `dek:${domain}:${aadContext}`;
+    const dek = await unwrapDekWithCloudKms(Buffer.from(wrappedDekB64, 'base64url'), wrapAad, {
+      env,
+      client: options?.kmsClient,
+      resourceNameOverride: cryptoKeyResource,
+    });
+
+    const dataDecipher = crypto.createDecipheriv('aes-256-gcm', dek, Buffer.from(dataIvB64, 'base64url'));
+    dataDecipher.setAAD(Buffer.from(aadContext, 'utf8'));
+    dataDecipher.setAuthTag(Buffer.from(dataTagB64, 'base64url'));
+    const plaintext = Buffer.concat([dataDecipher.update(Buffer.from(dataCtB64, 'base64url')), dataDecipher.final()]);
+    return plaintext.toString('utf8');
+  }
+
+  return decryptSecretEnvelope(
+    envelope,
+    aadContext,
+    options?.overrideKey,
+    domain,
+    options?.previousOverrideKeys,
+    env,
+  );
+}
+
+/**
+ * Safely re-wraps an existing envelope (V2.2 / V3.0 / older KMS key version) to the current active key/KMS version.
+ */
+export async function rewrapSecretEnvelopeAsync(
+  existingEnvelope: string,
+  aadContext: string,
+  options?: EnvelopeEncryptionOptions,
+): Promise<string> {
+  const plaintext = await decryptSecretEnvelopeAsync(existingEnvelope, aadContext, options);
+  return encryptSecretEnvelopeAsync(plaintext, aadContext, options);
+}
+
+/**
+ * Synchronous binary buffer encryption (V3.0 local KEK fallback).
  */
 export function encryptBinaryBuffer(
   buffer: Buffer,
   aadContext: string,
   overrideKey?: string,
   domain: CryptoKeyDomain = 'vault',
+  env: NodeJS.ProcessEnv = process.env,
 ): Buffer {
-  const resolved = resolveDomainKey(domain, { overrideKey });
+  const resolved = resolveDomainKey(domain, { overrideKey, env });
   const dek = crypto.randomBytes(32);
 
   const dataIv = crypto.randomBytes(12);
@@ -491,9 +684,10 @@ export function decryptBinaryBuffer(
   overrideKey?: string,
   domain: CryptoKeyDomain = 'vault',
   previousOverrideKeys?: string[],
+  env: NodeJS.ProcessEnv = process.env,
 ): Buffer {
   const header = encrypted.subarray(0, 6).toString('ascii');
-  const resolved = resolveDomainKey(domain, { overrideKey, previousOverrideKeys });
+  const resolved = resolveDomainKey(domain, { overrideKey, previousOverrideKeys, env });
   const candidateKeys = [resolved.key, ...resolved.previousKeys];
 
   if (header === 'LHSE30' && encrypted.length >= 94) {
@@ -528,7 +722,7 @@ export function decryptBinaryBuffer(
     const iv = encrypted.subarray(6, 18);
     const tag = encrypted.subarray(18, 34);
     const ciphertext = encrypted.subarray(34);
-    const mfaResolved = resolveDomainKey('mfa', { overrideKey });
+    const mfaResolved = resolveDomainKey('mfa', { overrideKey, env });
     const legacyCandidates = [...candidateKeys, mfaResolved.key, ...mfaResolved.previousKeys];
 
     let lastErr: unknown;
@@ -546,6 +740,119 @@ export function decryptBinaryBuffer(
   }
 
   throw new Error('Corrupted encrypted vault blob.');
+}
+
+/**
+ * V3.1 Async KMS-Aware Binary Vault Blob Encryption (`LHSE31` when GCP Cloud KMS active, `LHSE30` otherwise).
+ */
+export async function encryptBinaryBufferAsync(
+  buffer: Buffer,
+  aadContext: string,
+  options?: EnvelopeEncryptionOptions,
+): Promise<Buffer> {
+  const env = options?.env ?? process.env;
+  const domain = options?.domain ?? 'vault';
+  const kmsResource = getConfiguredKmsResource(env);
+
+  if (kmsResource) {
+    const dek = crypto.randomBytes(32);
+    const dataIv = crypto.randomBytes(12);
+    const dataCipher = crypto.createCipheriv('aes-256-gcm', dek, dataIv);
+    dataCipher.setAAD(Buffer.from(`blob:${domain}:${aadContext}`, 'utf8'));
+    const ciphertext = Buffer.concat([dataCipher.update(buffer), dataCipher.final()]);
+    const dataTag = dataCipher.getAuthTag();
+
+    const wrapped = await wrapDekWithCloudKms(dek, `blob-dek:${domain}:${aadContext}`, {
+      env,
+      client: options?.kmsClient,
+    });
+    const headerMeta = Buffer.from(
+      JSON.stringify({ provider: 'gcp-kms', keyVersion: wrapped.keyVersionName, domain }),
+      'utf8',
+    );
+    const headerLenBuf = Buffer.alloc(2);
+    headerLenBuf.writeUInt16BE(headerMeta.length, 0);
+    const wrappedLenBuf = Buffer.alloc(2);
+    wrappedLenBuf.writeUInt16BE(wrapped.wrappedDek.length, 0);
+
+    return Buffer.concat([
+      Buffer.from('LHSE31', 'ascii'),
+      headerLenBuf,
+      headerMeta,
+      wrappedLenBuf,
+      wrapped.wrappedDek,
+      dataIv,
+      dataTag,
+      ciphertext,
+    ]);
+  }
+
+  return encryptBinaryBuffer(buffer, aadContext, options?.overrideKey, domain, env);
+}
+
+/**
+ * V3.1 Async KMS-Aware Binary Vault Blob Decryption (`LHSE31`, `LHSE30`, `LHSE22`).
+ */
+export async function decryptBinaryBufferAsync(
+  encrypted: Buffer,
+  aadContext: string,
+  options?: EnvelopeEncryptionOptions,
+): Promise<Buffer> {
+  const env = options?.env ?? process.env;
+  const domain = options?.domain ?? 'vault';
+  const magic = encrypted.subarray(0, 6).toString('ascii');
+
+  if (magic === 'LHSE31' && encrypted.length >= 38) {
+    let offset = 6;
+    const headerLen = encrypted.readUInt16BE(offset);
+    offset += 2;
+    if (offset + headerLen + 2 > encrypted.length) {
+      throw new Error('Corrupted LHSE31 header length.');
+    }
+    const headerMeta = JSON.parse(encrypted.subarray(offset, offset + headerLen).toString('utf8')) as {
+      provider?: string;
+      keyVersion?: string;
+      domain?: string;
+    };
+    offset += headerLen;
+    const wrappedLen = encrypted.readUInt16BE(offset);
+    offset += 2;
+    if (offset + wrappedLen + 28 > encrypted.length) {
+      throw new Error('Corrupted LHSE31 wrapped DEK payload.');
+    }
+    const wrappedDek = encrypted.subarray(offset, offset + wrappedLen);
+    offset += wrappedLen;
+    const dataIv = encrypted.subarray(offset, offset + 12);
+    offset += 12;
+    const dataTag = encrypted.subarray(offset, offset + 16);
+    offset += 16;
+    const ciphertext = encrypted.subarray(offset);
+
+    if (headerMeta.provider !== 'gcp-kms') {
+      throw new Error(`Unsupported LHSE31 provider: ${headerMeta.provider || 'unknown'}`);
+    }
+    const cryptoKeyResource =
+      (headerMeta.keyVersion || '').replace(/\/cryptoKeyVersions\/[^/]+$/, '') || getConfiguredKmsResource(env);
+    const dek = await unwrapDekWithCloudKms(wrappedDek, `blob-dek:${domain}:${aadContext}`, {
+      env,
+      client: options?.kmsClient,
+      resourceNameOverride: cryptoKeyResource,
+    });
+
+    const dataDecipher = crypto.createDecipheriv('aes-256-gcm', dek, dataIv);
+    dataDecipher.setAAD(Buffer.from(`blob:${domain}:${aadContext}`, 'utf8'));
+    dataDecipher.setAuthTag(dataTag);
+    return Buffer.concat([dataDecipher.update(ciphertext), dataDecipher.final()]);
+  }
+
+  return decryptBinaryBuffer(
+    encrypted,
+    aadContext,
+    options?.overrideKey,
+    domain,
+    options?.previousOverrideKeys,
+    env,
+  );
 }
 
 // --- Domain-Separated HMAC Signing Helpers (Session Binding & Audit Integrity Checkpoints) ---

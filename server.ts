@@ -105,7 +105,8 @@ import {
   writeAuditLog,
   writeSecurityEvent,
 } from './src/db/repository.ts';
-import { listAttendanceDevices } from './src/db/hrmRepository.ts';
+import { listAttendanceDevices, listZktecoAgents } from './src/db/hrmRepository.ts';
+import { getFeatureGateSnapshot, resolveAppEnvironment } from './src/lib/featureGates.ts';
 import { hrmRouter } from './src/routes/hrmRoutes.ts';
 import {
   validateLakAmount,
@@ -478,9 +479,16 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(attachCorrelationId);
-  app.use(express.json({ limit: '1mb' }));
+  app.use(
+    express.json({
+      limit: '1mb',
+      verify: (req, _res, buf) => {
+        (req as Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+      },
+    }),
+  );
 
-  const isProd = process.env.NODE_ENV === 'production';
+  const isProd = resolveAppEnvironment() === 'production';
 
   // Production security headers & Firebase-compatible Content-Security-Policy
   app.use((req, res, next) => {
@@ -539,10 +547,13 @@ async function startServer() {
 
   // Liveness endpoint (sanitized infrastructure summary, zero secrets or DB error exposure)
   app.get('/api/health', (_req, res) => {
+    const featureGates = getFeatureGateSnapshot();
     res.json({
       ok: true,
       service: 'lhse-smart-e-office',
-      phase: '3.0',
+      phase: '3.1',
+      environment: featureGates.appEnv,
+      featureGates,
       security: {
         revocation: getFirebaseRevocationPolicySummary(),
         encryption: getEncryptionKeyConfigurationStatus(),
@@ -551,7 +562,7 @@ async function startServer() {
     });
   });
 
-  // V3.0 Part A — Honest Live Production Security Readiness & Infrastructure Status Probe
+  // V3.1 Honest Live Production Security Readiness & Infrastructure Status Probe
   app.get(
     '/api/security/status',
     requireAuth,
@@ -559,16 +570,28 @@ async function startServer() {
     async (_req: AuthRequest, res) => {
       try {
         const checkedAt = new Date().toISOString();
-        const [vaultLive, kmsLive, auditRoleLive, zktecoDevices] = await Promise.all([
+        const [vaultLive, kmsLive, auditRoleLive, zktecoDevices, zktecoAgentsList] = await Promise.all([
           checkVaultInfrastructureLive(),
           verifyKmsConnectivity(),
           inspectAuditDbRoleSeparation(),
           listAttendanceDevices().catch(() => []),
+          listZktecoAgents().catch(() => []),
         ]);
 
         const encCfg = getEncryptionKeyConfigurationStatus();
         const revocation = getFirebaseRevocationPolicySummary();
+        const featureGates = getFeatureGateSnapshot();
         const zktecoConnected = zktecoDevices.filter((d) => d.connectivityStatus === 'CONNECTED').length;
+        const activeAgents = zktecoAgentsList.filter((a) => a.status === 'ACTIVE' || a.status === 'ROTATING').length;
+
+        const kmsItemStatus =
+          kmsLive.roundTripVerified && encCfg.allProductionDomainsConfigured
+            ? 'VERIFIED'
+            : kmsLive.connected && encCfg.allProductionDomainsConfigured
+              ? 'CONNECTED'
+              : kmsLive.configured || encCfg.configuredExternalKey
+                ? 'PARTIAL'
+                : 'BLOCKED';
 
         const items: SecurityStatusItem[] = [
           {
@@ -603,14 +626,16 @@ async function startServer() {
           {
             id: 'kms-and-domain-keys',
             category: 'CRYPTO_KMS',
-            titleLo: 'Cloud KMS ແລະ ການແຍກກະແຈເຂົ້າລະຫັດ 5 ໂດເມນ',
-            titleEn: 'Google Cloud KMS & 5-Domain Key Separation',
-            status: kmsLive.connected && encCfg.allProductionDomainsConfigured ? 'CONNECTED' : kmsLive.configured || encCfg.configuredExternalKey ? 'PARTIAL' : 'BLOCKED',
-            detail: `${kmsLive.detail} | Domain keys configured: ${encCfg.domains.filter((d) => d.configured).length}/${encCfg.domains.length}.`,
+            titleLo: 'Cloud KMS (MFA · Private Profile · Vault Binary) & ກະແຈ 5 ໂດເມນ',
+            titleEn: 'Google Cloud KMS Envelope Wrapping & 5-Domain Key Separation',
+            status: kmsItemStatus,
+            detail: `${kmsLive.detail} | Call-sites wired: MFA, Employee Private Profile, Vault Binary. Domain keys configured: ${encCfg.domains.filter((d) => d.configured).length}/${encCfg.domains.length}.`,
             checkedAt,
             evidence: {
               kmsConfigured: kmsLive.configured,
               kmsConnected: kmsLive.connected,
+              kmsRoundTripVerified: kmsLive.roundTripVerified,
+              primaryKeyVersion: kmsLive.primaryKeyVersion,
               mode: encCfg.mode,
             },
           },
@@ -639,40 +664,67 @@ async function startServer() {
             evidence: {
               runtimeRole: auditRoleLive.runtimeRole,
               auditTableOwner: auditRoleLive.auditTableOwner,
+              runtimeIsSuperuser: auditRoleLive.runtimeIsSuperuser,
+              inheritedRoles: auditRoleLive.inheritedRoles,
               canUpdateAuditLogs: auditRoleLive.canUpdateAuditLogs,
               canDeleteAuditLogs: auditRoleLive.canDeleteAuditLogs,
+              canTruncateAuditLogs: auditRoleLive.canTruncateAuditLogs,
               immutableTriggersInstalled: auditRoleLive.immutableTriggersInstalled,
             },
           },
           {
             id: 'zkteco-k50-hardware',
             category: 'ZKTECO',
-            titleLo: 'ເຄື່ອງສະແກນນິ້ວມື ZKTeco K50 (VTE-HQ & HSA-OFFICE)',
-            titleEn: 'ZKTeco K50 Office-Local Biometric Integration',
+            titleLo: 'ເຄື່ອງ ZKTeco K50 & Office-Scoped Signed Agents (VTE-HQ & HSA-OFFICE)',
+            titleEn: 'ZKTeco K50 Office-Local Biometric & Signed Collector Agents',
             status: zktecoConnected > 0 ? 'CONNECTED' : 'BLOCKED',
             detail:
               zktecoConnected > 0
-                ? `${zktecoConnected}/${zktecoDevices.length} office-local ZKTeco K50 collector agents reporting live heartbeats.`
-                : `Integration framework implemented (${zktecoDevices.length} devices registered); physical office LAN ZKTeco K50 hardware connectivity is BLOCKED until local collector agent connects.`,
+                ? `${zktecoConnected}/${zktecoDevices.length} office-local ZKTeco K50 terminals connected (${activeAgents} active signed collector agents).`
+                : `Office-scoped canonical HMAC + nonce replay protection implemented (${zktecoDevices.length} devices, ${activeAgents} active signed agents); physical office LAN ZKTeco K50 connectivity is BLOCKED until local collector connects.`,
             checkedAt,
-            evidence: { registeredDevices: zktecoDevices.length, connectedDevices: zktecoConnected },
+            evidence: {
+              registeredDevices: zktecoDevices.length,
+              connectedDevices: zktecoConnected,
+              registeredAgents: zktecoAgentsList.length,
+              activeAgents,
+            },
+          },
+          {
+            id: 'phase3-feature-gates',
+            category: 'FEATURE_GATE',
+            titleLo: 'Server-Side Phase 3 Feature Gates (HRM · Payroll · ZKTeco)',
+            titleEn: 'Server-Side Phase 3 Feature Gates & Fail-Closed Production Guard',
+            status: 'VERIFIED',
+            detail: `APP_ENV=${featureGates.appEnv} · HRM=${featureGates.gates.hrm.status} · PAYROLL=${featureGates.gates.payroll.status} · ZKTECO_AGENT=${featureGates.gates.zkteco_agent.status}. Production fails closed until PHASE2_UAT_APPROVED=true & PHASE3_UAT_APPROVED=true.`,
+            checkedAt,
+            evidence: {
+              appEnv: featureGates.appEnv,
+              hrm: featureGates.gates.hrm.status,
+              payroll: featureGates.gates.payroll.status,
+              zktecoAgent: featureGates.gates.zkteco_agent.status,
+            },
           },
           {
             id: 'phase2-owner-uat',
             category: 'UAT_GATE',
             titleLo: 'ການຢືນຢັນ UAT ໄລຍະ 2 ໂດຍເຈົ້າຂອງລະບົບ (Live Google OAuth)',
             titleEn: 'Phase 2 Owner Live Google OAuth UAT Gate',
-            status: 'PARTIAL',
-            detail: 'PENDING — Requires human sign-in verification with real Google OAuth account and MFA authenticator.',
+            status: featureGates.phase2UatApproved ? 'VERIFIED' : 'PARTIAL',
+            detail: featureGates.phase2UatApproved
+              ? 'APPROVED — Phase 2 Owner Live Google OAuth UAT sign-off enabled.'
+              : 'PENDING — Requires human sign-in verification with real Google OAuth account and MFA authenticator.',
             checkedAt,
           },
           {
             id: 'phase3-staging-uat',
             category: 'UAT_GATE',
             titleLo: 'ການທົດສອບ UAT ໄລຍະ 3 HRM & Payroll (Staging)',
-            titleEn: 'Phase 3 HRM, Attendance & Payroll Staging UAT Gate',
-            status: 'IMPLEMENTED',
-            detail: 'PENDING — Phase 3 modules deployed in staging mode; awaiting HR, Finance, and MD staging sign-off before Phase 4.',
+            titleEn: 'Phase 3 HRM, Attendance & Payroll Final UAT Gate',
+            status: featureGates.phase3UatApproved ? 'VERIFIED' : 'IMPLEMENTED',
+            detail: featureGates.phase3UatApproved
+              ? 'APPROVED — Phase 3 Final UAT sign-off enabled.'
+              : 'PENDING — Phase 3 V3.1 security hardening complete in staging; awaiting HR, Finance, and MD Final UAT sign-off before Phase 4.',
             checkedAt,
           },
         ];
@@ -680,25 +732,33 @@ async function startServer() {
         const overallProductionReady =
           vaultLive.gcsConnected &&
           vaultLive.externalAvConnected &&
-          kmsLive.connected &&
+          kmsLive.roundTripVerified &&
           encCfg.allProductionDomainsConfigured &&
-          auditRoleLive.trueDbImmutabilityEnforced;
+          auditRoleLive.trueDbImmutabilityEnforced &&
+          featureGates.phase2UatApproved &&
+          featureGates.phase3UatApproved;
 
         const snapshot: SecurityStatusSnapshot = {
-          version: '3.0.0-staging',
-          environment: process.env.NODE_ENV || 'development',
+          version: '3.1.0-staging',
+          environment: featureGates.appEnv,
           checkedAt,
           overallProductionReady,
-          phase2OwnerUatStatus: 'PENDING',
-          phase3StagingUatStatus: 'PENDING',
+          phase2OwnerUatStatus: featureGates.phase2UatApproved ? 'APPROVED' : 'PENDING',
+          phase3StagingUatStatus: featureGates.phase3UatApproved ? 'APPROVED' : 'PENDING',
           items,
+          featureGates,
           auditDbRole: {
             runtimeRole: auditRoleLive.runtimeRole,
             expectedRuntimeRole: auditRoleLive.expectedRuntimeRole,
             auditTableOwner: auditRoleLive.auditTableOwner,
             runtimeIsOwner: auditRoleLive.runtimeIsOwner,
+            runtimeIsSuperuser: auditRoleLive.runtimeIsSuperuser,
+            inheritedRoles: auditRoleLive.inheritedRoles,
             canUpdateAuditLogs: auditRoleLive.canUpdateAuditLogs,
             canDeleteAuditLogs: auditRoleLive.canDeleteAuditLogs,
+            canTruncateAuditLogs: auditRoleLive.canTruncateAuditLogs,
+            canUpdateCheckpoints: auditRoleLive.canUpdateCheckpoints,
+            canDeleteCheckpoints: auditRoleLive.canDeleteCheckpoints,
             immutableTriggersInstalled: auditRoleLive.immutableTriggersInstalled,
             trueDbImmutabilityEnforced: auditRoleLive.trueDbImmutabilityEnforced,
             status: auditRoleLive.status,

@@ -15,13 +15,25 @@ export type SecurityCheckState =
 
 export interface SecurityStatusItem {
   id: string;
-  category: 'STORAGE' | 'MALWARE' | 'CRYPTO_KMS' | 'AUTH_SESSION' | 'AUDIT_DB' | 'UAT_GATE' | 'ZKTECO';
+  category: 'STORAGE' | 'MALWARE' | 'CRYPTO_KMS' | 'AUTH_SESSION' | 'AUDIT_DB' | 'UAT_GATE' | 'ZKTECO' | 'FEATURE_GATE';
   titleLo: string;
   titleEn: string;
   status: SecurityCheckState;
   detail: string;
   checkedAt: string;
   evidence?: Record<string, unknown>;
+}
+
+export interface FeatureGateStatusView {
+  feature: 'hrm' | 'payroll' | 'zkteco_agent';
+  appEnv: 'development' | 'staging' | 'production';
+  allowed: boolean;
+  flagValue: boolean;
+  phase2UatApproved: boolean;
+  phase3UatApproved: boolean;
+  status: 'ENABLED' | 'LOCKED' | 'DISABLED';
+  code: string;
+  reason: string;
 }
 
 export interface SecurityStatusSnapshot {
@@ -32,13 +44,24 @@ export interface SecurityStatusSnapshot {
   phase2OwnerUatStatus: 'PENDING' | 'APPROVED';
   phase3StagingUatStatus: 'PENDING' | 'APPROVED';
   items: SecurityStatusItem[];
+  featureGates?: {
+    appEnv: 'development' | 'staging' | 'production';
+    phase2UatApproved: boolean;
+    phase3UatApproved: boolean;
+    gates: Record<'hrm' | 'payroll' | 'zkteco_agent', FeatureGateStatusView>;
+  };
   auditDbRole: {
     runtimeRole: string;
     expectedRuntimeRole: string;
     auditTableOwner: string;
     runtimeIsOwner: boolean;
+    runtimeIsSuperuser?: boolean;
+    inheritedRoles?: string[];
     canUpdateAuditLogs: boolean;
     canDeleteAuditLogs: boolean;
+    canTruncateAuditLogs?: boolean;
+    canUpdateCheckpoints?: boolean;
+    canDeleteCheckpoints?: boolean;
     immutableTriggersInstalled: boolean;
     trueDbImmutabilityEnforced: boolean;
     status: SecurityCheckState;
@@ -50,6 +73,27 @@ export interface SecurityStatusSnapshot {
     rotationKeyConfigured: boolean;
     status: SecurityCheckState;
   }>;
+}
+
+export interface ZktecoAgentRecord {
+  id: string;
+  organizationId: string;
+  officeId: string;
+  agentCode: string;
+  agentName: string;
+  authorizedDeviceIdsJson: string[];
+  credentialKeyId: string;
+  previousCredentialKeyId: string | null;
+  previousSecretExpiresAt: string | null;
+  allowedCidr: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  revocationReason: string | null;
+  lastHeartbeatAt: string | null;
+  lastSyncAt: string | null;
+  status: string;
+  version: number;
+  createdAt: string;
 }
 
 export interface AuditCheckpointRecord {

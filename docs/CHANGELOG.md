@@ -1,5 +1,38 @@
 # Changelog — LHSE Smart E-Office Enterprise
 
+## [V3.1] — 2026-11-30 — Super Security Hardening, HRM Integration & Phase 3 Final UAT Gate
+### Server-Side Production Feature Gates & Configuration
+- Added `src/lib/featureGates.ts` (`resolveAppEnvironment`, `evaluateFeatureGate`, `getFeatureGateSnapshot`, `requireFeatureGate`) enforcing fail-closed `503 FEATURE_GATE_LOCKED` on HRM, Payroll, and ZKTeco Agent routes in `APP_ENV=production` unless module flags plus `PHASE2_UAT_APPROVED=true` and `PHASE3_UAT_APPROVED=true` are enabled.
+- Updated `.env.example` with V3.1 feature gate variables, agent batch/skew limits, and deprecation notice for the legacy org-wide `ZKTECO_AGENT_SHARED_SECRET`.
+
+### Cloud KMS Call-Site Integration & Audit DB Role Hardening
+- Upgraded `src/lib/cryptoEnvelope.ts` with `v31:kms-aes256gcm` and `LHSE31` binary envelope formats, async KMS wrap/unwrap/rewrap helpers, and live DEK round-trip `verifyKmsConnectivity()`.
+- Wired Cloud KMS envelope encryption across all 3 sensitive call-sites: MFA TOTP secrets (`src/db/repository.ts`), Employee Private Profiles (`src/db/hrmRepository.ts`), and Document Vault encrypted binaries (`src/lib/vaultStorage.ts`).
+- Hardened `migrations/0003_audit_roles_provision.sql` to remove literal placeholder passwords (`NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT`), document Cloud SQL IAM / Secret Manager setup, and enforce append-only triggers across `audit_logs`, `security_events`, and `audit_integrity_checkpoints`.
+- Upgraded `inspectAuditDbRoleSeparation()` and pure `evaluateAuditRolePrivilegeSnapshot()` to inspect `rolsuper`, `TRUNCATE`, table ownership across all 3 audit tables, and inherited roles via `pg_auth_members`.
+
+### Office-Scoped ZKTeco K50 Collector Agent Security
+- Added PostgreSQL tables `zkteco_agents` and `zkteco_agent_nonces` via `migrations/0004_v31_security_hardening.sql` (with rollback `0004_v31_security_hardening.rollback.sql`), expanding live Cloud SQL from 51 to **53 tables** with zero data loss.
+- Created `src/lib/zktecoAgentAuth.ts` (case-insensitive canonical raw-body SHA-256 HMAC-SHA256 verification, HTTPS-in-prod, `±300s` skew, grace-period key rotation, immediate revocation, office & allowed-device scope enforcement, batch size limits).
+- Added Step-Up MFA agent lifecycle endpoints (`GET/POST /api/hrm/attendance/agents`, `POST /api/hrm/attendance/agents/:id/rotate`, `POST /api/hrm/attendance/agents/:id/revoke`) and hardened `POST /api/hrm/attendance/agent-push` with dedicated rate limiting, raw-body verification (`req.rawBody`), and atomic persistent nonce replay lock (`409 AGENT_REPLAY_DETECTED`).
+- Created `scripts/zkteco-local-agent.ts` with AES-256-GCM `EncryptedOfflineSpool` and ack-only batch pruning (zero biometric templates).
+
+### HRM, Payroll & Reporting Hardening
+- Hardened `src/phase3/payrollEngine.ts` with strict fail-closed `validatePitBrackets`, `validatePayrollPolicyConfig`, `validatePayrollPeriodDates`, and `validateEmployeePayrollInput` (`400 PAYROLL_POLICY_INVALID` — never silently computes 0 tax).
+- Enforced atomic duplicate payroll run prevention (`409 PAYROLL_DUPLICATE_RUN`), automatic period locking on `FINALIZED`/`PAID`, locked-period attendance/leave/OT mutation guards (`409 PAYROLL_PERIOD_LOCKED`), office-specific holiday filtering, central `workflow_requests` linking, and released-only employee payslip visibility (`FINALIZED`/`PAID`).
+- Enforced `EMPLOYEE`/`DEPT_MANAGER` isolation from ZKTeco device/agent infrastructure, audited private profile reads/reveals (`PRIVATE_PROFILE_READ`/`PRIVATE_PROFILE_REVEAL`), enforced server-side department filter pinning & audit logging (`HRM_REPORT_EXPORT`) for all 14 HRM reports, and expanded CSV/Excel formula injection escaping (`=`, `+`, `-`, `@`, `\t`, `\r`).
+- Added 17 V3.1 automated unit & security tests (`src/phase3/v31SecurityHardening.test.ts`), bringing total verified automated tests to **54 / 54 PASS**.
+- Added V3.1 documentation suite (`ZKTECO_AGENT_SETUP.md`, `HRM_UAT_CHECKLIST.md`, `PAYROLL_POLICY_CONFIGURATION.md`, `PRODUCTION_INFRASTRUCTURE_CHECKLIST.md`) and updated all 8 existing docs.
+
+---
+
+## [V3.0] — 2026-11-30 — Production Security Integration + Phase 3 HRM, Attendance, ZKTeco & Payroll
+- Expanded Cloud SQL schema from 18 to 51 tables (33 Phase 3 HRM, Attendance, Leave, Overtime, Benefits, Business Trips, Payroll, Payslips, GL Journals, and Security Checkpoint tables).
+- Delivered 7 Phase 3 HRM frontend modules (HRM Hub, Employee Profile & Private Records, Attendance & ZKTeco, Leave & Overtime, BigInt Payroll Engine, Employee Payslips, 14 HRM Reports), HRM REST API router (`src/routes/hrmRoutes.ts`), attendance & leave/OT processing engines, and BigInt LAK payroll calculation engine.
+- Added real GCS Vault adapter, ClamAV TCP & HTTP antivirus adapters, Cloud KMS envelope adapter, signed audit integrity checkpoints, and Security Verification V3.0 dashboard.
+
+---
+
 ## [V2.2] — 2026-11-30 — Final Security Hardening & Phase 2 UAT Gate
 ### Security & Authentication Hardening
 - **Fail-Closed Firebase Token Revocation (`src/lib/firebase-admin.ts`):** Removed permanent revocation downgrade cache; enforces `verifyIdToken(token, true)` and returns `503 AUTH_PROVIDER_UNAVAILABLE` in production if IAM/ADC revocation checks fail.

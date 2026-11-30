@@ -3,8 +3,9 @@ import fs from 'fs/promises';
 import path from 'path';
 import { Storage } from '@google-cloud/storage';
 import {
-  decryptBinaryBuffer,
-  encryptBinaryBuffer,
+  decryptBinaryBufferAsync,
+  encryptBinaryBufferAsync,
+  KmsClientLike,
   resolveDomainKey,
   SecurityCheckState,
 } from './cryptoEnvelope.ts';
@@ -364,6 +365,7 @@ export async function storeEncryptedPrivateBlob(params: {
   contentType?: string;
   env?: NodeJS.ProcessEnv;
   providerOverride?: VaultStorageProviderAdapter;
+  kmsClient?: Pick<KmsClientLike, 'encrypt' | 'decrypt'>;
 }): Promise<{
   storageProvider: VaultStorageProvider;
   storageObjectKey: string;
@@ -372,7 +374,11 @@ export async function storeEncryptedPrivateBlob(params: {
 }> {
   const objectKey = `${params.organizationId}/${params.documentId}/v${params.versionNumber}-${crypto.randomUUID()}.enc`;
   const sha256Checksum = crypto.createHash('sha256').update(params.buffer).digest('hex');
-  const encrypted = encryptBinaryBuffer(params.buffer, objectKey, undefined, 'vault');
+  const encrypted = await encryptBinaryBufferAsync(params.buffer, objectKey, {
+    domain: 'vault',
+    env: params.env,
+    kmsClient: params.kmsClient,
+  });
   const provider = params.providerOverride ?? resolveVaultStorageProvider(params.env ?? process.env);
 
   const uploaded = await provider.upload({
@@ -395,6 +401,7 @@ export async function readEncryptedPrivateBlob(
     expectedSha256?: string;
     env?: NodeJS.ProcessEnv;
     providerOverride?: VaultStorageProviderAdapter;
+    kmsClient?: Pick<KmsClientLike, 'encrypt' | 'decrypt'>;
   },
 ): Promise<Buffer> {
   const env = options?.env ?? process.env;
@@ -405,7 +412,11 @@ export async function readEncryptedPrivateBlob(
       : resolveVaultStorageProvider(env));
 
   const encrypted = await provider.download(storageObjectKey);
-  const plaintext = decryptBinaryBuffer(encrypted, storageObjectKey, undefined, 'vault');
+  const plaintext = await decryptBinaryBufferAsync(encrypted, storageObjectKey, {
+    domain: 'vault',
+    env,
+    kmsClient: options?.kmsClient,
+  });
 
   if (options?.expectedSha256) {
     const actualSha = crypto.createHash('sha256').update(plaintext).digest('hex');

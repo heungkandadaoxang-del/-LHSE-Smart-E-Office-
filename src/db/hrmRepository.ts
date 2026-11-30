@@ -37,6 +37,9 @@ import {
   trainingPrograms,
   trainingRecords,
   welfareRequests,
+  workflowRequests,
+  zktecoAgentNonces,
+  zktecoAgents,
 } from './schema.ts';
 import {
   createNotification,
@@ -44,7 +47,8 @@ import {
   notifyScopedUsers,
   writeAuditLog,
 } from './repository.ts';
-import { decryptSecretEnvelope, encryptSecretEnvelope } from '../lib/cryptoEnvelope.ts';
+import { decryptSecretEnvelopeAsync, encryptSecretEnvelopeAsync } from '../lib/cryptoEnvelope.ts';
+import { ZktecoAgentCredentialView } from '../lib/zktecoAgentAuth.ts';
 import {
   computeDailyAttendance,
   normalizeAndDeduplicatePunches,
@@ -66,14 +70,21 @@ import {
   formatCentsToDecimal,
   isPayrollRunImmutable,
   parseDecimalToCents,
+  validatePayrollPeriodDates,
+  validatePayrollPolicyConfig,
 } from '../phase3/payrollEngine.ts';
 import {
+  canAdjustAttendanceRecord,
+  canReadAttendanceInfrastructure,
   canReadCompensationOrPayslip,
   canReadHrmOperationalRecord,
+  canSubmitHrmRequestForTarget,
+  canViewPayslipForRunStatus,
   evaluatePayrollTransitionAuthorization,
   HrmActorContext,
   isSensitiveCompensationAuthorized,
   maskSensitiveString,
+  resolveScopedReportFilters,
 } from '../phase3/hrmPolicy.ts';
 import { HrmDashboardPayload, HrmReportCode, HrmReportResponse, PayrollRunStatus } from '../phase3/types.ts';
 
@@ -82,6 +93,83 @@ function shortCode(prefix: string): string {
   const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
   const rnd = crypto.randomBytes(2).toString('hex').toUpperCase();
   return `${prefix}-${ymd}-${rnd}`;
+}
+
+async function assertDateNotInLockedPayrollPeriod(organizationId: string, dateStr: string): Promise<void> {
+  const lockedPeriods = await db
+    .select({ id: payrollPeriods.id, periodCode: payrollPeriods.periodCode, status: payrollPeriods.status })
+    .from(payrollPeriods)
+    .where(
+      and(
+        eq(payrollPeriods.organizationId, organizationId),
+        inArray(payrollPeriods.status, ['LOCKED', 'CLOSED']),
+        lte(payrollPeriods.startDate, dateStr),
+        gte(payrollPeriods.endDate, dateStr),
+      ),
+    )
+    .limit(1);
+
+  if (lockedPeriods.length > 0) {
+    const p = lockedPeriods[0];
+    throw Object.assign(
+      new Error(`Date ${dateStr} falls within ${p.status} payroll period ${p.periodCode}. Mutations are blocked.`),
+      { code: 'PAYROLL_PERIOD_LOCKED', statusCode: 409 },
+    );
+  }
+}
+
+async function createLinkedCentralWorkflow(params: {
+  organizationId: string;
+  officeId: string;
+  departmentId: string;
+  actor: HrmActorContext;
+  workflowType: string;
+  titleLo: string;
+  titleEn: string;
+  amountLak?: string;
+  metadataJson: Record<string, unknown>;
+}): Promise<string> {
+  const [wf] = await db
+    .insert(workflowRequests)
+    .values({
+      organizationId: params.organizationId,
+      officeId: params.officeId,
+      departmentId: params.departmentId,
+      requestCode: shortCode('WFH'),
+      moduleCode: params.workflowType,
+      titleLo: params.titleLo,
+      titleEn: params.titleEn,
+      description: JSON.stringify(params.metadataJson),
+      requesterUserId: params.actor.id,
+      requesterName: params.actor.email,
+      amountLak: params.amountLak ?? '0',
+      currentApproverRole: 'DEPT_MANAGER',
+      status: 'SUBMITTED',
+      createdBy: params.actor.id,
+      updatedBy: params.actor.id,
+    })
+    .returning({ id: workflowRequests.id });
+  return wf.id;
+}
+
+async function syncLinkedCentralWorkflowStatus(
+  workflowRequestId: string | null | undefined,
+  status: string,
+  actorId: string,
+): Promise<void> {
+  if (!workflowRequestId) return;
+  const mappedStatus =
+    status === 'VERIFIED' || status === 'DISBURSED' || status === 'COMPLETED' ? 'APPROVED' : status;
+  await db
+    .update(workflowRequests)
+    .set({
+      status: mappedStatus,
+      updatedBy: actorId,
+      updatedAt: new Date(),
+      version: sql`${workflowRequests.version} + 1`,
+    })
+    .where(eq(workflowRequests.id, workflowRequestId))
+    .catch(() => undefined);
 }
 
 export async function findLinkedEmployeeIdByEmail(email: string): Promise<string | null> {
@@ -207,9 +295,14 @@ export async function getHrmDashboardData(actor: HrmActorContext): Promise<HrmDa
 // 1. POSITIONS, CONTRACTS & ENCRYPTED PRIVATE PROFILES
 // ============================================================================
 
-export async function listPositions() {
+export async function listPositions(actor?: HrmActorContext) {
   const org = await getPrimaryOrganization();
-  return db.select().from(positions).where(eq(positions.organizationId, org.id)).orderBy(positions.code);
+  const rows = await db.select().from(positions).where(eq(positions.organizationId, org.id)).orderBy(positions.code);
+  if (!actor) return rows;
+  if (actor.roleCode === 'DEPT_MANAGER' && actor.departmentId) {
+    return rows.filter((p) => p.departmentId === actor.departmentId);
+  }
+  return rows;
 }
 
 export async function createPosition(
@@ -368,18 +461,20 @@ export async function getEmployeePrivateProfileForActor(employeeId: string, reve
     .limit(1);
   if (!row) return null;
 
-  const decryptSafe = (enc: string | null) => {
+  const decryptSafe = async (enc: string | null) => {
     if (!enc) return '';
     try {
-      return decryptSecretEnvelope(enc, `emp-private:${employeeId}`, undefined, 'mfa');
+      return await decryptSecretEnvelopeAsync(enc, `emp-private:${employeeId}`, { domain: 'mfa' });
     } catch {
       return '';
     }
   };
 
-  const nationalIdPlain = decryptSafe(row.nationalIdEncrypted);
-  const passportPlain = decryptSafe(row.passportNoEncrypted);
-  const bankPlain = decryptSafe(row.bankAccountNoEncrypted);
+  const [nationalIdPlain, passportPlain, bankPlain] = await Promise.all([
+    decryptSafe(row.nationalIdEncrypted),
+    decryptSafe(row.passportNoEncrypted),
+    decryptSafe(row.bankAccountNoEncrypted),
+  ]);
 
   return {
     id: row.id,
@@ -435,15 +530,17 @@ export async function upsertEmployeePrivateProfile(
     .limit(1);
 
   const aad = `emp-private:${employeeId}`;
-  const encNational = data.nationalId?.trim()
-    ? encryptSecretEnvelope(data.nationalId.trim(), aad, undefined, 'mfa')
-    : existing?.nationalIdEncrypted ?? null;
-  const encPassport = data.passportNo?.trim()
-    ? encryptSecretEnvelope(data.passportNo.trim(), aad, undefined, 'mfa')
-    : existing?.passportNoEncrypted ?? null;
-  const encBank = data.bankAccountNo?.trim()
-    ? encryptSecretEnvelope(data.bankAccountNo.trim(), aad, undefined, 'mfa')
-    : existing?.bankAccountNoEncrypted ?? null;
+  const [encNational, encPassport, encBank] = await Promise.all([
+    data.nationalId?.trim()
+      ? encryptSecretEnvelopeAsync(data.nationalId.trim(), aad, { domain: 'mfa' })
+      : Promise.resolve(existing?.nationalIdEncrypted ?? null),
+    data.passportNo?.trim()
+      ? encryptSecretEnvelopeAsync(data.passportNo.trim(), aad, { domain: 'mfa' })
+      : Promise.resolve(existing?.passportNoEncrypted ?? null),
+    data.bankAccountNo?.trim()
+      ? encryptSecretEnvelopeAsync(data.bankAccountNo.trim(), aad, { domain: 'mfa' })
+      : Promise.resolve(existing?.bankAccountNoEncrypted ?? null),
+  ]);
   const bankLast4 = data.bankAccountNo?.trim()
     ? data.bankAccountNo.trim().slice(-4)
     : existing?.bankAccountLast4 ?? '';
@@ -521,9 +618,20 @@ export async function upsertEmployeePrivateProfile(
 // 2. ATTENDANCE, ZKTECO K50 DEVICES, SHIFTS & HOLIDAYS
 // ============================================================================
 
-export async function listAttendanceDevices() {
+export async function listAttendanceDevices(actor?: HrmActorContext) {
+  if (actor) {
+    const authz = canReadAttendanceInfrastructure(actor);
+    if (!authz.allowed) {
+      throw Object.assign(new Error(authz.reason), { code: authz.code, statusCode: 403 });
+    }
+  }
   const org = await getPrimaryOrganization();
   return db.select().from(attendanceDevices).where(eq(attendanceDevices.organizationId, org.id)).orderBy(attendanceDevices.deviceCode);
+}
+
+export async function getAttendanceDeviceById(deviceId: string) {
+  const [device] = await db.select().from(attendanceDevices).where(eq(attendanceDevices.id, deviceId)).limit(1);
+  return device ?? null;
 }
 
 export async function createAttendanceDevice(
@@ -577,7 +685,275 @@ export async function createAttendanceDevice(
   return created;
 }
 
-export async function listDeviceMappings() {
+// --- V3.1 Office-Scoped ZKTeco Collector Agents & Persistent Nonce Replay Protection ---
+
+function sanitizeZktecoAgent(row: typeof zktecoAgents.$inferSelect) {
+  return {
+    id: row.id,
+    organizationId: row.organizationId,
+    officeId: row.officeId,
+    agentCode: row.agentCode,
+    agentName: row.agentName,
+    authorizedDeviceIds: row.authorizedDeviceIdsJson,
+    credentialKeyId: row.credentialKeyId,
+    previousCredentialKeyId: row.previousCredentialKeyId,
+    previousSecretExpiresAt: row.previousSecretExpiresAt,
+    allowedCidr: row.allowedCidr,
+    expiresAt: row.expiresAt,
+    lastHeartbeatAt: row.lastHeartbeatAt,
+    lastSyncAt: row.lastSyncAt,
+    revokedAt: row.revokedAt,
+    revocationReason: row.revocationReason,
+    status: row.status,
+    version: row.version,
+    createdAt: row.createdAt,
+  };
+}
+
+export async function listZktecoAgents(actor?: HrmActorContext) {
+  if (actor) {
+    const authz = canReadAttendanceInfrastructure(actor);
+    if (!authz.allowed) {
+      throw Object.assign(new Error(authz.reason), { code: authz.code, statusCode: 403 });
+    }
+  }
+  const org = await getPrimaryOrganization();
+  const rows = await db
+    .select()
+    .from(zktecoAgents)
+    .where(eq(zktecoAgents.organizationId, org.id))
+    .orderBy(zktecoAgents.agentCode);
+  return rows.map(sanitizeZktecoAgent);
+}
+
+export async function registerZktecoAgent(
+  actor: HrmActorContext,
+  data: {
+    officeId: string;
+    agentCode: string;
+    agentName: string;
+    authorizedDeviceIds: string[];
+    allowedCidr?: string;
+    validityDays?: number;
+  },
+) {
+  const agentCode = data.agentCode.trim().toUpperCase();
+  const credentialKeyId = `kid-${crypto.randomBytes(6).toString('hex')}`;
+  const oneTimeSecret = crypto.randomBytes(32).toString('hex');
+  const secretEncrypted = await encryptSecretEnvelopeAsync(oneTimeSecret, `zkteco-agent:${agentCode}`, {
+    domain: 'session_binding',
+  });
+  const validityDays = Math.min(Math.max(data.validityDays ?? 180, 7), 365);
+  const expiresAt = new Date(Date.now() + validityDays * 86_400_000);
+
+  const [created] = await db
+    .insert(zktecoAgents)
+    .values({
+      organizationId: actor.organizationId,
+      officeId: data.officeId,
+      agentCode,
+      agentName: data.agentName.trim(),
+      authorizedDeviceIdsJson: data.authorizedDeviceIds,
+      credentialKeyId,
+      secretEncrypted,
+      allowedCidr: (data.allowedCidr || '').trim(),
+      expiresAt,
+      createdBy: actor.id,
+      updatedBy: actor.id,
+      status: 'ACTIVE',
+    })
+    .returning();
+
+  await writeAuditLog({
+    organizationId: actor.organizationId,
+    officeId: created.officeId,
+    actorUserId: actor.id,
+    actorEmail: actor.email,
+    actorRole: actor.roleCode,
+    module: 'HRM_ZKTECO',
+    action: 'ZKTECO_AGENT_REGISTER',
+    entityType: 'zkteco_agents',
+    entityId: created.id,
+    summaryLo: `ລົງທະບຽນ Agent ປະຈຳສຳນັກງານ ${created.agentCode} (keyId=${credentialKeyId})`,
+    summaryEn: `Registered office-scoped ZKTeco agent ${created.agentCode} (keyId=${credentialKeyId})`,
+  });
+
+  return { agent: sanitizeZktecoAgent(created), oneTimeSecret };
+}
+
+export async function rotateZktecoAgentCredential(
+  actor: HrmActorContext,
+  agentId: string,
+  graceHours = 24,
+) {
+  const [existing] = await db.select().from(zktecoAgents).where(eq(zktecoAgents.id, agentId)).limit(1);
+  if (!existing) throw Object.assign(new Error('ZKTeco agent not found'), { code: 'NOT_FOUND' });
+  if (existing.status === 'REVOKED') {
+    throw Object.assign(new Error('Cannot rotate a revoked agent. Register a new agent identity.'), { code: 'INVALID_STATE' });
+  }
+
+  const nextKeyId = `kid-${crypto.randomBytes(6).toString('hex')}`;
+  const oneTimeSecret = crypto.randomBytes(32).toString('hex');
+  const nextSecretEncrypted = await encryptSecretEnvelopeAsync(oneTimeSecret, `zkteco-agent:${existing.agentCode}`, {
+    domain: 'session_binding',
+  });
+  const now = new Date();
+  const prevExpires = new Date(now.getTime() + Math.min(Math.max(graceHours, 1), 168) * 3600_000);
+  const nextExpires = new Date(now.getTime() + 180 * 86_400_000);
+
+  const [updated] = await db
+    .update(zktecoAgents)
+    .set({
+      previousCredentialKeyId: existing.credentialKeyId,
+      previousSecretEncrypted: existing.secretEncrypted,
+      previousSecretExpiresAt: prevExpires,
+      credentialKeyId: nextKeyId,
+      secretEncrypted: nextSecretEncrypted,
+      expiresAt: nextExpires,
+      status: 'ROTATING',
+      updatedBy: actor.id,
+      updatedAt: now,
+      version: sql`${zktecoAgents.version} + 1`,
+    })
+    .where(eq(zktecoAgents.id, agentId))
+    .returning();
+
+  await writeAuditLog({
+    organizationId: existing.organizationId,
+    officeId: existing.officeId,
+    actorUserId: actor.id,
+    actorEmail: actor.email,
+    actorRole: actor.roleCode,
+    module: 'HRM_ZKTECO',
+    action: 'ZKTECO_AGENT_ROTATE',
+    entityType: 'zkteco_agents',
+    entityId: updated.id,
+    summaryLo: `ໝູນວຽນກະແຈ Agent ${updated.agentCode} → ${nextKeyId}`,
+    summaryEn: `Rotated ZKTeco agent ${updated.agentCode} credential to ${nextKeyId} (grace=${graceHours}h)`,
+  });
+
+  return { agent: sanitizeZktecoAgent(updated), oneTimeSecret };
+}
+
+export async function revokeZktecoAgent(actor: HrmActorContext, agentId: string, reason: string) {
+  const [existing] = await db.select().from(zktecoAgents).where(eq(zktecoAgents.id, agentId)).limit(1);
+  if (!existing) throw Object.assign(new Error('ZKTeco agent not found'), { code: 'NOT_FOUND' });
+
+  const now = new Date();
+  const [updated] = await db
+    .update(zktecoAgents)
+    .set({
+      status: 'REVOKED',
+      revokedAt: now,
+      revocationReason: reason,
+      previousSecretEncrypted: null,
+      previousCredentialKeyId: null,
+      previousSecretExpiresAt: null,
+      updatedBy: actor.id,
+      updatedAt: now,
+      version: sql`${zktecoAgents.version} + 1`,
+    })
+    .where(eq(zktecoAgents.id, agentId))
+    .returning();
+
+  await writeAuditLog({
+    organizationId: existing.organizationId,
+    officeId: existing.officeId,
+    actorUserId: actor.id,
+    actorEmail: actor.email,
+    actorRole: actor.roleCode,
+    module: 'HRM_ZKTECO',
+    action: 'ZKTECO_AGENT_REVOKE',
+    entityType: 'zkteco_agents',
+    entityId: updated.id,
+    summaryLo: `ຖອນສິດ Agent ${updated.agentCode}: ${reason}`,
+    summaryEn: `Revoked ZKTeco collector agent ${updated.agentCode}: ${reason}`,
+  });
+
+  return sanitizeZktecoAgent(updated);
+}
+
+export async function loadZktecoAgentForVerification(agentIdOrCode: string): Promise<ZktecoAgentCredentialView | null> {
+  const trimmed = agentIdOrCode.trim();
+  if (!trimmed) return null;
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmed);
+  const [row] = await db
+    .select()
+    .from(zktecoAgents)
+    .where(isUuid ? eq(zktecoAgents.id, trimmed) : eq(zktecoAgents.agentCode, trimmed.toUpperCase()))
+    .limit(1);
+  if (!row) return null;
+
+  const primarySecret = await decryptSecretEnvelopeAsync(row.secretEncrypted, `zkteco-agent:${row.agentCode}`, {
+    domain: 'session_binding',
+  });
+  const previousSecret = row.previousSecretEncrypted
+    ? await decryptSecretEnvelopeAsync(row.previousSecretEncrypted, `zkteco-agent:${row.agentCode}`, {
+        domain: 'session_binding',
+      }).catch(() => null)
+    : null;
+
+  return {
+    id: row.id,
+    organizationId: row.organizationId,
+    officeId: row.officeId,
+    agentCode: row.agentCode,
+    authorizedDeviceIds: row.authorizedDeviceIdsJson ?? [],
+    credentialKeyId: row.credentialKeyId,
+    primarySecret,
+    previousCredentialKeyId: row.previousCredentialKeyId,
+    previousSecret,
+    previousSecretExpiresAt: row.previousSecretExpiresAt,
+    status: row.status,
+    expiresAt: row.expiresAt,
+    revokedAt: row.revokedAt,
+  };
+}
+
+export async function consumeZktecoAgentNonce(params: {
+  organizationId: string;
+  agentId: string;
+  nonce: string;
+  requestTimestampSec: number;
+  bodySha256: string;
+  ttlSeconds?: number;
+}): Promise<{ accepted: boolean; code: string }> {
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + (params.ttlSeconds ?? 900) * 1000);
+  try {
+    await db.insert(zktecoAgentNonces).values({
+      organizationId: params.organizationId,
+      agentId: params.agentId,
+      nonce: params.nonce,
+      requestTimestampSec: params.requestTimestampSec,
+      bodySha256: params.bodySha256,
+      expiresAt,
+    });
+    await db
+      .update(zktecoAgents)
+      .set({ lastHeartbeatAt: now, lastSyncAt: now, updatedAt: now })
+      .where(eq(zktecoAgents.id, params.agentId));
+    return { accepted: true, code: 'NONCE_ACCEPTED' };
+  } catch (err: unknown) {
+    const pgCode = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
+    const causeCode =
+      typeof err === 'object' && err !== null && 'cause' in err && typeof (err as { cause?: { code?: unknown } }).cause === 'object'
+        ? String((err as { cause?: { code?: unknown } }).cause?.code ?? '')
+        : '';
+    if (pgCode === '23505' || causeCode === '23505') {
+      return { accepted: false, code: 'AGENT_REPLAY_DETECTED' };
+    }
+    throw err;
+  }
+}
+
+export async function listDeviceMappings(actor?: HrmActorContext) {
+  if (actor) {
+    const authz = canReadAttendanceInfrastructure(actor);
+    if (!authz.allowed) {
+      throw Object.assign(new Error(authz.reason), { code: authz.code, statusCode: 403 });
+    }
+  }
   const org = await getPrimaryOrganization();
   return db.select().from(attendanceDeviceMappings).where(eq(attendanceDeviceMappings.organizationId, org.id));
 }
@@ -627,7 +1003,13 @@ export async function upsertDeviceMapping(
   return created;
 }
 
-export async function listImportBatches() {
+export async function listImportBatches(actor?: HrmActorContext) {
+  if (actor) {
+    const authz = canReadAttendanceInfrastructure(actor);
+    if (!authz.allowed) {
+      throw Object.assign(new Error(authz.reason), { code: authz.code, statusCode: 403 });
+    }
+  }
   const org = await getPrimaryOrganization();
   return db
     .select()
@@ -823,11 +1205,13 @@ async function recalculateDailyRecordForEmployeeDate(
       ),
   ]);
 
+  const applicableHolidays = holidays.filter((h) => !h.officeId || h.officeId === emp.officeId);
+
   const computed = computeDailyAttendance({
     workDate,
     shift: shiftRule,
     punchTimestampsIso: rawPunches.map((p) => p.punchTimestamp.toISOString()),
-    isHoliday: holidays.length > 0,
+    isHoliday: applicableHolidays.length > 0,
     isOnApprovedLeave: approvedLeaves.length > 0,
   });
 
@@ -1073,6 +1457,12 @@ export async function adjustDailyAttendance(
     .where(eq(attendanceDailyRecords.id, dailyRecordId))
     .limit(1);
   if (!existing) throw Object.assign(new Error('Daily attendance record not found'), { code: 'NOT_FOUND' });
+
+  const adjustAuthz = canAdjustAttendanceRecord(actor, existing);
+  if (!adjustAuthz.allowed) {
+    throw Object.assign(new Error(adjustAuthz.reason), { code: adjustAuthz.code, statusCode: 403 });
+  }
+  await assertDateNotInLockedPayrollPeriod(existing.organizationId, existing.workDate);
 
   const [adj] = await db
     .insert(attendanceAdjustments)
@@ -1363,6 +1753,13 @@ export async function createLeaveRequest(
   const [emp] = await db.select().from(employees).where(eq(employees.id, data.employeeId)).limit(1);
   if (!emp) throw Object.assign(new Error('Employee not found'), { code: 'NOT_FOUND' });
 
+  const submitAuthz = canSubmitHrmRequestForTarget(actor, emp);
+  if (!submitAuthz.allowed) {
+    throw Object.assign(new Error(submitAuthz.reason), { code: submitAuthz.code, statusCode: 403 });
+  }
+  await assertDateNotInLockedPayrollPeriod(emp.organizationId, data.startDate);
+  await assertDateNotInLockedPayrollPeriod(emp.organizationId, data.endDate);
+
   const [lt] = await db.select().from(leaveTypes).where(eq(leaveTypes.id, data.leaveTypeId)).limit(1);
   if (!lt) throw Object.assign(new Error('Leave type not found'), { code: 'NOT_FOUND' });
 
@@ -1373,6 +1770,8 @@ export async function createLeaveRequest(
     recalculateEmployeeLeaveBalance(emp.id, lt.id, leaveYear, actor.id),
   ]);
 
+  const officeApplicableHolidays = holidays.filter((h) => !h.officeId || h.officeId === emp.officeId);
+
   const check = validateLeaveSubmission({
     startDate: data.startDate,
     endDate: data.endDate,
@@ -1380,12 +1779,24 @@ export async function createLeaveRequest(
     isPaidLeaveType: lt.isPaid,
     availableRemainingDays: Number(balance?.remainingDays ?? 0),
     existingRequests: existingReqs.map((r) => ({ id: r.id, startDate: r.startDate, endDate: r.endDate, status: r.status })),
-    holidayDates: new Set(holidays.map((h) => h.holidayDate)),
+    holidayDates: new Set(officeApplicableHolidays.map((h) => h.holidayDate)),
   });
 
   if (!check.valid) {
     throw Object.assign(new Error(check.error || 'Leave validation failed'), { code: check.code });
   }
+
+  const requestCode = shortCode('LVR');
+  const workflowRequestId = await createLinkedCentralWorkflow({
+    organizationId: emp.organizationId,
+    officeId: emp.officeId,
+    departmentId: emp.departmentId,
+    actor,
+    workflowType: 'HRM_LEAVE',
+    titleLo: `ຄຳຂໍລາພັກ ${requestCode} — ${emp.fullNameLo}`,
+    titleEn: `Leave Request ${requestCode} — ${emp.fullNameEn}`,
+    metadataJson: { sourceModule: 'HRM_LEAVE', employeeId: emp.id, leaveTypeId: lt.id, startDate: data.startDate, endDate: data.endDate, totalDays: check.totalDays },
+  });
 
   const [created] = await db
     .insert(leaveRequests)
@@ -1393,10 +1804,11 @@ export async function createLeaveRequest(
       organizationId: emp.organizationId,
       officeId: emp.officeId,
       departmentId: emp.departmentId,
-      requestCode: shortCode('LVR'),
+      requestCode,
       employeeId: emp.id,
       requesterUserId: actor.id,
       leaveTypeId: lt.id,
+      workflowRequestId,
       startDate: data.startDate,
       endDate: data.endDate,
       totalDays: check.totalDays.toFixed(2),
@@ -1457,6 +1869,7 @@ export async function decideLeaveRequest(
   if (existing.status !== 'SUBMITTED') {
     throw Object.assign(new Error(`Leave request is already ${existing.status}`), { code: 'INVALID_STATE' });
   }
+  await assertDateNotInLockedPayrollPeriod(existing.organizationId, existing.startDate);
   const versionToCheck = expectedVersion ?? existing.version;
 
   const updated = await db.transaction(async (tx) => {
@@ -1498,6 +1911,8 @@ export async function decideLeaveRequest(
     }
     return row;
   });
+
+  await syncLinkedCentralWorkflowStatus(updated.workflowRequestId, decision, actor.id);
 
   const leaveYear = Number(updated.startDate.slice(0, 4)) || new Date().getFullYear();
   await recalculateEmployeeLeaveBalance(updated.employeeId, updated.leaveTypeId, leaveYear, actor.id);
@@ -1570,15 +1985,34 @@ export async function createOvertimeRequest(
   const [emp] = await db.select().from(employees).where(eq(employees.id, data.employeeId)).limit(1);
   if (!emp) throw Object.assign(new Error('Employee not found'), { code: 'NOT_FOUND' });
 
+  const submitAuthz = canSubmitHrmRequestForTarget(actor, emp);
+  if (!submitAuthz.allowed) {
+    throw Object.assign(new Error(submitAuthz.reason), { code: submitAuthz.code, statusCode: 403 });
+  }
+  await assertDateNotInLockedPayrollPeriod(emp.organizationId, data.workDate);
+
+  const requestCode = shortCode('OTR');
+  const workflowRequestId = await createLinkedCentralWorkflow({
+    organizationId: emp.organizationId,
+    officeId: emp.officeId,
+    departmentId: emp.departmentId,
+    actor,
+    workflowType: 'HRM_OVERTIME',
+    titleLo: `ຄຳຂໍ OT ${requestCode} — ${emp.fullNameLo}`,
+    titleEn: `Overtime Request ${requestCode} — ${emp.fullNameEn}`,
+    metadataJson: { sourceModule: 'HRM_OVERTIME', employeeId: emp.id, workDate: data.workDate, requestedHours: data.requestedHours, rateMultiplier: data.rateMultiplier },
+  });
+
   const [created] = await db
     .insert(overtimeRequests)
     .values({
       organizationId: emp.organizationId,
       officeId: emp.officeId,
       departmentId: emp.departmentId,
-      requestCode: shortCode('OTR'),
+      requestCode,
       employeeId: emp.id,
       requesterUserId: actor.id,
+      workflowRequestId,
       workDate: data.workDate,
       startTime: data.startTime,
       endTime: data.endTime,
@@ -1622,6 +2056,7 @@ export async function decideAndReconcileOvertime(
   if (existing.status !== 'SUBMITTED') {
     throw Object.assign(new Error(`Overtime request is already ${existing.status}`), { code: 'INVALID_STATE' });
   }
+  await assertDateNotInLockedPayrollPeriod(existing.organizationId, existing.workDate);
 
   let verifiedRecord = null;
   let finalStatus: string = decision;
@@ -1678,6 +2113,8 @@ export async function decideAndReconcileOvertime(
     })
     .where(eq(overtimeRequests.id, id))
     .returning();
+
+  await syncLinkedCentralWorkflowStatus(updated.workflowRequestId, finalStatus, actor.id);
 
   await writeAuditLog({
     organizationId: updated.organizationId,
@@ -1835,6 +2272,10 @@ export async function createPayrollPeriod(
   actor: HrmActorContext,
   data: { periodYear: number; periodMonth: number; startDate: string; endDate: string; cutoffDate: string; payDate: string },
 ) {
+  const periodCheck = validatePayrollPeriodDates(data);
+  if (!periodCheck.valid) {
+    throw Object.assign(new Error(periodCheck.errors.join(' ')), { code: 'PAYROLL_POLICY_INVALID' });
+  }
   const periodCode = `${data.periodYear}-${String(data.periodMonth).padStart(2, '0')}`;
   const [created] = await db
     .insert(payrollPeriods)
@@ -1865,8 +2306,26 @@ export async function createAndCalculatePayrollRun(
   data: { payrollPeriodId: string; idempotencyKey?: string; notes?: string },
 ) {
   const org = await getPrimaryOrganization();
+  const policyCheck = validatePayrollPolicyConfig(org.taxConfigJson);
+  if (!policyCheck.valid) {
+    throw Object.assign(
+      new Error(`Organization payroll/tax policy is invalid: ${policyCheck.errors.join(' ')}`),
+      { code: 'PAYROLL_POLICY_INVALID' },
+    );
+  }
+
   const [period] = await db.select().from(payrollPeriods).where(eq(payrollPeriods.id, data.payrollPeriodId)).limit(1);
   if (!period) throw Object.assign(new Error('Payroll period not found'), { code: 'NOT_FOUND' });
+  if (period.status === 'LOCKED' || period.status === 'CLOSED') {
+    throw Object.assign(new Error(`Payroll period ${period.periodCode} is already ${period.status}.`), {
+      code: 'PAYROLL_PERIOD_LOCKED',
+      statusCode: 409,
+    });
+  }
+  const periodDatesCheck = validatePayrollPeriodDates(period);
+  if (!periodDatesCheck.valid) {
+    throw Object.assign(new Error(periodDatesCheck.errors.join(' ')), { code: 'PAYROLL_POLICY_INVALID' });
+  }
 
   const idempotencyKey = (data.idempotencyKey?.trim() || `${period.periodCode}-${crypto.randomUUID()}`).slice(0, 120);
   const [existingRun] = await db
@@ -1960,6 +2419,28 @@ export async function createAndCalculatePayrollRun(
   );
 
   const createdRun = await db.transaction(async (tx) => {
+    // Prevent duplicate active payroll run for the same organization + period inside transaction
+    const existingPeriodRuns = await tx
+      .select({ id: payrollRuns.id, runCode: payrollRuns.runCode, status: payrollRuns.status })
+      .from(payrollRuns)
+      .where(
+        and(
+          eq(payrollRuns.organizationId, org.id),
+          eq(payrollRuns.payrollPeriodId, period.id),
+          inArray(payrollRuns.status, ['DRAFT', 'CALCULATED', 'HR_REVIEWED', 'FINANCE_REVIEWED', 'APPROVED', 'FINALIZED', 'PAID']),
+        ),
+      )
+      .limit(1);
+
+    if (existingPeriodRuns.length > 0) {
+      throw Object.assign(
+        new Error(
+          `A payroll run (${existingPeriodRuns[0].runCode}, status=${existingPeriodRuns[0].status}) already exists for period ${period.periodCode}. Use auditable payroll adjustments for finalized runs.`,
+        ),
+        { code: 'PAYROLL_DUPLICATE_RUN', statusCode: 409 },
+      );
+    }
+
     const [run] = await tx
       .insert(payrollRuns)
       .values({
@@ -1974,7 +2455,11 @@ export async function createAndCalculatePayrollRun(
         totalSsoEmployeeLak: totals.totalSsoEmployeeLak,
         totalSsoEmployerLak: totals.totalSsoEmployerLak,
         totalNetLak: totals.totalNetLak,
-        taxPolicySnapshotJson: org.taxConfigJson as unknown as Record<string, unknown>,
+        taxPolicySnapshotJson: {
+          version: 'v3.1',
+          capturedAt: new Date().toISOString(),
+          ...(org.taxConfigJson as unknown as Record<string, unknown>),
+        },
         createdByUserId: actor.id,
         financeJournalPayloadJson: totals.financeJournalPayload as unknown as Record<string, unknown>,
         notes: data.notes || '',
@@ -2079,6 +2564,18 @@ export async function transitionPayrollRunStatus(
     throw Object.assign(new Error(authz.reason), { code: authz.code, statusCode: 403 });
   }
 
+  if (targetStatus === 'FINALIZED') {
+    const snapCheck = validatePayrollPolicyConfig(
+      run.taxPolicySnapshotJson as Parameters<typeof validatePayrollPolicyConfig>[0],
+    );
+    if (!snapCheck.valid) {
+      throw Object.assign(
+        new Error(`Cannot finalize payroll run without a valid versioned tax policy snapshot: ${snapCheck.errors.join(' ')}`),
+        { code: 'PAYROLL_POLICY_INVALID' },
+      );
+    }
+  }
+
   const now = new Date();
   const patch: Record<string, unknown> = {
     status: targetStatus,
@@ -2114,10 +2611,20 @@ export async function transitionPayrollRunStatus(
   }
 
   if (targetStatus === 'FINALIZED' || targetStatus === 'PAID') {
-    await db
-      .update(payrollItems)
-      .set({ status: targetStatus, updatedBy: actor.id, updatedAt: now })
-      .where(eq(payrollItems.payrollRunId, runId));
+    await Promise.all([
+      db
+        .update(payrollItems)
+        .set({ status: targetStatus, updatedBy: actor.id, updatedAt: now })
+        .where(eq(payrollItems.payrollRunId, runId)),
+      db
+        .update(payrollPeriods)
+        .set({
+          status: targetStatus === 'PAID' ? 'CLOSED' : 'LOCKED',
+          updatedBy: actor.id,
+          updatedAt: now,
+        })
+        .where(eq(payrollPeriods.id, updated.payrollPeriodId)),
+    ]);
   }
 
   await writeAuditLog({
@@ -2152,12 +2659,16 @@ export async function listPayslipsForActor(actor: HrmActorContext, payrollRunId?
         .limit(200);
 
   return rows.filter((item) =>
-    canReadCompensationOrPayslip(actor, {
-      employeeId: item.employeeId,
-      organizationId: item.organizationId,
-      officeId: item.officeId,
-      departmentId: item.departmentId,
-    }).allowed,
+    canViewPayslipForRunStatus(
+      actor,
+      {
+        employeeId: item.employeeId,
+        organizationId: item.organizationId,
+        officeId: item.officeId,
+        departmentId: item.departmentId,
+      },
+      item.status,
+    ).allowed,
   );
 }
 
@@ -2165,12 +2676,16 @@ export async function getPayslipDetails(actor: HrmActorContext, payrollItemId: s
   const [item] = await db.select().from(payrollItems).where(eq(payrollItems.id, payrollItemId)).limit(1);
   if (!item) return null;
 
-  const authz = canReadCompensationOrPayslip(actor, {
-    employeeId: item.employeeId,
-    organizationId: item.organizationId,
-    officeId: item.officeId,
-    departmentId: item.departmentId,
-  });
+  const authz = canViewPayslipForRunStatus(
+    actor,
+    {
+      employeeId: item.employeeId,
+      organizationId: item.organizationId,
+      officeId: item.officeId,
+      departmentId: item.departmentId,
+    },
+    item.status,
+  );
   if (!authz.allowed) {
     throw Object.assign(new Error(authz.reason), { code: authz.code, statusCode: 403 });
   }
@@ -2308,6 +2823,11 @@ export async function createPerformanceEvaluation(
   const [emp] = await db.select().from(employees).where(eq(employees.id, data.employeeId)).limit(1);
   if (!emp) throw Object.assign(new Error('Employee not found'), { code: 'NOT_FOUND' });
 
+  const submitAuthz = canSubmitHrmRequestForTarget(actor, emp);
+  if (!submitAuthz.allowed) {
+    throw Object.assign(new Error(submitAuthz.reason), { code: submitAuthz.code, statusCode: 403 });
+  }
+
   const totalWeight = data.kpiGoalsJson.reduce((s, g) => s + g.weightPercent, 0) || 100;
   const selfScore = data.kpiGoalsJson.reduce((s, g) => s + (g.selfScore * g.weightPercent) / totalWeight, 0);
 
@@ -2345,6 +2865,21 @@ export async function updatePerformanceEvaluation(
 ) {
   const [existing] = await db.select().from(performanceEvaluations).where(eq(performanceEvaluations.id, id)).limit(1);
   if (!existing) return null;
+
+  const readAuthz = canReadHrmOperationalRecord(actor, existing);
+  if (!readAuthz.allowed || actor.roleCode === 'SUPER_ADMIN' || actor.roleCode === 'INTERNAL_AUDITOR') {
+    throw Object.assign(new Error('Not authorized to update this performance evaluation.'), {
+      code: 'DENY_EVALUATION_UPDATE',
+      statusCode: 403,
+    });
+  }
+  const isSelf = actor.linkedEmployeeId && actor.linkedEmployeeId === existing.employeeId;
+  if (isSelf && data.status !== 'ACKNOWLEDGED') {
+    throw Object.assign(new Error('Employees may only acknowledge their own completed performance evaluation.'), {
+      code: 'DENY_SOD_SELF_EVALUATION_SCORE',
+      statusCode: 403,
+    });
+  }
 
   const [updated] = await db
     .update(performanceEvaluations)
@@ -2476,17 +3011,37 @@ export async function createWelfareRequest(
   const [emp] = await db.select().from(employees).where(eq(employees.id, data.employeeId)).limit(1);
   if (!emp) throw Object.assign(new Error('Employee not found'), { code: 'NOT_FOUND' });
 
+  const submitAuthz = canSubmitHrmRequestForTarget(actor, emp);
+  if (!submitAuthz.allowed) {
+    throw Object.assign(new Error(submitAuthz.reason), { code: submitAuthz.code, statusCode: 403 });
+  }
+
+  const requestCode = shortCode('WLF');
+  const amountLak = formatCentsToDecimal(parseDecimalToCents(data.amountLak));
+  const workflowRequestId = await createLinkedCentralWorkflow({
+    organizationId: emp.organizationId,
+    officeId: emp.officeId,
+    departmentId: emp.departmentId,
+    actor,
+    workflowType: 'HRM_WELFARE',
+    titleLo: `ຄຳຂໍສະຫວັດດີການ ${requestCode} (${data.benefitType})`,
+    titleEn: `Welfare Request ${requestCode} (${data.benefitType})`,
+    amountLak,
+    metadataJson: { sourceModule: 'HRM_WELFARE', employeeId: emp.id, benefitType: data.benefitType },
+  });
+
   const [created] = await db
     .insert(welfareRequests)
     .values({
       organizationId: emp.organizationId,
       officeId: emp.officeId,
       departmentId: emp.departmentId,
-      requestCode: shortCode('WLF'),
+      requestCode,
       employeeId: emp.id,
       requesterUserId: actor.id,
+      workflowRequestId,
       benefitType: data.benefitType,
-      amountLak: formatCentsToDecimal(parseDecimalToCents(data.amountLak)),
+      amountLak,
       requestDate: data.requestDate,
       description: data.description,
       createdBy: actor.id,
@@ -2512,6 +3067,8 @@ export async function decideWelfareRequest(actor: HrmActorContext, id: string, s
     .where(eq(welfareRequests.id, id))
     .returning();
   if (!updated) return null;
+
+  await syncLinkedCentralWorkflowStatus(updated.workflowRequestId, status, actor.id);
 
   await writeAuditLog({
     organizationId: updated.organizationId,
@@ -2561,20 +3118,40 @@ export async function createBusinessTripRequest(
   const [emp] = await db.select().from(employees).where(eq(employees.id, data.employeeId)).limit(1);
   if (!emp) throw Object.assign(new Error('Employee not found'), { code: 'NOT_FOUND' });
 
+  const submitAuthz = canSubmitHrmRequestForTarget(actor, emp);
+  if (!submitAuthz.allowed) {
+    throw Object.assign(new Error(submitAuthz.reason), { code: submitAuthz.code, statusCode: 403 });
+  }
+
+  const requestCode = shortCode('BTR');
+  const estimatedExpenseLak = formatCentsToDecimal(parseDecimalToCents(data.estimatedExpenseLak));
+  const workflowRequestId = await createLinkedCentralWorkflow({
+    organizationId: emp.organizationId,
+    officeId: emp.officeId,
+    departmentId: emp.departmentId,
+    actor,
+    workflowType: 'HRM_BUSINESS_TRIP',
+    titleLo: `ການເດີນທາງວຽກ ${requestCode} (${data.destination})`,
+    titleEn: `Business Trip ${requestCode} (${data.destination})`,
+    amountLak: estimatedExpenseLak,
+    metadataJson: { sourceModule: 'HRM_TRIPS', employeeId: emp.id, destination: data.destination, departureDate: data.departureDate, returnDate: data.returnDate },
+  });
+
   const [created] = await db
     .insert(businessTripRequests)
     .values({
       organizationId: emp.organizationId,
       officeId: emp.officeId,
       departmentId: emp.departmentId,
-      requestCode: shortCode('BTR'),
+      requestCode,
       employeeId: emp.id,
       requesterUserId: actor.id,
+      workflowRequestId,
       destination: data.destination,
       purpose: data.purpose,
       departureDate: data.departureDate,
       returnDate: data.returnDate,
-      estimatedExpenseLak: formatCentsToDecimal(parseDecimalToCents(data.estimatedExpenseLak)),
+      estimatedExpenseLak,
       perDiemLak: formatCentsToDecimal(parseDecimalToCents(data.perDiemLak)),
       transportMode: data.transportMode,
       createdBy: actor.id,
@@ -2610,6 +3187,8 @@ export async function decideBusinessTripRequest(
     .returning();
   if (!updated) return null;
 
+  await syncLinkedCentralWorkflowStatus(updated.workflowRequestId, status, actor.id);
+
   await writeAuditLog({
     organizationId: updated.organizationId,
     officeId: updated.officeId,
@@ -2634,7 +3213,7 @@ export async function decideBusinessTripRequest(
 export async function generateHrmReport(
   actor: HrmActorContext,
   reportCode: HrmReportCode,
-  filters: {
+  rawFilters: {
     officeId?: string | null;
     departmentId?: string | null;
     employeeId?: string | null;
@@ -2643,8 +3222,33 @@ export async function generateHrmReport(
     dateTo?: string | null;
     periodId?: string | null;
   },
+  isExport = false,
 ): Promise<HrmReportResponse> {
+  const scopeDecision = resolveScopedReportFilters(actor, reportCode, isExport, rawFilters);
+  if (!scopeDecision.allowed) {
+    throw Object.assign(new Error(scopeDecision.reason), { code: scopeDecision.code, statusCode: 403 });
+  }
+  const filters = scopeDecision.effectiveFilters;
+
   const org = await getPrimaryOrganization();
+  if (isExport) {
+    await writeAuditLog({
+      organizationId: org.id,
+      officeId: actor.officeId,
+      departmentId: actor.departmentId,
+      actorUserId: actor.id,
+      actorEmail: actor.email,
+      actorRole: actor.roleCode,
+      module: 'HRM_REPORTS',
+      action: 'HRM_REPORT_EXPORT',
+      entityType: 'hrm_reports',
+      entityId: reportCode,
+      summaryLo: `ສົ່ງອອກລາຍງານ HRM ${reportCode}`,
+      summaryEn: `Exported HRM report ${reportCode} with server-enforced scope filters`,
+      metadataJson: { reportCode, filters },
+    });
+  }
+
   const [allOffices, allDepts, allEmps] = await Promise.all([
     db.select().from(offices).where(eq(offices.organizationId, org.id)),
     db.select().from(departments).where(eq(departments.organizationId, org.id)),
@@ -2716,7 +3320,8 @@ export async function generateHrmReport(
       const scoped = allEmps.filter((e) =>
         matchScope({ organizationId: e.organizationId, officeId: e.officeId, departmentId: e.departmentId, employeeId: e.id }),
       );
-      const rows = allDepts.map((d) => {
+      const visibleDepts = filters.departmentId ? allDepts.filter((d) => d.id === filters.departmentId) : allDepts;
+      const rows = visibleDepts.map((d) => {
         const dEmps = scoped.filter((e) => e.departmentId === d.id);
         const vteCount = dEmps.filter((e) => officeMap.get(e.officeId)?.code === 'VTE-HQ').length;
         const hsaCount = dEmps.filter((e) => officeMap.get(e.officeId)?.code === 'HSA-OFFICE').length;
@@ -2746,7 +3351,7 @@ export async function generateHrmReport(
           { key: 'vacancyGap', labelLo: 'ຕຳແໜ່ງຫວ່າງ', labelEn: 'Vacancy Gap' },
         ],
         rows,
-        totals: { plannedWorkforce: org.targetHeadcount, totalActive: scoped.length },
+        totals: { plannedWorkforce: visibleDepts.reduce((s, d) => s + d.headcountTarget, 0), totalActive: scoped.length },
       };
     }
 
