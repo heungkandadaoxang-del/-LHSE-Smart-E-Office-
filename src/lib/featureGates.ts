@@ -1,10 +1,13 @@
 import { NextFunction, Request, Response } from 'express';
+import { resolveSecurityEnvironment, ValidatedAppEnvironment } from './securityConfig.ts';
 
 /**
- * LHSE Smart E-Office Enterprise V3.1 — Server-Side Environment & Phase 3 Feature Gates.
+ * LHSE Smart E-Office Enterprise V3.2 — Server-Side Environment & Phase 3 Feature Gates.
  *
  * Production safety guarantees:
- * - Supports explicit `APP_ENV=development|staging|production` (falling back to `NODE_ENV`).
+ * - Delegates environment parsing strictly to `resolveSecurityEnvironment()` in `src/lib/securityConfig.ts`
+ *   so unknown or inconsistent `APP_ENV`/`NODE_ENV` configurations are rejected instead of silently
+ *   falling back to `development`.
  * - In `production`, HRM (`HRM_ENABLED`), Payroll (`PAYROLL_ENABLED`), and ZKTeco Agent (`ZKTECO_AGENT_ENABLED`)
  *   routes FAIL CLOSED (503 FEATURE_GATE_LOCKED) unless:
  *     1. The specific module flag is explicitly set to `'true'`, AND
@@ -13,7 +16,7 @@ import { NextFunction, Request, Response } from 'express';
  *   still truthfully reporting UAT gate states (`PENDING` vs `APPROVED`).
  */
 
-export type AppEnvironment = 'development' | 'staging' | 'production';
+export type AppEnvironment = ValidatedAppEnvironment;
 export type Phase3FeatureKey = 'hrm' | 'payroll' | 'zkteco_agent';
 
 export interface FeatureGateEvaluation {
@@ -44,10 +47,7 @@ function parseBoolEnv(raw: string | undefined, defaultValue: boolean): boolean {
 }
 
 export function resolveAppEnvironment(env: NodeJS.ProcessEnv = process.env): AppEnvironment {
-  const raw = (env.APP_ENV || env.NODE_ENV || 'development').trim().toLowerCase();
-  if (raw === 'production' || raw === 'prod') return 'production';
-  if (raw === 'staging' || raw === 'stage') return 'staging';
-  return 'development';
+  return resolveSecurityEnvironment(env).appEnv;
 }
 
 export function evaluateFeatureGate(

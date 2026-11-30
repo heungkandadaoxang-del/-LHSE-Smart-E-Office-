@@ -15,7 +15,17 @@ export type SecurityCheckState =
 
 export interface SecurityStatusItem {
   id: string;
-  category: 'STORAGE' | 'MALWARE' | 'CRYPTO_KMS' | 'AUTH_SESSION' | 'AUDIT_DB' | 'UAT_GATE' | 'ZKTECO' | 'FEATURE_GATE';
+  category:
+    | 'STORAGE'
+    | 'MALWARE'
+    | 'CRYPTO_KMS'
+    | 'AUTH_SESSION'
+    | 'AUDIT_DB'
+    | 'DB_TRANSPORT'
+    | 'BACKUP_RESTORE'
+    | 'UAT_GATE'
+    | 'ZKTECO'
+    | 'FEATURE_GATE';
   titleLo: string;
   titleEn: string;
   status: SecurityCheckState;
@@ -49,6 +59,14 @@ export interface SecurityStatusSnapshot {
     phase2UatApproved: boolean;
     phase3UatApproved: boolean;
     gates: Record<'hrm' | 'payroll' | 'zkteco_agent', FeatureGateStatusView>;
+  };
+  databaseTransport?: {
+    mode: string;
+    tlsEnabled: boolean;
+    rejectUnauthorized: boolean;
+    approvedForProduction: boolean;
+    status: SecurityCheckState;
+    detail: string;
   };
   auditDbRole: {
     runtimeRole: string;

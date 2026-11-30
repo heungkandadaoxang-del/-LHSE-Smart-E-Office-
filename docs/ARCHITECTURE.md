@@ -1,12 +1,12 @@
-# LHSE Smart E-Office Enterprise — System Architecture (V3.1)
+# LHSE Smart E-Office Enterprise — System Architecture (V3.2)
 
-- **Architecture Pattern:** Modular Monolith with Explicit Domain Boundaries, Pluggable Security/Cloud Adapters & Office-Local Attendance Collector Agents
-- **Document Version:** V3.1 (Actual Implemented Stack + Preserved Phase 0 Target Blueprint)
-- **Live Runtime:** Single-port Node.js / Express + Vite SPA (`server.ts` on Port `3000`) connected to Cloud SQL PostgreSQL (`ai-studio-684f5164`, `asia-southeast1`)
+- **Architecture Pattern:** Modular Monolith with Explicit Domain Boundaries, Centralized Startup Security Validation, Pluggable Cloud Adapters & Office-Local Attendance Collector Agents
+- **Document Version:** V3.2 (Release Security Hardening — Actual Implemented Stack + Preserved Phase 0 Target Blueprint)
+- **Live Runtime:** Single-port Node.js / Express (`tsx server.ts` in dev/staging; compiled `dist-server/server.mjs` + static `dist/` in production on Port `3000`) connected to Cloud SQL PostgreSQL (`ai-studio-684f5164`, `asia-southeast1`)
 
 ---
 
-## 1. Implemented V3.1 Runtime Architecture
+## 1. Implemented V3.2 Runtime Architecture
 
 ```text
 +-----------------------------------------------------------------------------------+
@@ -18,13 +18,14 @@
                                           | HTTPS + Firebase ID Token + X-LHSE-Session-Id
                                           v
 +-----------------------------------------------------------------------------------+
-|                    MODULAR MONOLITH SERVER (`server.ts` - Express)                |
+|            MODULAR MONOLITH SERVER (`server.ts` -> `dist-server/server.mjs`)      |
 |                                                                                   |
-|  [Security Pipeline] rawBody Capture -> Correlation ID -> Security Headers/CSP -> |
-|                      TRUSTED_ORIGINS CSRF -> Firebase Revocation (`verifyIdToken`) |
-|                      -> Persistent `user_sessions` -> Session-Bound MFA / Step-Up |
-|                      -> Server-Side Feature Gates (`src/lib/featureGates.ts`)     |
-|                      -> RBAC/ABAC/SoD Guards -> Zod Validation -> Audit Chain     |
+|  [Startup Gate]    assertStartupSecurityConfig() (Unified APP_ENV/NODE_ENV,       |
+|                    7-Domain Keys/KMS, GCS, HTTPS AV, TRUSTED_ORIGINS, DB TLS)     |
+|  [Request Guard]   rawBody Capture -> Correlation ID -> Security Headers/CSP ->   |
+|                    TRUSTED_ORIGINS CSRF -> Mandatory Prod Firebase Revocation ->  |
+|                    Persistent `user_sessions` -> Session-Bound MFA / Step-Up ->   |
+|                    Server-Side Feature Gates -> RBAC/ABAC/SoD -> Audit Chain      |
 |                                                                                   |
 |  +-----------------------+ +-----------------------+ +-------------------------+  |
 |  | Phase 1 Core          | | Phase 2 E-Office      | | Phase 3 HRM & Payroll   |  |
@@ -38,12 +39,12 @@
       |                    |                    |                    |
       v                    v                    v                    v
 +--------------+   +---------------+   +----------------+   +--------------------+
-| Cloud SQL    |   | Vault Storage |   | Antivirus      |   | Google Cloud KMS   |
-| PostgreSQL   |   | Adapter       |   | Adapter        |   | Envelope Adapter   |
-| (Drizzle ORM |   | - GCS Adapter |   | - ClamAV TCP   |   | - MFA Secrets      |
-|  53 Tables)  |   | - Local Enc.  |   | - HTTP AV      |   | - Private Profiles |
-+--------------+   |   Fallback    |   | - Static Magic |   | - Vault Binaries   |
-                   +---------------+   +----------------+   +--------------------+
+| Cloud SQL    |   | Vault Storage |   | Malware Scanner|   | Google Cloud KMS   |
+| PostgreSQL   |   | Adapter       |   | Adapter        |   | & 7-Domain Keys    |
+| (Socket/Proxy|   | - GCS Private |   | - ClamAV TCP   |   | - MFA / HR Private |
+|  Verified TLS|   | - Local Enc.  |   | - HTTPS AV     |   | - ZKTeco / Vault   |
+|  53 Tables)  |   |   (Non-Prod)  |   | - Static Checks|   | - Download/Sess/Aud|
++--------------+   +---------------+   +----------------+   +--------------------+
                                ^
                                | Outbound HTTPS + Canonical Raw-Body HMAC-SHA256
                                | + Persistent Nonce Lock (`zkteco_agent_nonces`)
@@ -59,30 +60,33 @@
 
 ---
 
-## 2. Actual Implemented Repository Structure (V3.1)
+## 2. Actual Implemented Repository Structure (V3.2)
 
 ```text
 /
-├── server.ts                            # Express API server, rawBody capture, security headers, Vite mount
+├── server.ts                            # Express API server, V3.2 startup gate, rawBody capture, security headers
+├── dist-server/server.mjs               # Compiled Node 22 ESM production backend bundle (`npm run build:server`)
 ├── migrations/
 │   ├── 0002_v22_security_hardening.sql  # V2.2 sessions, MFA rate limits, vault versions/logs (+ rollback)
 │   ├── 0003_audit_roles_provision.sql   # Hardened non-owner audit DB role & triggers (zero literal passwords)
 │   └── 0004_v31_security_hardening.sql  # V3.1 zkteco_agents & zkteco_agent_nonces (+ rollback)
 ├── scripts/
+│   ├── smoke-prod-startup.ts            # V3.2 compiled production startup fail-closed & HTTP smoke test
 │   └── zkteco-local-agent.ts            # Office-local collector with EncryptedOfflineSpool & HMAC push
 ├── src/
 │   ├── db/
-│   │   ├── index.ts                     # Cloud SQL PostgreSQL connection pool
+│   │   ├── index.ts                     # Cloud SQL PostgreSQL pool with V3.2 verified TLS / socket / proxy guard
 │   │   ├── schema.ts                    # Drizzle ORM schema (53 live PostgreSQL tables)
 │   │   ├── repository.ts                # Core Org, IAM, Sessions, MFA, Vault, Audit & DB Role Inspection
-│   │   └── hrmRepository.ts             # Phase 3 HRM, ZKTeco Agents/Nonces, Attendance, Leave/OT, Payroll, Reports
+│   │   └── hrmRepository.ts             # Phase 3 HRM, 7-domain HR Private & ZKTeco Agent encryption, Payroll, Reports
 │   ├── lib/
+│   │   ├── securityConfig.ts            # V3.2 centralized APP_ENV/NODE_ENV, DB transport & startup validator
 │   │   ├── firebase.ts                  # Client Firebase Auth (session/memory persistence)
-│   │   ├── firebase-admin.ts            # Server Firebase Admin verification + fail-closed revocation
-│   │   ├── cryptoEnvelope.ts            # 5-domain keys + Cloud KMS (`v31:kms-aes256gcm`, `LHSE31`) + round-trip probe
+│   │   ├── firebase-admin.ts            # Mandatory prod revocation + live Identity Toolkit IAM capability probe
+│   │   ├── cryptoEnvelope.ts            # 7-domain keys + Cloud KMS (`v31:kms-aes256gcm`, `LHSE31`) + domain migration
 │   │   ├── featureGates.ts              # Server-side Phase 3 production fail-closed feature gates
-│   │   ├── vaultStorage.ts              # Magic-byte/EICAR inspection + GCS & encrypted local blob adapters
-│   │   ├── antivirusScanner.ts          # ClamAV TCP, HTTP AV & static fallback adapters
+│   │   ├── vaultStorage.ts              # Magic-byte/EICAR inspection + GCS & non-prod encrypted local blob adapters
+│   │   ├── malwareScanner.ts            # ClamAV TCP, HTTPS AV & static inspection pipeline
 │   │   └── zktecoAgentAuth.ts           # Canonical HMAC-SHA256 signing/verification, skew, rotation & scope guards
 │   ├── middleware/
 │   │   └── auth.ts                      # AuthN, session verification, MFA & 15-min Step-Up enforcement
@@ -90,8 +94,8 @@
 │   │   └── hrmRoutes.ts                 # Phase 3 HRM, Attendance, Agent Lifecycle/Push, Leave/OT, Payroll, Reports API
 │   ├── phase0/                          # Preserved Phase 0 architecture blueprint & verification tests
 │   ├── phase1/                          # Core security policy, domain logic & verification tests
-│   ├── phase3/                          # HRM policy, Attendance engine, Leave/OT engine, BigInt Payroll engine & tests
-│   ├── components/                      # Enterprise Dashboard, Phase 1/2/3 UI modules & Security Verification UI
+│   ├── phase3/                          # HRM policy, Attendance/Leave/Payroll engines & V3.1/V3.2 security test suites
+│   ├── components/                      # Enterprise Dashboard, Phase 1/2/3 UI modules & V3.2 Security Verification UI
 │   ├── context/                         # AuthContext, LanguageContext
 │   └── services/                        # apiClient (in-memory session ID), alertService (SweetAlert2)
 └── docs/                                # 13 enterprise architecture, security, UAT & operations documents

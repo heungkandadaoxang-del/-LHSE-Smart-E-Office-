@@ -47,7 +47,10 @@ import {
   notifyScopedUsers,
   writeAuditLog,
 } from './repository.ts';
-import { decryptSecretEnvelopeAsync, encryptSecretEnvelopeAsync } from '../lib/cryptoEnvelope.ts';
+import {
+  decryptSecretEnvelopeWithLegacyFallbackAsync,
+  encryptSecretEnvelopeAsync,
+} from '../lib/cryptoEnvelope.ts';
 import { ZktecoAgentCredentialView } from '../lib/zktecoAgentAuth.ts';
 import {
   computeDailyAttendance,
@@ -464,7 +467,11 @@ export async function getEmployeePrivateProfileForActor(employeeId: string, reve
   const decryptSafe = async (enc: string | null) => {
     if (!enc) return '';
     try {
-      return await decryptSecretEnvelopeAsync(enc, `emp-private:${employeeId}`, { domain: 'mfa' });
+      const res = await decryptSecretEnvelopeWithLegacyFallbackAsync(enc, `emp-private:${employeeId}`, {
+        primaryDomain: 'hr_private',
+        legacyDomains: ['mfa'],
+      });
+      return res.plaintext;
     } catch {
       return '';
     }
@@ -532,13 +539,13 @@ export async function upsertEmployeePrivateProfile(
   const aad = `emp-private:${employeeId}`;
   const [encNational, encPassport, encBank] = await Promise.all([
     data.nationalId?.trim()
-      ? encryptSecretEnvelopeAsync(data.nationalId.trim(), aad, { domain: 'mfa' })
+      ? encryptSecretEnvelopeAsync(data.nationalId.trim(), aad, { domain: 'hr_private' })
       : Promise.resolve(existing?.nationalIdEncrypted ?? null),
     data.passportNo?.trim()
-      ? encryptSecretEnvelopeAsync(data.passportNo.trim(), aad, { domain: 'mfa' })
+      ? encryptSecretEnvelopeAsync(data.passportNo.trim(), aad, { domain: 'hr_private' })
       : Promise.resolve(existing?.passportNoEncrypted ?? null),
     data.bankAccountNo?.trim()
-      ? encryptSecretEnvelopeAsync(data.bankAccountNo.trim(), aad, { domain: 'mfa' })
+      ? encryptSecretEnvelopeAsync(data.bankAccountNo.trim(), aad, { domain: 'hr_private' })
       : Promise.resolve(existing?.bankAccountNoEncrypted ?? null),
   ]);
   const bankLast4 = data.bankAccountNo?.trim()
@@ -741,7 +748,7 @@ export async function registerZktecoAgent(
   const credentialKeyId = `kid-${crypto.randomBytes(6).toString('hex')}`;
   const oneTimeSecret = crypto.randomBytes(32).toString('hex');
   const secretEncrypted = await encryptSecretEnvelopeAsync(oneTimeSecret, `zkteco-agent:${agentCode}`, {
-    domain: 'session_binding',
+    domain: 'zkteco_agent',
   });
   const validityDays = Math.min(Math.max(data.validityDays ?? 180, 7), 365);
   const expiresAt = new Date(Date.now() + validityDays * 86_400_000);
@@ -795,7 +802,7 @@ export async function rotateZktecoAgentCredential(
   const nextKeyId = `kid-${crypto.randomBytes(6).toString('hex')}`;
   const oneTimeSecret = crypto.randomBytes(32).toString('hex');
   const nextSecretEncrypted = await encryptSecretEnvelopeAsync(oneTimeSecret, `zkteco-agent:${existing.agentCode}`, {
-    domain: 'session_binding',
+    domain: 'zkteco_agent',
   });
   const now = new Date();
   const prevExpires = new Date(now.getTime() + Math.min(Math.max(graceHours, 1), 168) * 3600_000);
@@ -884,13 +891,26 @@ export async function loadZktecoAgentForVerification(agentIdOrCode: string): Pro
     .limit(1);
   if (!row) return null;
 
-  const primarySecret = await decryptSecretEnvelopeAsync(row.secretEncrypted, `zkteco-agent:${row.agentCode}`, {
-    domain: 'session_binding',
-  });
+  const primaryRes = await decryptSecretEnvelopeWithLegacyFallbackAsync(
+    row.secretEncrypted,
+    `zkteco-agent:${row.agentCode}`,
+    {
+      primaryDomain: 'zkteco_agent',
+      legacyDomains: ['session_binding'],
+    },
+  );
+  const primarySecret = primaryRes.plaintext;
   const previousSecret = row.previousSecretEncrypted
-    ? await decryptSecretEnvelopeAsync(row.previousSecretEncrypted, `zkteco-agent:${row.agentCode}`, {
-        domain: 'session_binding',
-      }).catch(() => null)
+    ? await decryptSecretEnvelopeWithLegacyFallbackAsync(
+        row.previousSecretEncrypted,
+        `zkteco-agent:${row.agentCode}`,
+        {
+          primaryDomain: 'zkteco_agent',
+          legacyDomains: ['session_binding'],
+        },
+      )
+        .then((r) => r.plaintext)
+        .catch(() => null)
     : null;
 
   return {

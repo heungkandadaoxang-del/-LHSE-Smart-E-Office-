@@ -1,11 +1,11 @@
 import 'dotenv/config';
 import crypto from 'crypto';
+import fs from 'fs';
 import express, { NextFunction, Request, Response } from 'express';
 import multer from 'multer';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { z } from 'zod';
-import { createServer as createViteServer } from 'vite';
 import {
   attachCorrelationId,
   AuthRequest,
@@ -16,11 +16,14 @@ import {
 import {
   getFirebaseRevocationPolicySummary,
   revokeFirebaseRefreshTokensIfAvailable,
+  verifyFirebaseRevocationCapability,
 } from './src/lib/firebase-admin.ts';
 import {
   getEncryptionKeyConfigurationStatus,
   verifyKmsConnectivity,
 } from './src/lib/cryptoEnvelope.ts';
+import { getDatabaseTransportStatus } from './src/db/index.ts';
+import { assertStartupSecurityConfig } from './src/lib/securityConfig.ts';
 import { isScanStatusDownloadable } from './src/lib/malwareScanner.ts';
 import {
   checkVaultInfrastructureLive,
@@ -106,7 +109,7 @@ import {
   writeSecurityEvent,
 } from './src/db/repository.ts';
 import { listAttendanceDevices, listZktecoAgents } from './src/db/hrmRepository.ts';
-import { getFeatureGateSnapshot, resolveAppEnvironment } from './src/lib/featureGates.ts';
+import { getFeatureGateSnapshot } from './src/lib/featureGates.ts';
 import { hrmRouter } from './src/routes/hrmRoutes.ts';
 import {
   validateLakAmount,
@@ -473,6 +476,15 @@ const notificationCreateSchema = z.object({
 });
 
 async function startServer() {
+  // V3.2 Fail-Closed Startup Security Configuration Validation
+  const startupSecurity = assertStartupSecurityConfig();
+  const isProd = startupSecurity.environment === 'production';
+  if (startupSecurity.warnings.length > 0 && !isProd) {
+    console.warn(
+      `[LHSE V3.2 Security] Non-production startup (${startupSecurity.environment}): ${startupSecurity.warnings.length} production readiness warning(s).`,
+    );
+  }
+
   const app = express();
   const port = Number(process.env.PORT) || 3000;
 
@@ -487,8 +499,6 @@ async function startServer() {
       },
     }),
   );
-
-  const isProd = resolveAppEnvironment() === 'production';
 
   // Production security headers & Firebase-compatible Content-Security-Policy
   app.use((req, res, next) => {
@@ -548,21 +558,30 @@ async function startServer() {
   // Liveness endpoint (sanitized infrastructure summary, zero secrets or DB error exposure)
   app.get('/api/health', (_req, res) => {
     const featureGates = getFeatureGateSnapshot();
+    const dbTransport = getDatabaseTransportStatus();
     res.json({
       ok: true,
       service: 'lhse-smart-e-office',
-      phase: '3.1',
+      phase: '3.2',
       environment: featureGates.appEnv,
+      startupConfigValid: startupSecurity.valid,
       featureGates,
       security: {
         revocation: getFirebaseRevocationPolicySummary(),
         encryption: getEncryptionKeyConfigurationStatus(),
         vault: getVaultInfrastructureStatus(),
+        databaseTransport: {
+          mode: dbTransport.mode,
+          approvedForProduction: dbTransport.approvedForProduction,
+          tlsEnabled: dbTransport.tlsEnabled,
+          certificateVerificationEnforced: dbTransport.certificateVerificationEnforced,
+          status: dbTransport.status,
+        },
       },
     });
   });
 
-  // V3.1 Honest Live Production Security Readiness & Infrastructure Status Probe
+  // V3.2 Honest Live Production Security Readiness & Infrastructure Status Probe
   app.get(
     '/api/security/status',
     requireAuth,
@@ -570,16 +589,18 @@ async function startServer() {
     async (_req: AuthRequest, res) => {
       try {
         const checkedAt = new Date().toISOString();
-        const [vaultLive, kmsLive, auditRoleLive, zktecoDevices, zktecoAgentsList] = await Promise.all([
+        const [vaultLive, kmsLive, auditRoleLive, revocationLive, zktecoDevices, zktecoAgentsList] = await Promise.all([
           checkVaultInfrastructureLive(),
           verifyKmsConnectivity(),
           inspectAuditDbRoleSeparation(),
+          verifyFirebaseRevocationCapability(),
           listAttendanceDevices().catch(() => []),
           listZktecoAgents().catch(() => []),
         ]);
 
         const encCfg = getEncryptionKeyConfigurationStatus();
         const revocation = getFirebaseRevocationPolicySummary();
+        const dbTransport = getDatabaseTransportStatus();
         const featureGates = getFeatureGateSnapshot();
         const zktecoConnected = zktecoDevices.filter((d) => d.connectivityStatus === 'CONNECTED').length;
         const activeAgents = zktecoAgentsList.filter((a) => a.status === 'ACTIVE' || a.status === 'ROTATING').length;
@@ -592,6 +613,8 @@ async function startServer() {
               : kmsLive.configured || encCfg.configuredExternalKey
                 ? 'PARTIAL'
                 : 'BLOCKED';
+
+        const dbTransportStatus = dbTransport.status;
 
         const items: SecurityStatusItem[] = [
           {
@@ -626,10 +649,10 @@ async function startServer() {
           {
             id: 'kms-and-domain-keys',
             category: 'CRYPTO_KMS',
-            titleLo: 'Cloud KMS (MFA · Private Profile · Vault Binary) & ກະແຈ 5 ໂດເມນ',
-            titleEn: 'Google Cloud KMS Envelope Wrapping & 5-Domain Key Separation',
+            titleLo: 'Cloud KMS & ການແຍກກະແຈ 7 ໂດເມນ (MFA · HR Private · ZKTeco · Vault · Download · Session · Audit)',
+            titleEn: 'Google Cloud KMS Envelope Wrapping & 7-Domain Key Separation',
             status: kmsItemStatus,
-            detail: `${kmsLive.detail} | Call-sites wired: MFA, Employee Private Profile, Vault Binary. Domain keys configured: ${encCfg.domains.filter((d) => d.configured).length}/${encCfg.domains.length}.`,
+            detail: `${kmsLive.detail} | Call-sites wired: MFA, HR Private Profile (hr_private), ZKTeco Agent Secret (zkteco_agent), Vault Binary. Domain keys configured: ${encCfg.domains.filter((d) => d.configured).length}/${encCfg.domains.length}.`,
             checkedAt,
             evidence: {
               kmsConfigured: kmsLive.configured,
@@ -637,20 +660,38 @@ async function startServer() {
               kmsRoundTripVerified: kmsLive.roundTripVerified,
               primaryKeyVersion: kmsLive.primaryKeyVersion,
               mode: encCfg.mode,
+              domainCount: encCfg.domains.length,
             },
           },
           {
             id: 'session-binding-revocation',
             category: 'AUTH_SESSION',
-            titleLo: 'ການຜູກມັດ Session ດ້ວຍ HMAC ແລະ ການຖອນສິດ Firebase',
-            titleEn: 'HMAC Session Binding & Firebase Revocation',
-            status: revocation.strictRequired ? 'VERIFIED' : 'IMPLEMENTED',
-            detail: `HMAC-SHA256 session binding enforced on all requests. Strict revocation required: ${revocation.strictRequired} (${revocation.persistentSessionStore}).`,
-            checkedAt,
+            titleLo: 'ການຜູກມັດ Session ດ້ວຍ HMAC & Live Firebase Revocation IAM Probe',
+            titleEn: 'HMAC Session Binding & Live Firebase Revocation Capability',
+            status: revocationLive.status,
+            detail: `${revocationLive.detail} | Production bypass allowed: ${revocation.productionBypassAllowed} (${revocation.persistentSessionStore}).`,
+            checkedAt: revocationLive.checkedAt,
             evidence: {
               projectId: revocation.projectId,
               strictRequired: revocation.strictRequired,
+              productionBypassAllowed: revocation.productionBypassAllowed,
+              iamRevocationVerified: revocationLive.iamRevocationVerified,
               persistentSessionStore: revocation.persistentSessionStore,
+            },
+          },
+          {
+            id: 'database-transport-security',
+            category: 'DB_TRANSPORT',
+            titleLo: 'ຄວາມປອດໄພການເຊື່ອມຕໍ່ PostgreSQL (Cloud SQL Socket / Auth Proxy / Verified TLS)',
+            titleEn: 'PostgreSQL Transport Security (Cloud SQL Socket / Auth Proxy / Verified TLS)',
+            status: dbTransportStatus,
+            detail: dbTransport.detail,
+            checkedAt,
+            evidence: {
+              mode: dbTransport.mode,
+              tlsEnabled: dbTransport.tlsEnabled,
+              rejectUnauthorized: dbTransport.certificateVerificationEnforced,
+              approvedForProduction: dbTransport.approvedForProduction,
             },
           },
           {
@@ -691,6 +732,16 @@ async function startServer() {
             },
           },
           {
+            id: 'backup-restore-verification',
+            category: 'BACKUP_RESTORE',
+            titleLo: 'ການທົດສອບສຳຮອງ ແລະ ກູ້ຄືນ Cloud SQL & GCS Vault',
+            titleEn: 'Cloud SQL Point-in-Time Recovery & GCS Backup Restore Drill',
+            status: 'BLOCKED',
+            detail:
+              'Automated Cloud SQL backup/restore drill and GCS object-versioning recovery verification have not yet been executed in target GCP production project.',
+            checkedAt,
+          },
+          {
             id: 'phase3-feature-gates',
             category: 'FEATURE_GATE',
             titleLo: 'Server-Side Phase 3 Feature Gates (HRM · Payroll · ZKTeco)',
@@ -724,7 +775,7 @@ async function startServer() {
             status: featureGates.phase3UatApproved ? 'VERIFIED' : 'IMPLEMENTED',
             detail: featureGates.phase3UatApproved
               ? 'APPROVED — Phase 3 Final UAT sign-off enabled.'
-              : 'PENDING — Phase 3 V3.1 security hardening complete in staging; awaiting HR, Finance, and MD Final UAT sign-off before Phase 4.',
+              : 'PENDING — V3.2 release security hardening complete in staging; awaiting Owner Part A review and Phase 3 UAT sign-off before Phase 4.',
             checkedAt,
           },
         ];
@@ -734,12 +785,14 @@ async function startServer() {
           vaultLive.externalAvConnected &&
           kmsLive.roundTripVerified &&
           encCfg.allProductionDomainsConfigured &&
+          revocationLive.iamRevocationVerified &&
+          dbTransport.approvedForProduction &&
           auditRoleLive.trueDbImmutabilityEnforced &&
           featureGates.phase2UatApproved &&
           featureGates.phase3UatApproved;
 
         const snapshot: SecurityStatusSnapshot = {
-          version: '3.1.0-staging',
+          version: '3.2.0-staging',
           environment: featureGates.appEnv,
           checkedAt,
           overallProductionReady,
@@ -747,6 +800,14 @@ async function startServer() {
           phase3StagingUatStatus: featureGates.phase3UatApproved ? 'APPROVED' : 'PENDING',
           items,
           featureGates,
+          databaseTransport: {
+            mode: dbTransport.mode,
+            tlsEnabled: dbTransport.tlsEnabled,
+            rejectUnauthorized: dbTransport.certificateVerificationEnforced,
+            approvedForProduction: dbTransport.approvedForProduction,
+            status: dbTransportStatus,
+            detail: dbTransport.detail,
+          },
           auditDbRole: {
             runtimeRole: auditRoleLive.runtimeRole,
             expectedRuntimeRole: auditRoleLive.expectedRuntimeRole,
@@ -2421,15 +2482,21 @@ async function startServer() {
     res.status(404).json({ code: 'API_NOT_FOUND', error: 'API endpoint not found' });
   });
 
-  // Vite middleware in development, static dist in production
+  // Vite middleware in development/staging, static dist in production (works for both tsx server.ts and dist-server/server.mjs)
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.resolve(__dirname, 'dist');
+    const candidateDistPaths = [
+      path.resolve(__dirname, 'dist'),
+      path.resolve(__dirname, '../dist'),
+      path.resolve(process.cwd(), 'dist'),
+    ];
+    const distPath = candidateDistPaths.find((candidate) => fs.existsSync(candidate)) ?? candidateDistPaths[0];
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
@@ -2437,7 +2504,7 @@ async function startServer() {
   }
 
   app.listen(port, '0.0.0.0', () => {
-    console.log(`LHSE Smart E-Office server listening on http://0.0.0.0:${port}`);
+    console.log(`LHSE Smart E-Office V3.2 server listening on http://0.0.0.0:${port} (env=${startupSecurity.environment})`);
   });
 }
 

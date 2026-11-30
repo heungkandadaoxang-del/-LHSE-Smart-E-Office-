@@ -30,6 +30,7 @@ const PHASE3_STAGING_UAT_CHECKLIST: Array<{ id: string; labelLo: string; labelEn
   { id: 'UAT-P3-05', labelLo: 'ກວດສອບ 14 ລາຍງານ HRM & Payroll + Export CSV/Excel/PDF ຕາມສິດ', labelEn: 'Verify all 14 HRM/Payroll reports & authorized CSV/Excel/PDF exports' },
   { id: 'INFRA-P3-01', labelLo: 'Provision GCS Private Bucket, ClamAV/AV, Cloud KMS & DB Role ແຍກສິດ', labelEn: 'Provision live GCS bucket, ClamAV/AV engine, Cloud KMS & non-owner DB role' },
   { id: 'INFRA-P3-02', labelLo: 'ເຊື່ອມຕໍ່ເຄື່ອງສະແກນນິ້ວມື ZKTeco K50 ຕົວຈິງຜ່ານ Local LAN Sync Agent', labelEn: 'Connect physical ZKTeco K50 terminals via Local LAN Sync Agent' },
+  { id: 'INFRA-P3-03', labelLo: 'ທົດສອບ Cloud SQL Backup & Restore + GCS Vault Object Recovery Drill', labelEn: 'Verify Cloud SQL backup/restore drill & GCS object recovery' },
 ];
 
 interface SecurityVerificationPageProps {
@@ -56,7 +57,7 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
       setSnapshot(statusRes);
       setCheckpoints(checkpointRes);
     } catch (err) {
-      setChainError(err instanceof Error ? err.message : 'Unable to load V3.1 security status.');
+      setChainError(err instanceof Error ? err.message : 'Unable to load V3.2 security status.');
     } finally {
       setLoading(false);
     }
@@ -123,18 +124,18 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
       <PageHeader
         kicker={
           lang === 'lo'
-            ? 'ກຸ່ມ 10 · ຄວາມປອດໄພ V3.1 & Phase 3 Final UAT Gate'
-            : 'GROUP 10 · V3.1 SUPER SECURITY HARDENING & PHASE 3 FINAL UAT GATE'
+            ? 'ກຸ່ມ 10 · ຄວາມປອດໄພ V3.2 Release Hardening & Phase 3 UAT Gate'
+            : 'GROUP 10 · V3.2 RELEASE SECURITY HARDENING & PHASE 3 UAT GATE'
         }
         title={
           lang === 'lo'
-            ? 'ສູນກວດສອບຄວາມປອດໄພ V3.1 (Live Probes · KMS · Feature Gates · Audit Checkpoints)'
-            : 'V3.1 Security Readiness & Live Infrastructure Probe Center'
+            ? 'ສູນກວດສອບຄວາມປອດໄພ V3.2 (7-Domain Keys · DB Transport · Live Probes · Audit Checkpoints)'
+            : 'V3.2 Release Security & Live Infrastructure Probe Center'
         }
         description={
           lang === 'lo'
             ? 'ລາຍງານຕາມຄວາມຈິງ 7 ສະຖານະ (CONFIGURED · CONNECTED · IMPLEMENTED · VERIFIED · PARTIAL · BLOCKED · FAILED). ບໍ່ມີການປອມສະຖານະ CONNECTED/VERIFIED ສຳລັບບໍລິການພາຍນອກທີ່ຍັງບໍ່ໄດ້ Provision ຫຼື Owner UAT ທີ່ຍັງ PENDING.'
-            : 'Honest 7-state live readiness telemetry (CONFIGURED · CONNECTED · IMPLEMENTED · VERIFIED · PARTIAL · BLOCKED · FAILED). Unprovisioned GCP services, physical ZKTeco terminals, and owner UAT gates are never falsified.'
+            : 'Honest 7-state live readiness telemetry (CONFIGURED · CONNECTED · IMPLEMENTED · VERIFIED · PARTIAL · BLOCKED · FAILED). Unprovisioned GCP services, physical ZKTeco terminals, backup drills, and owner UAT gates are never falsified.'
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -174,7 +175,7 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
           label={lang === 'lo' ? 'ກົນໄກລະດັບໂຄ້ດ/API ພ້ອມໃຊ້' : 'Implemented / Verified Controls'}
           value={verifiedOrImplementedCount}
           subValue={`/ ${items.length}`}
-          caption={lang === 'lo' ? `V3.1 (${snapshot?.environment ?? 'staging'})` : `V3.1 (${snapshot?.environment ?? 'staging'})`}
+          caption={lang === 'lo' ? `V3.2 (${snapshot?.environment ?? 'staging'})` : `V3.2 (${snapshot?.environment ?? 'staging'})`}
           icon={CheckCircle2}
           tone="success"
         />
@@ -192,7 +193,7 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
         <KpiCard
           label={lang === 'lo' ? 'ໂຄງສ້າງພາຍນອກຄ້າງ (BLOCKED)' : 'External Infra Blocked'}
           value={blockedCount}
-          caption={lang === 'lo' ? 'GCS · ClamAV/AV · Cloud KMS · DB Role' : 'GCS · ClamAV/AV · Cloud KMS · DB Role'}
+          caption={lang === 'lo' ? 'GCS · AV · KMS · DB Role · Backup' : 'GCS · AV · KMS · DB Role · Backup'}
           icon={AlertTriangle}
           tone="danger"
         />
@@ -238,7 +239,7 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
 
       {/* Live Infrastructure & Security Probe Table */}
       <SectionCard
-        title={lang === 'lo' ? 'ຕາຕະລາງ Live Security & Infrastructure Probes (V3.1)' : 'Live V3.1 Security & Infrastructure Readiness Probes'}
+        title={lang === 'lo' ? 'ຕາຕະລາງ Live Security & Infrastructure Probes (V3.2)' : 'Live V3.2 Security & Infrastructure Readiness Probes'}
         subtitle={
           snapshot
             ? `${lang === 'lo' ? 'ກວດສອບລ່າສຸດ:' : 'Last probed:'} ${new Date(snapshot.checkedAt).toLocaleString()}`
@@ -301,11 +302,11 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
         )}
       </SectionCard>
 
-      {/* Two-column: 5-Domain Crypto Key Matrix & PostgreSQL Audit DB Role Separation */}
+      {/* Two-column: 7-Domain Crypto Key Matrix & PostgreSQL Audit DB Role + Transport Security */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <SectionCard
-          title={lang === 'lo' ? 'ການແຍກກະແຈ 5 ໂດເມນ (V3.1 Cryptographic Key Separation)' : '5-Domain Cryptographic Key Separation'}
-          subtitle={lang === 'lo' ? 'ຮອງຮັບ Key Rotation (*_PREVIOUS) ແລະ Fail-Closed ໃນ Production' : 'Supports *_PREVIOUS key rotation and fails closed in production'}
+          title={lang === 'lo' ? 'ການແຍກກະແຈ 7 ໂດເມນ (V3.2 Cryptographic Key Separation)' : '7-Domain Cryptographic Key Separation (V3.2)'}
+          subtitle={lang === 'lo' ? 'ແຍກ HR Private & ZKTeco Agent ພ້ອມຮອງຮັບ Key Rotation (*_PREVIOUS) ແລະ Fail-Closed' : 'Dedicated MFA, HR Private, ZKTeco Agent, Vault, Download, Session & Audit domains'}
         >
           <div className="space-y-2.5">
             {(snapshot?.cryptoDomains ?? []).map((dom) => (
@@ -372,6 +373,20 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
                   </div>
                 </div>
               </div>
+
+              {snapshot.databaseTransport && (
+                <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 font-mono text-[11px]">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className="text-slate-500">PostgreSQL Transport Security (V3.2)</span>
+                    <StatusText status={snapshot.databaseTransport.status} />
+                  </div>
+                  <div className="text-slate-800 dark:text-slate-200">
+                    mode: <strong>{snapshot.databaseTransport.mode}</strong> · TLS:{' '}
+                    <strong>{String(snapshot.databaseTransport.tlsEnabled)}</strong> · rejectUnauthorized:{' '}
+                    <strong>{String(snapshot.databaseTransport.rejectUnauthorized)}</strong>
+                  </div>
+                </div>
+              )}
 
               {snapshot.featureGates && (
                 <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 font-mono text-[11px]">

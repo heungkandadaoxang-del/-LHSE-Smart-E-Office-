@@ -342,7 +342,7 @@ export function DocumentVaultPage({
   return (
     <div className="space-y-6">
       <PageHeader
-        kicker={lang === 'lo' ? 'ກຸ່ມ 09 · ຄັງເອກະສານປອດໄພ (V3.1)' : 'GROUP 09 · SECURE DOCUMENT VAULT (V3.1)'}
+        kicker={lang === 'lo' ? 'ກຸ່ມ 09 · ຄັງເອກະສານປອດໄພ (V3.2)' : 'GROUP 09 · SECURE DOCUMENT VAULT (V3.2)'}
         title={lang === 'lo' ? 'ຄັງເອກະສານປອດໄພອົງກອນ (Binary Upload · Versioning · Signed Download)' : 'Secure Enterprise Document Vault'}
         description={
           lang === 'lo'
@@ -375,8 +375,8 @@ export function DocumentVaultPage({
               <div className="space-y-1">
                 <div className="font-semibold">
                   {lang === 'lo'
-                    ? 'ສະຖານະໂຄງສ້າງ Cloud Storage & Antivirus V3.1 (Live Probe)'
-                    : 'V3.1 Document Vault Storage & Malware Scanner Status (Live Probe)'}
+                    ? 'ສະຖານະໂຄງສ້າງ Cloud Storage & Antivirus V3.2 (Live Probe)'
+                    : 'V3.2 Document Vault Storage & Malware Scanner Status (Live Probe)'}
                 </div>
                 <p className="text-amber-900/90 dark:text-amber-300/90 leading-relaxed">
                   {lang === 'lo'

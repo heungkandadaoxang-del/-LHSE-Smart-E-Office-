@@ -6,9 +6,18 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "node server.ts",
-    "build": "vite build",
+    "start:prod": "node dist-server/server.mjs",
+    "typecheck": "tsc --noEmit",
+    "build:client": "vite build",
+    "build:server": "esbuild server.ts --bundle --platform=node --target=node22 --format=esm --packages=external --outfile=dist-server/server.mjs",
+    "build": "npm run build:client && npm run build:server",
+    "test:unit": "tsx --test src/phase0/architectureRules.test.ts src/phase1/domainLogic.test.ts src/phase1/securityVerification.test.ts src/phase3/hrmPayroll.test.ts src/phase3/v31SecurityHardening.test.ts src/phase3/v32SecurityHardening.test.ts",
+    "test:integration": "tsx --test src/phase3/v32SecurityHardening.test.ts",
+    "test": "npm run test:unit",
+    "smoke:prod": "tsx scripts/smoke-prod-startup.ts",
+    "verify:release": "npm run typecheck && npm run build && npm run test && npm run smoke:prod",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
+    "clean": "rm -rf dist dist-server server.js",
     "lint": "tsc --noEmit"
   },
   "dependencies": {

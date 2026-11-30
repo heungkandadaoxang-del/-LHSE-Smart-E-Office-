@@ -9,6 +9,7 @@ import {
   resolveDomainKey,
   SecurityCheckState,
 } from './cryptoEnvelope.ts';
+import { isProductionEnvironment } from './securityConfig.ts';
 import {
   DEFAULT_VAULT_MAX_FILE_BYTES,
   runStaticFileChecks,
@@ -278,7 +279,7 @@ export function resolveVaultStorageProvider(
   if (bucketName.length > 0) {
     return createGcsPrivateStorageProvider(bucketName, storageClient);
   }
-  if (env.NODE_ENV === 'production') {
+  if (isProductionEnvironment(env)) {
     return createUnavailableStorageProvider();
   }
   return createLocalDevStorageProvider();
@@ -342,7 +343,7 @@ export function getVaultInfrastructureStatus(env: NodeJS.ProcessEnv = process.en
   const externalAvConfigured = Boolean(env.CLAMAV_HOST?.trim() || env.MALWARE_SCANNER_ENDPOINT?.trim());
   const activeStorageProvider: VaultStorageProvider = gcsBucketConfigured
     ? 'GCS_PRIVATE'
-    : env.NODE_ENV === 'production'
+    : isProductionEnvironment(env)
       ? 'UNAVAILABLE'
       : 'LOCAL_PRIVATE_ENCRYPTED';
 
@@ -407,7 +408,7 @@ export async function readEncryptedPrivateBlob(
   const env = options?.env ?? process.env;
   const provider =
     options?.providerOverride ??
-    (options?.storageProvider === 'LOCAL_PRIVATE_ENCRYPTED' && env.NODE_ENV !== 'production'
+    (options?.storageProvider === 'LOCAL_PRIVATE_ENCRYPTED' && !isProductionEnvironment(env)
       ? createLocalDevStorageProvider()
       : resolveVaultStorageProvider(env));
 
@@ -437,7 +438,7 @@ export async function deleteEncryptedPrivateBlob(
   const env = options?.env ?? process.env;
   const provider =
     options?.providerOverride ??
-    (options?.storageProvider === 'LOCAL_PRIVATE_ENCRYPTED' && env.NODE_ENV !== 'production'
+    (options?.storageProvider === 'LOCAL_PRIVATE_ENCRYPTED' && !isProductionEnvironment(env)
       ? createLocalDevStorageProvider()
       : resolveVaultStorageProvider(env));
   await provider.delete(storageObjectKey).catch(() => undefined);

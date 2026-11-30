@@ -1,30 +1,44 @@
 import crypto from 'crypto';
 import { KeyManagementServiceClient } from '@google-cloud/kms';
+import { isProductionEnvironment } from './securityConfig.ts';
 
 /**
- * LHSE Smart E-Office V3.1 — Domain-Separated Cryptographic Key Management & Cloud KMS Envelope Encryption.
+ * LHSE Smart E-Office V3.2 — 7-Domain Cryptographic Key Separation & Cloud KMS Envelope Encryption.
  *
  * Production security guarantees:
- * 1. Strict key separation across 5 domains:
+ * 1. Strict key separation across 7 domains:
  *    - 'mfa'              -> MFA_ENCRYPTION_KEY (+ MFA_ENCRYPTION_KEY_PREVIOUS)
+ *    - 'hr_private'       -> HR_PRIVATE_ENCRYPTION_KEY (+ HR_PRIVATE_ENCRYPTION_KEY_PREVIOUS)
+ *    - 'zkteco_agent'     -> ZKTECO_AGENT_ENCRYPTION_KEY (+ ZKTECO_AGENT_ENCRYPTION_KEY_PREVIOUS)
  *    - 'vault'            -> VAULT_ENCRYPTION_KEY (+ VAULT_ENCRYPTION_KEY_PREVIOUS)
  *    - 'download_token'   -> DOWNLOAD_TOKEN_SIGNING_KEY (+ DOWNLOAD_TOKEN_SIGNING_KEY_PREVIOUS)
- *    - 'audit_checkpoint' -> AUDIT_CHECKPOINT_KEY (+ AUDIT_CHECKPOINT_KEY_PREVIOUS)
  *    - 'session_binding'  -> SESSION_BINDING_SECRET (+ SESSION_BINDING_SECRET_PREVIOUS)
+ *    - 'audit_checkpoint' -> AUDIT_CHECKPOINT_KEY (+ AUDIT_CHECKPOINT_KEY_PREVIOUS)
  * 2. Authentic Google Cloud KMS (`@google-cloud/kms`) DEK wrapping/unwrapping wired directly into
- *    async secret & binary envelope helpers (`encryptSecretEnvelopeAsync` / `decryptSecretEnvelopeAsync` /
- *    `encryptBinaryBufferAsync` / `decryptBinaryBufferAsync`) whenever `GCP_KMS_KEY_RESOURCE` is active.
- * 3. Versioned envelope formats:
- *    - Text V3.1 KMS:  `v31:kms-aes256gcm:<provider>:<keyVersionB64>:<wrappedDekB64>:<dataIvB64>:<dataTagB64>:<dataCtB64>`
- *    - Text V3.0 KEK:  `v30:aes256gcm:<keyVersion>:<wrapIv>:<wrapTag>:<wrappedDek>:<dataIv>:<dataTag>:<dataCt>`
- *    - Text V2.2 KEK:  `v22:aes256gcm:...` (read-only backward compatibility)
- *    - Binary V3.1 KMS: `LHSE31` + uint16(headerJsonLen) + headerJson + uint16(wrappedDekLen) + wrappedDek + dataIv(12) + dataTag(16) + ciphertext
- *    - Binary V3.0/V2.2: `LHSE30` / `LHSE22` (backward compatible decryption)
- * 4. Live connectivity + round-trip verification (`verifyKmsConnectivity`) distinguishing CONFIGURED, CONNECTED, and VERIFIED.
- * 5. Fails closed in production (`NODE_ENV === 'production'`) — NEVER silently downgrades to dev-derived keys.
+ *    async secret & binary envelope helpers whenever `GCP_KMS_KEY_RESOURCE` is active.
+ * 3. Backward-compatible versioned envelopes (`v22`, `v30`, `v31:kms-aes256gcm`, `LHSE22`, `LHSE30`, `LHSE31`)
+ *    plus non-destructive round-trip verified migration helpers (`migrateSecretEnvelopeDomainAsync`).
+ * 4. Fails closed in production via unified `isProductionEnvironment(env)` — NEVER downgrades to dev keys.
  */
 
-export type CryptoKeyDomain = 'mfa' | 'vault' | 'download_token' | 'audit_checkpoint' | 'session_binding';
+export type CryptoKeyDomain =
+  | 'mfa'
+  | 'hr_private'
+  | 'zkteco_agent'
+  | 'vault'
+  | 'download_token'
+  | 'session_binding'
+  | 'audit_checkpoint';
+
+export const ALL_CRYPTO_DOMAINS: readonly CryptoKeyDomain[] = [
+  'mfa',
+  'hr_private',
+  'zkteco_agent',
+  'vault',
+  'download_token',
+  'session_binding',
+  'audit_checkpoint',
+] as const;
 
 export type SecurityCheckState =
   | 'CONFIGURED'
@@ -47,10 +61,12 @@ const ENVELOPE_PREFIX_V31_KMS = 'v31:kms-aes256gcm';
 
 const DOMAIN_ENV_MAP: Record<CryptoKeyDomain, { primary: string; previous: string }> = {
   mfa: { primary: 'MFA_ENCRYPTION_KEY', previous: 'MFA_ENCRYPTION_KEY_PREVIOUS' },
+  hr_private: { primary: 'HR_PRIVATE_ENCRYPTION_KEY', previous: 'HR_PRIVATE_ENCRYPTION_KEY_PREVIOUS' },
+  zkteco_agent: { primary: 'ZKTECO_AGENT_ENCRYPTION_KEY', previous: 'ZKTECO_AGENT_ENCRYPTION_KEY_PREVIOUS' },
   vault: { primary: 'VAULT_ENCRYPTION_KEY', previous: 'VAULT_ENCRYPTION_KEY_PREVIOUS' },
   download_token: { primary: 'DOWNLOAD_TOKEN_SIGNING_KEY', previous: 'DOWNLOAD_TOKEN_SIGNING_KEY_PREVIOUS' },
-  audit_checkpoint: { primary: 'AUDIT_CHECKPOINT_KEY', previous: 'AUDIT_CHECKPOINT_KEY_PREVIOUS' },
   session_binding: { primary: 'SESSION_BINDING_SECRET', previous: 'SESSION_BINDING_SECRET_PREVIOUS' },
+  audit_checkpoint: { primary: 'AUDIT_CHECKPOINT_KEY', previous: 'AUDIT_CHECKPOINT_KEY_PREVIOUS' },
 };
 
 const cachedDevKeys = new Map<CryptoKeyDomain, Buffer>();
@@ -131,8 +147,10 @@ export function resolveDomainKey(
     };
   }
 
-  // Backward compatibility ONLY in non-production if legacy MFA_ENCRYPTION_KEY is set without separate vault/token keys
-  if (env.NODE_ENV !== 'production' && domain !== 'mfa' && env.MFA_ENCRYPTION_KEY?.trim()) {
+  const isProd = isProductionEnvironment(env);
+
+  // Backward compatibility ONLY in non-production if legacy MFA_ENCRYPTION_KEY is set without separate domain keys
+  if (!isProd && domain !== 'mfa' && env.MFA_ENCRYPTION_KEY?.trim()) {
     const base = parseExternalKeyMaterial(env.MFA_ENCRYPTION_KEY, 'MFA_ENCRYPTION_KEY');
     const derived = crypto.createHmac('sha256', base).update(`lhse-domain:${domain}`).digest();
     const fp = crypto.createHash('sha256').update(derived).digest('hex').slice(0, 8);
@@ -145,7 +163,7 @@ export function resolveDomainKey(
     };
   }
 
-  if (env.NODE_ENV === 'production') {
+  if (isProd) {
     const err = new Error(
       `Production cryptographic key ${mapping.primary} is not configured for domain "${domain}". Failing closed.`,
     );
@@ -202,8 +220,7 @@ export interface KmsConnectivityResult {
 }
 
 export function getDomainKeyStatuses(env: NodeJS.ProcessEnv = process.env): DomainKeyStatus[] {
-  const domains: CryptoKeyDomain[] = ['mfa', 'vault', 'download_token', 'audit_checkpoint', 'session_binding'];
-  return domains.map((domain) => {
+  return ALL_CRYPTO_DOMAINS.map((domain) => {
     const mapping = DOMAIN_ENV_MAP[domain];
     const configured = Boolean(env[mapping.primary] && env[mapping.primary]!.trim().length >= 32);
     const rotationKeyConfigured = Boolean(env[mapping.previous] && env[mapping.previous]!.trim().length >= 32);
@@ -647,6 +664,137 @@ export async function rewrapSecretEnvelopeAsync(
 ): Promise<string> {
   const plaintext = await decryptSecretEnvelopeAsync(existingEnvelope, aadContext, options);
   return encryptSecretEnvelopeAsync(plaintext, aadContext, options);
+}
+
+export interface EnvelopeMetadataInspection {
+  format: 'v31:kms-aes256gcm' | 'v30:aes256gcm' | 'v22:aes256gcm' | 'UNKNOWN';
+  provider: 'gcp-kms' | 'local-kek' | 'unknown';
+  keyVersion: string | null;
+}
+
+/**
+ * Inspects non-sensitive envelope versioning headers without exposing plaintext or key material.
+ */
+export function inspectEnvelopeMetadata(envelope: string): EnvelopeMetadataInspection {
+  if (!envelope || typeof envelope !== 'string') {
+    return { format: 'UNKNOWN', provider: 'unknown', keyVersion: null };
+  }
+  const parts = envelope.split(':');
+  const prefix = `${parts[0]}:${parts[1]}`;
+  if (prefix === ENVELOPE_PREFIX_V31_KMS && parts.length === 8) {
+    let keyVersion: string | null = null;
+    try {
+      keyVersion = Buffer.from(parts[3], 'base64url').toString('utf8');
+    } catch {
+      keyVersion = null;
+    }
+    return { format: 'v31:kms-aes256gcm', provider: 'gcp-kms', keyVersion };
+  }
+  if (prefix === ENVELOPE_PREFIX_V30 && parts.length === 9) {
+    return { format: 'v30:aes256gcm', provider: 'local-kek', keyVersion: parts[2] || null };
+  }
+  if (prefix === ENVELOPE_PREFIX_V22 && parts.length === 9) {
+    return { format: 'v22:aes256gcm', provider: 'local-kek', keyVersion: parts[2] || null };
+  }
+  return { format: 'UNKNOWN', provider: 'unknown', keyVersion: null };
+}
+
+/**
+ * Backward-compatible read helper for domain migration: tries `primaryDomain` first, then
+ * falls back read-only through `legacyDomains` (e.g., `hr_private` -> legacy `mfa`, or
+ * `zkteco_agent` -> legacy `session_binding`) so existing encrypted records continue to work
+ * without overwriting or deleting historical rows.
+ */
+export async function decryptSecretEnvelopeWithLegacyFallbackAsync(
+  envelope: string,
+  aadContext: string,
+  options: Omit<EnvelopeEncryptionOptions, 'domain'> & {
+    primaryDomain: CryptoKeyDomain;
+    legacyDomains?: CryptoKeyDomain[];
+  },
+): Promise<{ plaintext: string; matchedDomain: CryptoKeyDomain; usedLegacyFallback: boolean }> {
+  const domainsToTry: CryptoKeyDomain[] = [
+    options.primaryDomain,
+    ...(options.legacyDomains ?? []).filter((d) => d !== options.primaryDomain),
+  ];
+
+  let lastError: unknown;
+  for (let i = 0; i < domainsToTry.length; i += 1) {
+    const domain = domainsToTry[i];
+    try {
+      const plaintext = await decryptSecretEnvelopeAsync(envelope, aadContext, {
+        ...options,
+        domain,
+      });
+      return {
+        plaintext,
+        matchedDomain: domain,
+        usedLegacyFallback: i > 0,
+      };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Failed to decrypt secret envelope across configured domains.');
+}
+
+/**
+ * Non-destructive, round-trip verified domain/KMS envelope migration helper:
+ * 1. Decrypts using target domain first or legacy source domain fallback.
+ * 2. Re-encrypts under `targetDomain` (or active Cloud KMS key).
+ * 3. Immediately decrypts the newly produced envelope under `targetDomain` and verifies
+ *    byte-for-byte equality via `crypto.timingSafeEqual` before returning.
+ */
+export async function migrateSecretEnvelopeDomainAsync(params: {
+  existingEnvelope: string;
+  aadContext: string;
+  sourceDomain: CryptoKeyDomain;
+  targetDomain: CryptoKeyDomain;
+  env?: NodeJS.ProcessEnv;
+  kmsClient?: Pick<KmsClientLike, 'encrypt' | 'decrypt'>;
+}): Promise<{
+  migratedEnvelope: string;
+  previousDomain: CryptoKeyDomain;
+  targetDomain: CryptoKeyDomain;
+  verifiedRoundTrip: boolean;
+  metadata: EnvelopeMetadataInspection;
+}> {
+  const { plaintext, matchedDomain } = await decryptSecretEnvelopeWithLegacyFallbackAsync(
+    params.existingEnvelope,
+    params.aadContext,
+    {
+      primaryDomain: params.targetDomain,
+      legacyDomains: [params.sourceDomain],
+      env: params.env,
+      kmsClient: params.kmsClient,
+    },
+  );
+
+  const migratedEnvelope = await encryptSecretEnvelopeAsync(plaintext, params.aadContext, {
+    domain: params.targetDomain,
+    env: params.env,
+    kmsClient: params.kmsClient,
+  });
+
+  const roundTripPlaintext = await decryptSecretEnvelopeAsync(migratedEnvelope, params.aadContext, {
+    domain: params.targetDomain,
+    env: params.env,
+    kmsClient: params.kmsClient,
+  });
+
+  const a = Buffer.from(plaintext, 'utf8');
+  const b = Buffer.from(roundTripPlaintext, 'utf8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    throw new Error('Envelope migration verification failed: decrypted plaintext mismatch.');
+  }
+
+  return {
+    migratedEnvelope,
+    previousDomain: matchedDomain,
+    targetDomain: params.targetDomain,
+    verifiedRoundTrip: true,
+    metadata: inspectEnvelopeMetadata(migratedEnvelope),
+  };
 }
 
 /**

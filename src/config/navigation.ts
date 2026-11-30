@@ -265,7 +265,7 @@ export const ENTERPRISE_SIDEBAR_GROUPS: SidebarGroupConfig[] = [
     defaultRoute: 'audit',
     children: [
       { route: 'audit', labelLo: 'ບັນທຶກກວດສອບ & Hash Chain', labelEn: 'Immutable Audit Trail', icon: FileCheck2, phaseBadge: 'LIVE' },
-      { route: 'security-verification', labelLo: 'ຄວາມປອດໄພ & ສະຖານະ V3.1', labelEn: 'V3.1 Security & Infra Status', icon: ShieldAlert, phaseBadge: 'LIVE' },
+      { route: 'security-verification', labelLo: 'ຄວາມປອດໄພ & ສະຖານະ V3.2', labelEn: 'V3.2 Security & Infra Status', icon: ShieldAlert, phaseBadge: 'LIVE' },
     ],
   },
   {

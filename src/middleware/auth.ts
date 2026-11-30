@@ -1,8 +1,7 @@
 import crypto from 'crypto';
 import { Request, Response, NextFunction } from 'express';
 import { DecodedIdToken } from 'firebase-admin/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
-import { verifyFirebaseIdToken } from '../lib/firebase-admin.ts';
+import { FIREBASE_PROJECT_ID, verifyFirebaseIdToken } from '../lib/firebase-admin.ts';
 import { resolveAuthorizedUser, resolveOrCreatePersistentSession } from '../db/repository.ts';
 import { RoleCode } from '../phase0/policyEngine.ts';
 import {
@@ -137,7 +136,7 @@ export const requireAuth = async (req: AuthRequest, res: Response, next: NextFun
   }
 
   // Stage 3: Defense-in-depth token claim validation
-  const claimCheck = validateDecodedIdTokenClaims(decodedToken, firebaseConfig.projectId);
+  const claimCheck = validateDecodedIdTokenClaims(decodedToken, FIREBASE_PROJECT_ID);
   if (!claimCheck.valid) {
     return res.status(401).json({
       code: claimCheck.code,

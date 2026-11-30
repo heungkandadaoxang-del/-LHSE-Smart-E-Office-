@@ -1,5 +1,26 @@
 # Changelog — LHSE Smart E-Office Enterprise
 
+## [V3.2] — 2026-11-30 — Release Security Hardening (V4.0 Master Prompt — PART A Review Gate)
+### Centralized Security Config & Fail-Closed Production Startup
+- Added `src/lib/securityConfig.ts` unifying `APP_ENV` and `NODE_ENV` validation across all security modules (`server.ts`, `featureGates.ts`, `firebase-admin.ts`, `cryptoEnvelope.ts`, `vaultStorage.ts`, `malwareScanner.ts`, `src/db/index.ts`), rejecting unknown/conflicting environment strings (`SECURITY_CONFIG_INVALID_ENV` / `SECURITY_CONFIG_ENV_CONFLICT`).
+- Wired `assertStartupSecurityConfig()` into `server.ts` startup to fail closed in production if any required domain key (or Cloud KMS + 3 HMAC keys), `GCS_VAULT_BUCKET`, external AV (`CLAMAV_HOST` or HTTPS `MALWARE_SCANNER_ENDPOINT`), explicit HTTPS `TRUSTED_ORIGINS`, or approved PostgreSQL transport is missing, or if `FIREBASE_REQUIRE_REVOCATION=false` or deprecated `ZKTECO_AGENT_SHARED_SECRET` is configured.
+
+### Mandatory Production Firebase Revocation & Live IAM Probe
+- Hardened `src/lib/firebase-admin.ts` to unconditionally enforce `verifyIdToken(token, true)` in production (removing any `FIREBASE_REQUIRE_REVOCATION=false` or `strictRequired: false` production bypass), fail closed (`503 AUTH_PROVIDER_UNAVAILABLE`) on production `revokeFirebaseRefreshTokensIfAvailable` outages, and resolve `firebase-applet-config.json` safely in both `tsx` source execution and compiled `dist-server/server.mjs` bundles.
+- Added live `verifyFirebaseRevocationCapability()` IAM probe wired into `GET /api/security/status`.
+
+### 7-Domain Cryptographic Key Separation & Non-Destructive Migration
+- Expanded `src/lib/cryptoEnvelope.ts` from 5 to **7 isolated domains** (`mfa`, `hr_private`, `zkteco_agent`, `vault`, `download_token`, `session_binding`, `audit_checkpoint`) with `inspectEnvelopeMetadata()`, `decryptSecretEnvelopeWithLegacyFallbackAsync()`, and timing-safe round-trip verified `migrateSecretEnvelopeDomainAsync()`.
+- Updated `src/db/hrmRepository.ts` so Employee Private Profiles encrypt under `hr_private` (with legacy `mfa` read fallback) and ZKTeco Agent secrets encrypt under `zkteco_agent` (with legacy `session_binding` read fallback).
+
+### PostgreSQL Transport Security & Release Verification Pipeline
+- Hardened `src/db/index.ts` (`buildSecurePgPoolConfig`, `getDatabaseTransportStatus`) to require Cloud SQL Unix socket (`/cloudsql/...`), Cloud SQL Auth Proxy loopback, or verified TLS (`rejectUnauthorized: true`) in production while blocking `DB_SSL_REJECT_UNAUTHORIZED=false` / `NODE_TLS_REJECT_UNAUTHORIZED=0` in ALL environments.
+- Fixed `scanBufferWithHttpAv` in `src/lib/malwareScanner.ts` to propagate explicit `env` so `APP_ENV=production` rejects plaintext `http://` scanner URLs consistently.
+- Added release build & verification scripts to `package.json` (`typecheck`, `build:client`, `build:server` -> `dist-server/server.mjs`, `test:unit`, `test:integration`, `smoke:prod`, `verify:release`), created `scripts/smoke-prod-startup.ts`, and added 14 V3.2 regression tests (`src/phase3/v32SecurityHardening.test.ts`), bringing verified automated tests to **68 / 68 PASS** plus **4 / 4 compiled production smoke checks PASS**.
+- Updated `GET /api/health`, `GET /api/security/status`, `SecurityVerificationPage.tsx`, `LoginPortal.tsx`, `DocumentVaultPage.tsx`, `navigation.ts`, `.env.example`, and documentation to V3.2 (including honest `BLOCKED` reporting for backup/restore verification). Stopped at Part A review gate before Phase 4 ERP.
+
+---
+
 ## [V3.1] — 2026-11-30 — Super Security Hardening, HRM Integration & Phase 3 Final UAT Gate
 ### Server-Side Production Feature Gates & Configuration
 - Added `src/lib/featureGates.ts` (`resolveAppEnvironment`, `evaluateFeatureGate`, `getFeatureGateSnapshot`, `requireFeatureGate`) enforcing fail-closed `503 FEATURE_GATE_LOCKED` on HRM, Payroll, and ZKTeco Agent routes in `APP_ENV=production` unless module flags plus `PHASE2_UAT_APPROVED=true` and `PHASE3_UAT_APPROVED=true` are enabled.
