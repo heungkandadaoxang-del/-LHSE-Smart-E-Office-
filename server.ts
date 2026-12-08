@@ -23,7 +23,13 @@ import {
   verifyKmsConnectivity,
 } from './src/lib/cryptoEnvelope.ts';
 import { getDatabaseTransportStatus, probeDatabaseConnectivity } from './src/db/index.ts';
-import { createReleaseApproval, listReleaseApprovals } from './src/db/erpAccountingRepository.ts';
+import {
+  createReleaseApproval,
+  evaluateProductionReleaseApprovals,
+  listReleaseApprovals,
+  revokeReleaseApproval,
+} from './src/db/erpAccountingRepository.ts';
+import { evaluateErpAccess } from './src/phase4/erpPolicy.ts';
 import { erpRouter } from './src/routes/erpRoutes.ts';
 import { assertStartupSecurityConfig } from './src/lib/securityConfig.ts';
 import { isScanStatusDownloadable } from './src/lib/malwareScanner.ts';
@@ -64,6 +70,7 @@ import {
   getEmployeeAssignments,
   getEmployeeById,
   getMeetingById,
+  getNextEmployeeCode,
   getPrimaryOrganization,
   getSessionById,
   getUserById,
@@ -99,6 +106,7 @@ import {
   transferEmployee,
   updateCorrespondenceStatus,
   updateDepartment,
+  updateEmployeePhoto,
   updateMeeting,
   updateOffice,
   updateOrganizationSettings,
@@ -113,6 +121,16 @@ import {
 import { listAttendanceDevices, listZktecoAgents } from './src/db/hrmRepository.ts';
 import { getFeatureGateSnapshot } from './src/lib/featureGates.ts';
 import { hrmRouter } from './src/routes/hrmRoutes.ts';
+import {
+  buildSafeAiWorkforceContext,
+  computeEmployeeIntelligence,
+  SafeAiWorkforceContext,
+} from './src/phase3/employeeAiAnalytics.ts';
+import {
+  answerEmployeeAiQuestion,
+  GeminiEmployeeAiError,
+  generateEmployeeAiBriefing,
+} from './src/services/geminiEmployeeAi.ts';
 import {
   validateLakAmount,
   validateServerWorkflowAction,
@@ -263,7 +281,7 @@ const departmentCreateSchema = z.object({
 });
 
 const employeeCreateSchema = z.object({
-  employeeCode: z.string().trim().min(3).max(30),
+  employeeCode: z.union([z.string().trim().min(3).max(30), z.literal('')]).optional(),
   fullNameLo: z.string().trim().min(2).max(160),
   fullNameEn: z.string().trim().min(2).max(160),
   email: z.string().trim().email(),
@@ -275,6 +293,7 @@ const employeeCreateSchema = z.object({
   employmentType: z.enum(['FULL_TIME', 'CONTRACT', 'PROBATION']).default('FULL_TIME'),
   reportingManagerId: z.string().uuid().nullable().optional(),
   hireDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  photoDataUrl: z.string().max(480_000).nullable().optional(),
 });
 
 const employeeTransferSchema = z.object({
@@ -557,55 +576,51 @@ async function startServer() {
     return next();
   });
 
-  // Minimal public liveness endpoint (Section 04: no detailed infra/security internals exposed publicly)
+  const APP_VERSION = process.env.APP_VERSION?.trim() || '4.1.0-staging';
+  const readyRateLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 60 });
+
+  // Minimal public liveness endpoint (no detailed infra/security internals exposed publicly)
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
       service: 'lhse-smart-e-office',
-      version: '4.0.0-staging',
-      phase: '4.0',
+      version: APP_VERSION,
+      phase: '4.1',
       status: 'LIVE',
       timestamp: new Date().toISOString(),
     });
   });
 
-  // Dedicated readiness endpoint separating static transport security from actual live DB SELECT 1 connectivity
-  app.get('/api/ready', async (_req, res) => {
-    const featureGates = getFeatureGateSnapshot();
-    const dbTransport = getDatabaseTransportStatus();
+  // Minimal rate-limited readiness endpoint (V4.1: never leak topology, env, latency, or transport internals publicly)
+  app.get('/api/ready', async (req, res) => {
+    const readyLimit = readyRateLimiter.consume(`ready:${req.ip || 'unknown'}`);
+    if (!readyLimit.allowed) {
+      res.setHeader('Retry-After', String(readyLimit.retryAfterSeconds));
+      return res.status(429).json({
+        ok: false,
+        ready: false,
+        status: 'RATE_LIMITED',
+        timestamp: new Date().toISOString(),
+      });
+    }
     const dbConnectivity = await probeDatabaseConnectivity();
     const ready = startupSecurity.valid && dbConnectivity.connected;
-    res.status(ready ? 200 : 503).json({
+    return res.status(ready ? 200 : 503).json({
       ok: ready,
       ready,
       status: ready ? 'READY' : 'NOT_READY',
-      service: 'lhse-smart-e-office',
-      version: '4.0.0-staging',
-      phase: '4.0',
-      environment: featureGates.appEnv,
-      startupConfigValid: startupSecurity.valid,
-      databaseConnectivity: {
-        connected: dbConnectivity.connected,
-        latencyMs: dbConnectivity.latencyMs,
-        status: dbConnectivity.status,
-      },
-      databaseTransport: {
-        mode: dbTransport.mode,
-        approvedForProduction: dbTransport.approvedForProduction,
-        status: dbTransport.status,
-      },
-      checkedAt: dbConnectivity.checkedAt,
+      timestamp: new Date().toISOString(),
     });
   });
 
-  // Versioned auditable release approvals (Section 04)
+  // Versioned auditable release approvals (V4.1 org-scoped + revocation)
   app.get(
     '/api/security/release-approvals',
     requireAuth,
     requireRoles(AUDIT_READ_ROLES, { allowAuditorRead: true }),
-    async (_req: AuthRequest, res) => {
+    async (req: AuthRequest, res) => {
       try {
-        return res.json(await listReleaseApprovals(50));
+        return res.json(await listReleaseApprovals(req.dbUser!, 50));
       } catch (error: unknown) {
         return sendSafeServerError(res, error, 'Failed to load release approvals');
       }
@@ -619,7 +634,7 @@ async function startServer() {
     requireStepUpMfa('recording a formal versioned release approval sign-off'),
     async (req: AuthRequest, res) => {
       const schema = z.object({
-        phaseCode: z.enum(['PHASE2_UAT', 'PHASE3_PART_A', 'PHASE3_UAT', 'PHASE4_STAGING_UAT']),
+        phaseCode: z.enum(['PHASE2_UAT', 'PHASE3_PART_A', 'PHASE3_UAT', 'PHASE4_STAGING_UAT', 'PHASE4_UAT']),
         appVersion: z.string().trim().min(3).max(40),
         environment: z.enum(['development', 'staging', 'production']),
         approvalType: z.string().trim().min(3).max(40).default('OWNER_SIGN_OFF'),
@@ -639,12 +654,57 @@ async function startServer() {
     },
   );
 
-  // V4.0 Honest Live Production Security Readiness & Infrastructure Status Probe (restricted to authorized roles)
+  app.post(
+    '/api/security/release-approvals/:id/revoke',
+    requireAuth,
+    requireRoles(['EXECUTIVE_MD', 'SUPER_ADMIN']),
+    requireStepUpMfa('revoking a recorded release approval sign-off'),
+    async (req: AuthRequest, res) => {
+      const idCheck = z.string().uuid().safeParse(req.params.id);
+      if (!idCheck.success) {
+        return res.status(400).json({ code: 'INVALID_UUID', error: 'Invalid release approval identifier.' });
+      }
+      const perm = evaluateErpAccess({
+        actor: {
+          id: req.dbUser!.id,
+          roleCode: req.dbUser!.roleCode,
+          organizationId: req.dbUser!.organizationId,
+          officeId: req.dbUser!.officeId,
+          departmentId: req.dbUser!.departmentId,
+          mfaVerified: req.dbUser!.mfaVerified,
+          stepUpVerified: req.dbUser!.stepUpVerified,
+        },
+        permission: 'erp.release.revoke',
+        isConfidentialFinance: false,
+      });
+      if (!perm.allowed) {
+        return res.status(403).json({ code: perm.code, error: perm.reason });
+      }
+      const schema = z.object({ reason: z.string().trim().min(5).max(500) });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ code: 'REASON_REQUIRED', error: 'Revocation reason (min 5 chars) is required.' });
+      }
+      try {
+        const revoked = await revokeReleaseApproval(req.dbUser!, req.params.id, parsed.data.reason);
+        return res.json(revoked);
+      } catch (error: unknown) {
+        const errCode = typeof error === 'object' && error !== null && 'code' in error ? String((error as { code?: unknown }).code) : '';
+        const errStatus = typeof error === 'object' && error !== null && 'status' in error ? Number((error as { status?: unknown }).status) : 500;
+        if (errStatus === 404 || errStatus === 409 || errStatus === 400) {
+          return res.status(errStatus).json({ code: errCode, error: error instanceof Error ? error.message : 'Revocation failed' });
+        }
+        return sendSafeServerError(res, error, 'Failed to revoke release approval');
+      }
+    },
+  );
+
+  // V4.1 Honest Live Production Security Readiness & Infrastructure Status Probe (restricted to authorized roles)
   app.get(
     '/api/security/status',
     requireAuth,
     requireRoles(AUDIT_READ_ROLES, { allowAuditorRead: true }),
-    async (_req: AuthRequest, res) => {
+    async (req: AuthRequest, res) => {
       try {
         const checkedAt = new Date().toISOString();
         const [
@@ -656,6 +716,7 @@ async function startServer() {
           zktecoDevices,
           zktecoAgentsList,
           releaseApprovalRows,
+          dbReleaseEvidence,
         ] = await Promise.all([
           checkVaultInfrastructureLive(),
           verifyKmsConnectivity(),
@@ -664,13 +725,24 @@ async function startServer() {
           probeDatabaseConnectivity(),
           listAttendanceDevices().catch(() => []),
           listZktecoAgents().catch(() => []),
-          listReleaseApprovals(20).catch(() => []),
+          listReleaseApprovals(req.dbUser!, 20).catch(() => []),
+          evaluateProductionReleaseApprovals(req.dbUser!.organizationId, APP_VERSION).catch(() => ({
+            appVersion: APP_VERSION,
+            phase2Approved: false,
+            phase3Approved: false,
+            phase4Approved: false,
+            activeApprovals: [],
+          })),
         ]);
 
         const encCfg = getEncryptionKeyConfigurationStatus();
         const revocation = getFirebaseRevocationPolicySummary();
         const dbTransport = getDatabaseTransportStatus();
-        const featureGates = getFeatureGateSnapshot();
+        const featureGates = getFeatureGateSnapshot(process.env, {
+          phase2Approved: dbReleaseEvidence.phase2Approved,
+          phase3Approved: dbReleaseEvidence.phase3Approved,
+          phase4Approved: dbReleaseEvidence.phase4Approved,
+        });
         const zktecoConnected = zktecoDevices.filter((d) => d.connectivityStatus === 'CONNECTED').length;
         const activeAgents = zktecoAgentsList.filter((a) => a.status === 'ACTIVE' || a.status === 'ROTATING').length;
 
@@ -854,16 +926,19 @@ async function startServer() {
           auditRoleLive.trueDbImmutabilityEnforced &&
           featureGates.phase2UatApproved &&
           featureGates.phase3UatApproved &&
-          featureGates.phase4UatApproved;
+          featureGates.phase4UatApproved &&
+          dbReleaseEvidence.phase2Approved &&
+          dbReleaseEvidence.phase3Approved &&
+          dbReleaseEvidence.phase4Approved;
 
         const snapshot: SecurityStatusSnapshot = {
-          version: '4.0.0-staging',
+          version: APP_VERSION,
           environment: featureGates.appEnv,
           checkedAt,
           overallProductionReady,
-          phase2OwnerUatStatus: featureGates.phase2UatApproved ? 'APPROVED' : 'PENDING',
-          phase3StagingUatStatus: featureGates.phase3UatApproved ? 'APPROVED' : 'PENDING',
-          phase4StagingUatStatus: featureGates.phase4UatApproved ? 'APPROVED' : 'PENDING',
+          phase2OwnerUatStatus: featureGates.phase2UatApproved && dbReleaseEvidence.phase2Approved ? 'APPROVED' : 'PENDING',
+          phase3StagingUatStatus: featureGates.phase3UatApproved && dbReleaseEvidence.phase3Approved ? 'APPROVED' : 'PENDING',
+          phase4StagingUatStatus: featureGates.phase4UatApproved && dbReleaseEvidence.phase4Approved ? 'APPROVED' : 'PENDING',
           items,
           featureGates,
           databaseTransport: {
@@ -1291,6 +1366,20 @@ async function startServer() {
     }
   });
 
+  app.get(
+    '/api/employees/next-code',
+    requireAuth,
+    requireRoles(['EXECUTIVE_MD', 'HR_MANAGER', 'HR_OFFICER']),
+    async (_req: AuthRequest, res) => {
+      try {
+        const nextCode = await getNextEmployeeCode();
+        return res.json({ nextCode });
+      } catch (error: unknown) {
+        return sendSafeServerError(res, error, 'Failed to compute next employee code');
+      }
+    },
+  );
+
   app.get('/api/employees/:id/assignments', requireAuth, validateUuidParam('id'), async (req: AuthRequest, res) => {
     try {
       const employee = await getEmployeeById(req.params.id);
@@ -1320,10 +1409,39 @@ async function startServer() {
         const created = await createEmployee(req.dbUser!, {
           ...parsed.data,
           reportingManagerId: parsed.data.reportingManagerId ?? null,
+          photoDataUrl: parsed.data.photoDataUrl ?? null,
         });
         return res.status(201).json(created);
       } catch (error: unknown) {
+        if ((error as { statusCode?: number })?.statusCode === 400) {
+          return res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid employee photo' });
+        }
         return sendSafeServerError(res, error, 'Failed to create employee');
+      }
+    },
+  );
+
+  app.patch(
+    '/api/employees/:id/photo',
+    requireAuth,
+    validateUuidParam('id'),
+    requireRoles(['EXECUTIVE_MD', 'HR_MANAGER', 'HR_OFFICER']),
+    async (req: AuthRequest, res) => {
+      const parsed = z
+        .object({ photoDataUrl: z.string().max(480_000).nullable() })
+        .safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: 'Invalid photo payload.' });
+      }
+      try {
+        const updated = await updateEmployeePhoto(req.params.id, req.dbUser!, parsed.data.photoDataUrl);
+        return res.json(updated);
+      } catch (error: unknown) {
+        const status = (error as { statusCode?: number })?.statusCode;
+        if (status === 400 || status === 404) {
+          return res.status(status).json({ error: error instanceof Error ? error.message : 'Failed to update employee photo' });
+        }
+        return sendSafeServerError(res, error, 'Failed to update employee photo');
       }
     },
   );
@@ -2479,8 +2597,19 @@ async function startServer() {
     requireRoles(AUDIT_READ_ROLES, { allowAuditorRead: true }),
     async (req: AuthRequest, res) => {
       try {
-        const limit = Number(req.query.limit ?? 100);
-        res.json(await listAuditLogs(Number.isFinite(limit) ? limit : 100));
+        const limit = Number(req.query.limit ?? 200);
+        const pickQuery = (val: unknown) => (typeof val === 'string' ? val.trim() : undefined);
+        res.json(
+          await listAuditLogs({
+            limit: Number.isFinite(limit) ? limit : 200,
+            module: pickQuery(req.query.module),
+            action: pickQuery(req.query.action),
+            actorRole: pickQuery(req.query.actorRole),
+            dateFrom: pickQuery(req.query.dateFrom),
+            dateTo: pickQuery(req.query.dateTo),
+            q: pickQuery(req.query.q),
+          }),
+        );
       } catch (error: unknown) {
         return sendSafeServerError(res, error, 'Failed to load audit logs');
       }
@@ -2557,6 +2686,148 @@ async function startServer() {
       }
     },
   );
+
+  // Server-Side Gemini AI Workforce Analytics (DLP-Safe Aggregated Context)
+  const aiWorkforceRateLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 20 });
+  const safeAiContextSchema = z.object({
+    targetHeadcount: z.number().int().min(1).max(10000),
+    totalEmployees: z.number().int().min(0).max(10000),
+    activeEmployees: z.number().int().min(0).max(10000),
+    fillRatePercent: z.number().min(0).max(1000),
+    avgCompletenessPercent: z.number().min(0).max(100),
+    completeProfilesCount: z.number().int().min(0),
+    needsUpdateCount: z.number().int().min(0),
+    avgTenureYears: z.number().min(0).max(80),
+    eligibleAnnualLeaveCount: z.number().int().min(0),
+    departments: z.array(
+      z.object({
+        code: z.string().max(40),
+        nameLo: z.string().max(120),
+        nameEn: z.string().max(120),
+        actual: z.number().int().min(0),
+        target: z.number().int().min(0),
+        gap: z.number().int().min(0),
+        fillPercent: z.number().min(0).max(1000),
+      }),
+    ).max(30),
+    offices: z.array(
+      z.object({
+        code: z.string().max(40),
+        nameLo: z.string().max(120),
+        nameEn: z.string().max(120),
+        count: z.number().int().min(0),
+        percentage: z.number().min(0).max(100),
+      }),
+    ).max(20),
+    employmentTypes: z.array(
+      z.object({
+        type: z.string().max(30),
+        count: z.number().int().min(0),
+        percentage: z.number().min(0).max(100),
+      }),
+    ).max(10),
+    tenureBands: z.array(
+      z.object({
+        band: z.string().max(40),
+        count: z.number().int().min(0),
+        percentage: z.number().min(0).max(100),
+      }),
+    ).max(10),
+    dataQualityGaps: z.object({
+      missingEmail: z.number().int().min(0),
+      missingPhone: z.number().int().min(0),
+      missingPhoto: z.number().int().min(0),
+      missingManager: z.number().int().min(0),
+      missingHireDate: z.number().int().min(0),
+    }),
+    topPositions: z.array(
+      z.object({
+        positionLo: z.string().max(120),
+        positionEn: z.string().max(120),
+        count: z.number().int().min(0),
+      }),
+    ).max(20),
+  });
+
+  const requireAuthUnlessNonProdPreview = (
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction,
+  ) => {
+    const hasAuthHeader = typeof req.headers.authorization === 'string' && req.headers.authorization.startsWith('Bearer ');
+    if (isProd || hasAuthHeader) {
+      return requireAuth(req, res, next);
+    }
+    return next();
+  };
+
+  async function resolveEmployeeAiContext(req: AuthRequest): Promise<SafeAiWorkforceContext> {
+    if (req.dbUser) {
+      const [org, emps, offs, depts] = await Promise.all([
+        getPrimaryOrganization(),
+        listEmployees(),
+        listOffices(),
+        listDepartments(),
+      ]);
+      const scopedEmps = emps.filter((emp) => canReadEmployeeRecord(req.dbUser!, emp));
+      const summary = computeEmployeeIntelligence(
+        scopedEmps as unknown as import('./src/phase1/types.ts').EmployeeRecord[],
+        offs as unknown as import('./src/phase1/types.ts').OfficeRecord[],
+        depts as unknown as import('./src/phase1/types.ts').DepartmentRecord[],
+        org.targetHeadcount ?? 103,
+      );
+      return buildSafeAiWorkforceContext(
+        summary,
+        scopedEmps as unknown as import('./src/phase1/types.ts').EmployeeRecord[],
+        offs as unknown as import('./src/phase1/types.ts').OfficeRecord[],
+      );
+    }
+    const parsedCtx = safeAiContextSchema.safeParse(req.body?.previewContext);
+    if (!parsedCtx.success) {
+      throw new GeminiEmployeeAiError('Valid workforce analytics context is required.', 400);
+    }
+    return parsedCtx.data;
+  }
+
+  app.post('/api/ai/employees/analyze', requireAuthUnlessNonProdPreview, async (req: AuthRequest, res) => {
+    const rateKey = req.dbUser?.id || req.ip || 'preview';
+    if (!aiWorkforceRateLimiter.consume(rateKey).allowed) {
+      return res.status(429).json({ error: 'Too many AI analysis requests. Please wait a moment.' });
+    }
+    try {
+      const lang = req.body?.lang === 'en' ? 'en' : 'lo';
+      const context = await resolveEmployeeAiContext(req);
+      const result = await generateEmployeeAiBriefing(context, lang);
+      return res.json(result);
+    } catch (error: unknown) {
+      if (error instanceof GeminiEmployeeAiError) {
+        return res.status(error.statusCode).json({ error: error.message });
+      }
+      return sendSafeServerError(res, error, 'Failed to generate AI employee analysis');
+    }
+  });
+
+  app.post('/api/ai/employees/ask', requireAuthUnlessNonProdPreview, async (req: AuthRequest, res) => {
+    const rateKey = req.dbUser?.id || req.ip || 'preview';
+    if (!aiWorkforceRateLimiter.consume(rateKey).allowed) {
+      return res.status(429).json({ error: 'Too many AI queries. Please wait a moment.' });
+    }
+    const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
+    if (question.length < 2 || question.length > 500) {
+      return res.status(400).json({ error: 'Question must be between 2 and 500 characters.' });
+    }
+    try {
+      const lang = req.body?.lang === 'en' ? 'en' : 'lo';
+      const context = await resolveEmployeeAiContext(req);
+      const result = await answerEmployeeAiQuestion(context, question, lang);
+      return res.json(result);
+    } catch (error: unknown) {
+      if (error instanceof GeminiEmployeeAiError) {
+        return res.status(error.statusCode).json({ error: error.message });
+      }
+      return sendSafeServerError(res, error, 'Failed to answer AI workforce question');
+    }
+  });
 
   // Phase 3 HRM, Attendance, ZKTeco K50, Leave, Overtime, Payroll, Talent, Welfare & 14 Reports
   app.use('/api/hrm', hrmRouter);

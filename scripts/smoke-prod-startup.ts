@@ -190,24 +190,22 @@ async function runValidSyntheticProductionSmoke(): Promise<void> {
 
     assert.equal(healthJson.ok, true);
     assert.equal(healthJson.status, 'LIVE');
-    assert.equal(healthJson.phase, '4.0');
+    assert.equal(healthJson.phase, '4.1');
     assert.equal(healthJson.security, undefined, 'Public /api/health MUST NOT leak internal security metadata');
     assert.equal(healthJson.databaseTransport, undefined, 'Public /api/health MUST NOT leak DB transport internals');
 
-    // Dedicated readiness endpoint MUST accurately separate configured transport from live DB connectivity (503 when synthetic DB is unreachable)
+    // Dedicated readiness endpoint MUST return minimal payload (503 when synthetic DB is unreachable) without leaking topology/env/latency
     const readyRes = await fetch(`${baseUrl}/api/ready`);
     assert.equal(readyRes.status, 503);
-    const readyJson = (await readyRes.json()) as {
-      ready: boolean;
-      status: string;
-      databaseConnectivity: { connected: boolean };
-      databaseTransport: { mode: string; approvedForProduction: boolean };
-    };
+    const readyJson = (await readyRes.json()) as Record<string, unknown>;
+    assert.equal(readyJson.ok, false);
     assert.equal(readyJson.ready, false);
     assert.equal(readyJson.status, 'NOT_READY');
-    assert.equal(readyJson.databaseConnectivity.connected, false);
-    assert.equal(readyJson.databaseTransport.mode, 'CLOUD_SQL_AUTH_PROXY');
-    assert.equal(readyJson.databaseTransport.approvedForProduction, true);
+    assert.equal(typeof readyJson.timestamp, 'string');
+    assert.equal(readyJson.databaseConnectivity, undefined, 'Public /api/ready MUST NOT leak DB connectivity latency/details');
+    assert.equal(readyJson.databaseTransport, undefined, 'Public /api/ready MUST NOT leak DB transport mode');
+    assert.equal(readyJson.environment, undefined, 'Public /api/ready MUST NOT leak APP_ENV');
+    assert.equal(readyJson.version, undefined, 'Public /api/ready MUST NOT leak app version');
 
     // Phase 3 HRM route MUST fail closed with 503 FEATURE_GATE_LOCKED in production when UAT flags are false
     const hrmRes = await fetch(`${baseUrl}/api/hrm/dashboard`);
@@ -232,7 +230,7 @@ async function runValidSyntheticProductionSmoke(): Promise<void> {
     assert.match(html, /<!doctype html>/i);
 
     console.log(
-      'PASS [smoke:prod] Valid synthetic production server boot (/api/health=200 minimal phase=4.0, /api/ready=503 honest DB probe, /api/hrm & /api/erp=503 FEATURE_GATE_LOCKED, /api/security/status=401, static SPA=200)',
+      'PASS [smoke:prod] Valid synthetic production server boot (/api/health=200 minimal phase=4.1, /api/ready=503 minimal zero-leak, /api/hrm & /api/erp=503 FEATURE_GATE_LOCKED, /api/security/status=401, static SPA=200)',
     );
   } catch (err) {
     console.error('Production smoke server stdout:\n', stdout);
@@ -290,7 +288,7 @@ async function main() {
   // 4. Valid synthetic production startup & live HTTP checks
   await runValidSyntheticProductionSmoke();
 
-  console.log('ALL V3.2 PRODUCTION STARTUP SMOKE CHECKS PASSED.');
+  console.log('ALL V4.1 PRODUCTION STARTUP SMOKE CHECKS PASSED.');
 }
 
 main().catch((err) => {

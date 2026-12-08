@@ -57,7 +57,7 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
       setSnapshot(statusRes);
       setCheckpoints(checkpointRes);
     } catch (err) {
-      setChainError(err instanceof Error ? err.message : 'Unable to load V4.0 security status.');
+      setChainError(err instanceof Error ? err.message : 'Unable to load V4.1 security status.');
     } finally {
       setLoading(false);
     }
@@ -119,23 +119,41 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
     }
   };
 
+  const handleRevokeReleaseApproval = async (approvalId: string, phaseCode: string) => {
+    await confirmWorkflowAction({
+      lang,
+      titleLo: `ຍົກເລີກການອະນຸມັດ Release (${phaseCode})?`,
+      titleEn: `Revoke Release Approval (${phaseCode})?`,
+      textLo: 'ຕ້ອງຢືນຢັນ Step-Up MFA ແລະ ລະບຸເຫດຜົນ. ການຍົກເລີກຈະປິດ Production Feature Gate ທັນທີ.',
+      textEn: 'Requires Step-Up MFA and reason. Revocation immediately locks production feature gates.',
+      confirmLo: 'ຍົກເລີກການອະນຸມັດ',
+      confirmEn: 'Revoke Approval',
+      confirmColor: '#DC2626',
+      requireReason: true,
+      onConfirm: async (reason) => {
+        await api.revokeReleaseApproval(approvalId, reason ?? 'Release governance revocation');
+        await loadSecurityTelemetry();
+      },
+    });
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
         kicker={
           lang === 'lo'
-            ? 'ກຸ່ມ 10 · ຄວາມປອດໄພ V4.0 Release Hardening & Phase 4 Staging UAT Gate'
-            : 'GROUP 10 · V4.0 RELEASE SECURITY HARDENING & PHASE 4 STAGING UAT GATE'
+            ? 'ກຸ່ມ 10 · ຄວາມປອດໄພ V4.1 Financial Integrity, Super Security & Phase 4 Final Staging UAT Gate'
+            : 'GROUP 10 · V4.1 FINANCIAL INTEGRITY, SUPER SECURITY & PHASE 4 FINAL STAGING UAT GATE'
         }
         title={
           lang === 'lo'
-            ? 'ສູນກວດສອບຄວາມປອດໄພ V4.0 (7-Domain Keys · Live Readiness · Phase 4 Gates · Release Approvals)'
-            : 'V4.0 Release Security, Readiness Probes & Governance Center'
+            ? 'ສູນກວດສອບຄວາມປອດໄພ V4.1 (7-Domain Keys · Live Readiness · Phase 4 Gates · Release Approvals)'
+            : 'V4.1 Release Security, Readiness Probes & Governance Center'
         }
         description={
           lang === 'lo'
-            ? 'ລາຍງານຕາມຄວາມຈິງ 7 ສະຖານະ (CONFIGURED · CONNECTED · IMPLEMENTED · VERIFIED · PARTIAL · BLOCKED · FAILED). ບໍ່ມີການປອມສະຖານະ CONNECTED/VERIFIED ສຳລັບບໍລິການພາຍນອກ 7 ລາຍການທີ່ຍັງ BLOCKED.'
-            : 'Honest 7-state live readiness telemetry. All 7 unprovisioned external GCP/hardware dependencies and staging UAT gates are reported truthfully.'
+            ? 'ລາຍງານຕາມຄວາມຈິງ 7 ສະຖານະ (CONFIGURED · CONNECTED · IMPLEMENTED · VERIFIED · PARTIAL · BLOCKED · FAILED). ບໍ່ມີການປອມສະຖານະ CONNECTED/VERIFIED ສຳລັບບໍລິການພາຍນອກທີ່ຍັງ BLOCKED.'
+            : 'Honest 7-state live readiness telemetry. All unprovisioned external GCP/hardware dependencies and staging UAT gates are reported truthfully.'
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -175,7 +193,7 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
           label={lang === 'lo' ? 'ກົນໄກລະດັບໂຄ້ດ/API ພ້ອມໃຊ້' : 'Implemented / Verified Controls'}
           value={verifiedOrImplementedCount}
           subValue={`/ ${items.length}`}
-          caption={lang === 'lo' ? `V4.0 (${snapshot?.environment ?? 'staging'})` : `V4.0 (${snapshot?.environment ?? 'staging'})`}
+          caption={lang === 'lo' ? `V4.1 (${snapshot?.environment ?? 'staging'})` : `V4.1 (${snapshot?.environment ?? 'staging'})`}
           icon={CheckCircle2}
           tone="success"
         />
@@ -239,7 +257,7 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
 
       {/* Live Infrastructure & Security Probe Table */}
       <SectionCard
-        title={lang === 'lo' ? 'ຕາຕະລາງ Live Security & Infrastructure Probes (V4.0)' : 'Live V4.0 Security & Infrastructure Readiness Probes'}
+        title={lang === 'lo' ? 'ຕາຕະລາງ Live Security & Infrastructure Probes (V4.1)' : 'Live V4.1 Security & Infrastructure Readiness Probes'}
         subtitle={
           snapshot
             ? `${lang === 'lo' ? 'ກວດສອບລ່າສຸດ:' : 'Last probed:'} ${new Date(snapshot.checkedAt).toLocaleString()}`
@@ -305,7 +323,7 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
       {/* Two-column: 7-Domain Crypto Key Matrix & PostgreSQL Audit DB Role + Transport Security */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <SectionCard
-          title={lang === 'lo' ? 'ການແຍກກະແຈ 7 ໂດເມນ (V4.0 Cryptographic Key Separation)' : '7-Domain Cryptographic Key Separation (V4.0)'}
+          title={lang === 'lo' ? 'ການແຍກກະແຈ 7 ໂດເມນ (V4.1 Cryptographic Key Separation)' : '7-Domain Cryptographic Key Separation (V4.1)'}
           subtitle={lang === 'lo' ? 'ແຍກ HR Private & ZKTeco Agent ພ້ອມຮອງຮັບ Key Rotation (*_PREVIOUS) ແລະ Fail-Closed' : 'Dedicated MFA, HR Private, ZKTeco Agent, Vault, Download, Session & Audit domains'}
         >
           <div className="space-y-2.5">
@@ -377,7 +395,7 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
               {snapshot.databaseTransport && (
                 <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 font-mono text-[11px]">
                   <div className="flex items-center justify-between gap-2 mb-1">
-                    <span className="text-slate-500">PostgreSQL Transport Security (V4.0)</span>
+                    <span className="text-slate-500">PostgreSQL Transport Security (V4.1)</span>
                     <StatusText status={snapshot.databaseTransport.status} />
                   </div>
                   <div className="text-slate-800 dark:text-slate-200">
@@ -431,6 +449,58 @@ export function SecurityVerificationPage({ lang, api }: SecurityVerificationPage
           )}
         </SectionCard>
       </div>
+
+      {/* Versioned DB Release Approvals & Revocation (V4.1) */}
+      <SectionCard
+        title={lang === 'lo' ? 'ບັນທຶກການອະນຸມັດ Release ໃນຖານຂໍ້ມູນ (DB-Backed Release Approvals)' : 'DB-Backed Release Approvals & Revocation (V4.1)'}
+        subtitle={
+          lang === 'lo'
+            ? 'ໃນ Production, Feature Gate ຈະບັງຄັບຕ້ອງມີການອະນຸມັດທີ່ຍັງ ACTIVE ໃນຕາຕະລາງ release_approvals.'
+            : 'Production feature gates fail closed unless active, non-revoked release_approvals exist in PostgreSQL.'
+        }
+        noPadding
+      >
+        {(snapshot?.releaseApprovals ?? []).length === 0 ? (
+          <div className="p-6 text-xs text-slate-500 text-center">
+            {lang === 'lo' ? 'ຍັງບໍ່ມີບັນທຶກ Release Approval ໃນຖານຂໍ້ມູນ (Production Locked).' : 'No database release approvals recorded yet (Production Locked).'}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="bg-slate-50/80 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                  <th className="px-4 py-2.5 text-left font-medium">Phase</th>
+                  <th className="px-4 py-2.5 text-left font-medium">Version / Env</th>
+                  <th className="px-4 py-2.5 text-left font-medium">Approved By</th>
+                  <th className="px-4 py-2.5 text-left font-medium">Status</th>
+                  <th className="px-4 py-2.5 text-right font-medium">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800 font-mono">
+                {(snapshot?.releaseApprovals ?? []).map((ra) => (
+                  <tr key={ra.id}>
+                    <td className="px-4 py-2.5 font-semibold text-[#12365B] dark:text-sky-400">{ra.phaseCode}</td>
+                    <td className="px-4 py-2.5">{ra.appVersion} ({ra.environment})</td>
+                    <td className="px-4 py-2.5 font-sans">{ra.approvedByEmail}</td>
+                    <td className="px-4 py-2.5"><StatusText status={ra.status} /></td>
+                    <td className="px-4 py-2.5 text-right">
+                      {ra.status === 'APPROVED' && (
+                        <button
+                          type="button"
+                          onClick={() => handleRevokeReleaseApproval(ra.id, ra.phaseCode)}
+                          className="px-2 py-1 rounded bg-[#DC2626] text-white font-sans hover:bg-red-700"
+                        >
+                          {lang === 'lo' ? 'ຍົກເລີກ' : 'Revoke'}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </SectionCard>
 
       {/* Signed Audit Integrity Checkpoints */}
       <SectionCard

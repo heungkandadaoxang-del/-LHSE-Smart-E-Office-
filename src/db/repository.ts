@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, ilike, inArray, lte, or, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   approvalActions,
@@ -26,6 +26,8 @@ import {
 } from './schema.ts';
 import { RoleCode } from '../phase0/policyEngine.ts';
 import { AssignmentChangeType } from '../phase1/domainLogic.ts';
+import { computeNextEmployeeCode } from '../phase1/employeeCodeGenerator.ts';
+import { validateEmployeePhotoDataUrl } from '../phase1/employeePhoto.ts';
 import {
   buildOtpAuthUri,
   computeAuditChainHash,
@@ -1584,74 +1586,101 @@ export async function clearUserMfaSession(userId: string) {
   }
 }
 
-export async function writeAuditLog(params: {
-  organizationId: string;
-  officeId?: string | null;
-  departmentId?: string | null;
-  actorUserId?: string | null;
-  actorEmail: string;
-  actorRole: string;
-  module: string;
-  action: string;
-  entityType: string;
-  entityId: string;
-  summaryLo: string;
-  summaryEn: string;
-  metadataJson?: Record<string, unknown>;
-}) {
+type DbTxLike = Pick<typeof db, 'execute' | 'select' | 'insert'>;
+
+async function writeAuditLogWithExecutor(
+  tx: DbTxLike,
+  params: {
+    organizationId: string;
+    officeId?: string | null;
+    departmentId?: string | null;
+    actorUserId?: string | null;
+    actorEmail: string;
+    actorRole: string;
+    module: string;
+    action: string;
+    entityType: string;
+    entityId: string;
+    summaryLo: string;
+    summaryEn: string;
+    metadataJson?: Record<string, unknown>;
+  },
+) {
+  // Serialize hash-chain appends per transaction to eliminate concurrent chain forks
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(918273645)`);
+
+  const latest = await tx
+    .select({ metadataJson: auditLogs.metadataJson })
+    .from(auditLogs)
+    .where(eq(auditLogs.organizationId, params.organizationId))
+    .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id))
+    .limit(1);
+
+  const prevMeta = latest[0]?.metadataJson as Record<string, unknown> | null | undefined;
+  const prevHash = typeof prevMeta?.chainHash === 'string' ? prevMeta.chainHash : 'GENESIS';
+  const sanitizedMeta = redactSensitiveMetadata(params.metadataJson);
+  const chainHash = computeAuditChainHash(prevHash, {
+    organizationId: params.organizationId,
+    actorEmail: params.actorEmail,
+    actorRole: params.actorRole,
+    module: params.module,
+    action: params.action,
+    entityType: params.entityType,
+    entityId: params.entityId,
+    summaryEn: params.summaryEn,
+  });
+
+  const [row] = await tx
+    .insert(auditLogs)
+    .values({
+      organizationId: params.organizationId,
+      officeId: params.officeId ?? null,
+      departmentId: params.departmentId ?? null,
+      actorUserId: params.actorUserId ?? null,
+      actorEmail: params.actorEmail,
+      actorRole: params.actorRole,
+      module: params.module,
+      action: params.action,
+      entityType: params.entityType,
+      entityId: params.entityId,
+      summaryLo: params.summaryLo,
+      summaryEn: params.summaryEn,
+      metadataJson: {
+        ...sanitizedMeta,
+        prevHash,
+        chainHash,
+      },
+      createdBy: params.actorUserId ?? null,
+      updatedBy: params.actorUserId ?? null,
+      status: 'RECORDED',
+    })
+    .returning();
+  return row;
+}
+
+export async function writeAuditLog(
+  params: {
+    organizationId: string;
+    officeId?: string | null;
+    departmentId?: string | null;
+    actorUserId?: string | null;
+    actorEmail: string;
+    actorRole: string;
+    module: string;
+    action: string;
+    entityType: string;
+    entityId: string;
+    summaryLo: string;
+    summaryEn: string;
+    metadataJson?: Record<string, unknown>;
+  },
+  existingTx?: DbTxLike,
+) {
   try {
-    return await db.transaction(async (tx) => {
-      // Serialize hash-chain appends per transaction to eliminate concurrent chain forks
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(918273645)`);
-
-      const latest = await tx
-        .select({ metadataJson: auditLogs.metadataJson })
-        .from(auditLogs)
-        .where(eq(auditLogs.organizationId, params.organizationId))
-        .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id))
-        .limit(1);
-
-      const prevMeta = latest[0]?.metadataJson as Record<string, unknown> | null | undefined;
-      const prevHash = typeof prevMeta?.chainHash === 'string' ? prevMeta.chainHash : 'GENESIS';
-      const sanitizedMeta = redactSensitiveMetadata(params.metadataJson);
-      const chainHash = computeAuditChainHash(prevHash, {
-        organizationId: params.organizationId,
-        actorEmail: params.actorEmail,
-        actorRole: params.actorRole,
-        module: params.module,
-        action: params.action,
-        entityType: params.entityType,
-        entityId: params.entityId,
-        summaryEn: params.summaryEn,
-      });
-
-      const [row] = await tx
-        .insert(auditLogs)
-        .values({
-          organizationId: params.organizationId,
-          officeId: params.officeId ?? null,
-          departmentId: params.departmentId ?? null,
-          actorUserId: params.actorUserId ?? null,
-          actorEmail: params.actorEmail,
-          actorRole: params.actorRole,
-          module: params.module,
-          action: params.action,
-          entityType: params.entityType,
-          entityId: params.entityId,
-          summaryLo: params.summaryLo,
-          summaryEn: params.summaryEn,
-          metadataJson: {
-            ...sanitizedMeta,
-            prevHash,
-            chainHash,
-          },
-          createdBy: params.actorUserId ?? null,
-          updatedBy: params.actorUserId ?? null,
-          status: 'RECORDED',
-        })
-        .returning();
-      return row;
-    });
+    if (existingTx) {
+      return await writeAuditLogWithExecutor(existingTx, params);
+    }
+    return await db.transaction(async (tx) => writeAuditLogWithExecutor(tx, params));
   } catch (error) {
     wrapDbError('writeAuditLog', error);
   }
@@ -1999,10 +2028,23 @@ export async function getEmployeeAssignments(employeeId: string) {
   }
 }
 
+export async function getNextEmployeeCode(): Promise<string> {
+  try {
+    const org = await getPrimaryOrganization();
+    const rows = await db
+      .select({ employeeCode: employees.employeeCode })
+      .from(employees)
+      .where(eq(employees.organizationId, org.id));
+    return computeNextEmployeeCode(rows.map((r) => r.employeeCode));
+  } catch (error) {
+    wrapDbError('getNextEmployeeCode', error);
+  }
+}
+
 export async function createEmployee(
   actor: { id: string; email: string; roleCode: string },
   data: {
-    employeeCode: string;
+    employeeCode?: string;
     fullNameLo: string;
     fullNameEn: string;
     email: string;
@@ -2014,18 +2056,40 @@ export async function createEmployee(
     employmentType: string;
     reportingManagerId: string | null;
     hireDate: string;
+    photoDataUrl?: string | null;
   },
 ) {
   try {
+    const photoCheck = validateEmployeePhotoDataUrl(data.photoDataUrl);
+    if (!photoCheck.valid) {
+      throw Object.assign(new Error(photoCheck.error || 'Invalid employee 3x4 photo'), {
+        code: 'INVALID_EMPLOYEE_PHOTO',
+        statusCode: 400,
+      });
+    }
+
     const org = await getPrimaryOrganization();
     const created = await db.transaction(async (tx) => {
+      const requestedCode = (data.employeeCode ?? '').trim().toUpperCase();
+      let finalEmployeeCode = requestedCode;
+
+      if (!finalEmployeeCode || finalEmployeeCode === 'AUTO') {
+        // Advisory lock serialized per organization prevents duplicate LHSE-### codes under concurrent HR creates.
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('lhse_employee_code_seq_' || ${org.id}))`);
+        const existingRows = await tx
+          .select({ employeeCode: employees.employeeCode })
+          .from(employees)
+          .where(eq(employees.organizationId, org.id));
+        finalEmployeeCode = computeNextEmployeeCode(existingRows.map((r) => r.employeeCode));
+      }
+
       const [emp] = await tx
         .insert(employees)
         .values({
           organizationId: org.id,
           officeId: data.officeId,
           departmentId: data.departmentId,
-          employeeCode: data.employeeCode.toUpperCase(),
+          employeeCode: finalEmployeeCode,
           fullNameLo: data.fullNameLo,
           fullNameEn: data.fullNameEn,
           email: data.email,
@@ -2035,6 +2099,7 @@ export async function createEmployee(
           employmentType: data.employmentType,
           reportingManagerId: data.reportingManagerId,
           hireDate: data.hireDate,
+          photoDataUrl: photoCheck.normalized,
           createdBy: actor.id,
           updatedBy: actor.id,
           status: 'ACTIVE',
@@ -2080,6 +2145,55 @@ export async function createEmployee(
     return created;
   } catch (error) {
     wrapDbError('createEmployee', error);
+  }
+}
+
+export async function updateEmployeePhoto(
+  employeeId: string,
+  actor: { id: string; email: string; roleCode: string },
+  photoDataUrl: string | null,
+) {
+  try {
+    const photoCheck = validateEmployeePhotoDataUrl(photoDataUrl);
+    if (!photoCheck.valid) {
+      throw Object.assign(new Error(photoCheck.error || 'Invalid employee 3x4 photo'), {
+        code: 'INVALID_EMPLOYEE_PHOTO',
+        statusCode: 400,
+      });
+    }
+    const existing = await getEmployeeById(employeeId);
+    if (!existing) {
+      throw Object.assign(new Error('Employee not found'), { code: 'NOT_FOUND', statusCode: 404 });
+    }
+    const [updated] = await db
+      .update(employees)
+      .set({
+        photoDataUrl: photoCheck.normalized,
+        updatedBy: actor.id,
+        updatedAt: new Date(),
+        version: existing.version + 1,
+      })
+      .where(eq(employees.id, employeeId))
+      .returning();
+
+    await writeAuditLog({
+      organizationId: existing.organizationId,
+      officeId: existing.officeId,
+      departmentId: existing.departmentId,
+      actorUserId: actor.id,
+      actorEmail: actor.email,
+      actorRole: actor.roleCode,
+      module: 'HR',
+      action: photoCheck.normalized ? 'EMPLOYEE_PHOTO_UPDATE' : 'EMPLOYEE_PHOTO_REMOVE',
+      entityType: 'employees',
+      entityId: updated.id,
+      summaryLo: `${photoCheck.normalized ? 'ອັບເດດ' : 'ລຶບ'}ຮູບ 3x4 cm ຂອງ ${updated.employeeCode}`,
+      summaryEn: `${photoCheck.normalized ? 'Updated' : 'Removed'} 3x4 cm portrait photo for ${updated.employeeCode}`,
+    });
+
+    return updated;
+  } catch (error) {
+    wrapDbError('updateEmployeePhoto', error);
   }
 }
 
@@ -2531,15 +2645,61 @@ export async function updateUserRoleAndScope(
   }
 }
 
-export async function listAuditLogs(limit = 100) {
+export interface ListAuditLogsOptions {
+  limit?: number;
+  module?: string;
+  action?: string;
+  actorRole?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  q?: string;
+}
+
+export async function listAuditLogs(limitOrOptions: number | ListAuditLogsOptions = 200) {
   try {
     const org = await getPrimaryOrganization();
+    const opts: ListAuditLogsOptions =
+      typeof limitOrOptions === 'number' ? { limit: limitOrOptions } : limitOrOptions;
+    const safeLimit = Math.min(Math.max(opts.limit ?? 200, 1), 500);
+
+    const conditions = [eq(auditLogs.organizationId, org.id)];
+    if (opts.module && opts.module !== 'ALL') {
+      conditions.push(eq(auditLogs.module, opts.module));
+    }
+    if (opts.action && opts.action !== 'ALL') {
+      conditions.push(eq(auditLogs.action, opts.action));
+    }
+    if (opts.actorRole && opts.actorRole !== 'ALL') {
+      conditions.push(eq(auditLogs.actorRole, opts.actorRole));
+    }
+    if (opts.dateFrom && /^\d{4}-\d{2}-\d{2}$/.test(opts.dateFrom)) {
+      conditions.push(gte(auditLogs.createdAt, new Date(`${opts.dateFrom}T00:00:00+07:00`)));
+    }
+    if (opts.dateTo && /^\d{4}-\d{2}-\d{2}$/.test(opts.dateTo)) {
+      conditions.push(lte(auditLogs.createdAt, new Date(`${opts.dateTo}T23:59:59.999+07:00`)));
+    }
+    if (opts.q && opts.q.trim().length > 0) {
+      const pattern = `%${opts.q.trim()}%`;
+      const searchCond = or(
+        ilike(auditLogs.action, pattern),
+        ilike(auditLogs.module, pattern),
+        ilike(auditLogs.actorEmail, pattern),
+        ilike(auditLogs.entityType, pattern),
+        ilike(auditLogs.entityId, pattern),
+        ilike(auditLogs.summaryLo, pattern),
+        ilike(auditLogs.summaryEn, pattern),
+      );
+      if (searchCond) {
+        conditions.push(searchCond);
+      }
+    }
+
     return await db
       .select()
       .from(auditLogs)
-      .where(eq(auditLogs.organizationId, org.id))
+      .where(and(...conditions))
       .orderBy(desc(auditLogs.createdAt))
-      .limit(Math.min(Math.max(limit, 1), 250));
+      .limit(safeLimit);
   } catch (error) {
     wrapDbError('listAuditLogs', error);
   }

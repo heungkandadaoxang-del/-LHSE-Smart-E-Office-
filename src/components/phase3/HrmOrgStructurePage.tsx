@@ -19,6 +19,12 @@ import {
 import { EnterpriseApi } from '../../services/apiClient';
 import { alertError, alertSuccess, confirmDelete } from '../../services/alertService';
 import { PageHeader, SectionCard, StatusText } from '../ui/EnterprisePrimitives';
+import {
+  DEPUTY_SUPERVISED_CODES,
+  LHSE_ORG_DEPARTMENTS,
+  LhseOrgChartDiagram,
+  OrgSelection,
+} from './LhseOrgChartDiagram';
 
 export type OrgSubTab = 'org-chart' | 'positions' | 'contracts';
 
@@ -40,6 +46,7 @@ export function HrmOrgStructurePage({
   api,
 }: HrmOrgStructurePageProps) {
   const [activeTab, setActiveTab] = useState<OrgSubTab>(initialTab);
+  const [orgSelection, setOrgSelection] = useState<OrgSelection>({ type: 'ALL' });
   const [positions, setPositions] = useState<PositionRecord[]>([]);
   const [contracts, setContracts] = useState<EmploymentContractRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -77,6 +84,13 @@ export function HrmOrgStructurePage({
   const [editTin, setEditTin] = useState('');
   const [editEmergencyName, setEditEmergencyName] = useState('');
   const [editEmergencyPhone, setEditEmergencyPhone] = useState('');
+  const [editTradeUnion, setEditTradeUnion] = useState('');
+  const [editYouthUnion, setEditYouthUnion] = useState('');
+  const [editEthnicity, setEditEthnicity] = useState('');
+  const [editPartyReserve, setEditPartyReserve] = useState('');
+  const [editPartyFull, setEditPartyFull] = useState('');
+  const [editReligion, setEditReligion] = useState('');
+  const [editWomenUnion, setEditWomenUnion] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
 
   useEffect(() => {
@@ -87,6 +101,25 @@ export function HrmOrgStructurePage({
   const officeMap = useMemo(() => new Map(offices.map((o) => [o.id, o])), [offices]);
   const empMap = useMemo(() => new Map(employees.map((e) => [e.id, e])), [employees]);
   const posMap = useMemo(() => new Map(positions.map((p) => [p.id, p])), [positions]);
+
+  const orderedFilteredDepartments = useMemo(() => {
+    const chartOrder = new Map<string, number>(
+      LHSE_ORG_DEPARTMENTS.map((spec, idx) => [spec.code, idx]),
+    );
+    const sorted = [...departments].sort((a, b) => {
+      const ia = chartOrder.get(a.code.toUpperCase()) ?? 99;
+      const ib = chartOrder.get(b.code.toUpperCase()) ?? 99;
+      return ia - ib || a.code.localeCompare(b.code);
+    });
+    if (orgSelection.type === 'ALL' || orgSelection.type === 'MD') {
+      return sorted;
+    }
+    if (orgSelection.type === 'DEPUTY') {
+      const allowed = new Set(DEPUTY_SUPERVISED_CODES[orgSelection.index]);
+      return sorted.filter((d) => allowed.has(d.code.toUpperCase()));
+    }
+    return sorted.filter((d) => d.code.toUpperCase() === orgSelection.code.toUpperCase());
+  }, [departments, orgSelection]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -179,6 +212,13 @@ export function HrmOrgStructurePage({
       setEditTin(prof.taxIdentificationNo || '');
       setEditEmergencyName(prof.emergencyContactName || '');
       setEditEmergencyPhone(prof.emergencyContactPhone || '');
+      setEditTradeUnion(prof.tradeUnion || '');
+      setEditYouthUnion(prof.youthUnion || '');
+      setEditEthnicity(prof.ethnicity || '');
+      setEditPartyReserve(prof.partyReserve || '');
+      setEditPartyFull(prof.partyFull || '');
+      setEditReligion(prof.religion || '');
+      setEditWomenUnion(prof.womenUnion || '');
     } catch (err) {
       setProfileError(err instanceof Error ? err.message : 'Access restricted to HR Officer / Authorized roles.');
     } finally {
@@ -192,13 +232,20 @@ export function HrmOrgStructurePage({
     setSavingProfile(true);
     try {
       const updated = await api.upsertEmployeePrivateProfile(profileEmp.id, {
-        ...(editNationalId.trim() ? { nationalIdNumber: editNationalId.trim() } : {}),
+        ...(editNationalId.trim() ? { nationalId: editNationalId.trim() } : {}),
         bankName: editBankName.trim(),
-        ...(editBankAccount.trim() ? { bankAccountNumber: editBankAccount.trim() } : {}),
+        ...(editBankAccount.trim() ? { bankAccountNo: editBankAccount.trim() } : {}),
         socialSecurityNo: editSsoNo.trim(),
         taxIdentificationNo: editTin.trim(),
         emergencyContactName: editEmergencyName.trim(),
         emergencyContactPhone: editEmergencyPhone.trim(),
+        tradeUnion: editTradeUnion.trim(),
+        youthUnion: editYouthUnion.trim(),
+        ethnicity: editEthnicity.trim(),
+        partyReserve: editPartyReserve.trim(),
+        partyFull: editPartyFull.trim(),
+        religion: editReligion.trim(),
+        womenUnion: editWomenUnion.trim(),
       });
       setPrivateProfile(updated);
       setEditNationalId('');
@@ -278,26 +325,52 @@ export function HrmOrgStructurePage({
         }
       />
 
-      {/* TAB 1: Interactive Org Chart Tree */}
+      {/* TAB 1: Interactive 3-Tier LHSE Org Chart */}
       {activeTab === 'org-chart' && (
-        <div className="space-y-4">
-          <div className="p-4 rounded-xl border border-[#12365B]/25 bg-[#12365B]/5 dark:bg-sky-950/20 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="font-mono text-xs text-[#2879C5] dark:text-sky-400">LHSE ENTERPRISE · ROOT</div>
-              <div className="text-base font-bold text-[#12365B] dark:text-white">
-                {lang === 'lo' ? 'ຄະນະອຳນວຍການບໍລິສັດ LHSE Enterprise' : 'LHSE Enterprise Executive Board'}
-              </div>
-              <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                {offices.map((o) => `${o.code} (${lang === 'lo' ? o.nameLo : o.nameEn})`).join(' · ')}
-              </div>
-            </div>
-            <div className="font-mono text-xs text-slate-600 dark:text-slate-300">
-              {departments.length} Depts · {positions.length} Positions · {employees.length} Staff
-            </div>
-          </div>
+        <div className="space-y-5">
+          <LhseOrgChartDiagram
+            lang={lang}
+            offices={offices}
+            departments={departments}
+            positions={positions}
+            employees={employees}
+            selection={orgSelection}
+            onSelect={setOrgSelection}
+          />
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {departments.map((dept) => {
+          {/* Active filter context bar when narrowed to Deputy or Department */}
+          {orgSelection.type !== 'ALL' && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 text-xs">
+              <div className="font-medium text-[#12365B] dark:text-sky-300">
+                {orgSelection.type === 'MD' &&
+                  (lang === 'lo'
+                    ? 'ກຳລັງສະແດງທຸກພະແນກພາຍໃຕ້ ຜູ້ອຳນວຍການ'
+                    : 'Showing all departments under the Managing Director')}
+                {orgSelection.type === 'DEPUTY' &&
+                  (lang === 'lo'
+                    ? `ພະແນກພາຍໃຕ້ການຊີ້ນຳຂອງ ຮອງຜູ້ອຳນວຍການ ທ່ານທີ່ ${orgSelection.index} (${DEPUTY_SUPERVISED_CODES[orgSelection.index].join(' · ')})`
+                    : `Departments supervised by Deputy Managing Director ${orgSelection.index} (${DEPUTY_SUPERVISED_CODES[orgSelection.index].join(' · ')})`)}
+                {orgSelection.type === 'DEPT' &&
+                  (lang === 'lo'
+                    ? `ກຳລັງສະແດງລາຍລະອຽດພະແນກ ${orgSelection.code}`
+                    : `Showing details for department ${orgSelection.code}`)}
+              </div>
+              <button
+                type="button"
+                onClick={() => setOrgSelection({ type: 'ALL' })}
+                className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-[#12365B] dark:hover:text-white underline underline-offset-2"
+              >
+                {lang === 'lo' ? 'ລ້າງຕົວກອງ' : 'Clear filter'}
+              </button>
+            </div>
+          )}
+
+          <div
+            className={`grid grid-cols-1 ${
+              orderedFilteredDepartments.length > 1 ? 'lg:grid-cols-2' : ''
+            } gap-4`}
+          >
+            {orderedFilteredDepartments.map((dept) => {
               const deptPositions = positions.filter((p) => p.departmentId === dept.id);
               const deptEmployees = employees.filter((e) => e.departmentId === dept.id);
               return (
@@ -882,6 +955,92 @@ export function HrmOrgStructurePage({
                         onChange={(e) => setEditEmergencyPhone(e.target.value)}
                         placeholder="020..."
                         className="w-1/2 px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
+                      />
+                    </div>
+                  </div>
+                </div>
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+                  <div className="font-semibold text-slate-800 dark:text-slate-200">
+                    {lang === 'lo'
+                      ? 'ຂໍ້ມູນອົງການຈັດຕັ້ງ & ພື້ນຖານ (ອະນຸຍາດໂດຍ Admin)'
+                      : 'Mass Organizations & Demographics (Admin-Approved)'}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+                        {lang === 'lo' ? 'ຊົນເຜົ່າ' : 'Ethnicity'}
+                      </label>
+                      <input
+                        value={editEthnicity}
+                        onChange={(e) => setEditEthnicity(e.target.value)}
+                        placeholder={lang === 'lo' ? 'ຕົວຢ່າງ: ລາວລຸ່ມ' : 'e.g. Lao Loum'}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+                        {lang === 'lo' ? 'ສາສະໜາ' : 'Religion'}
+                      </label>
+                      <input
+                        value={editReligion}
+                        onChange={(e) => setEditReligion(e.target.value)}
+                        placeholder={lang === 'lo' ? 'ຕົວຢ່າງ: ພຸດ' : 'e.g. Buddhist'}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+                        {lang === 'lo' ? 'ກຳມະບານ' : 'Trade Union'}
+                      </label>
+                      <input
+                        value={editTradeUnion}
+                        onChange={(e) => setEditTradeUnion(e.target.value)}
+                        placeholder={lang === 'lo' ? 'ສະຖານະ ຫຼື ວັນທີເຂົ້າກຳມະບານ' : 'Status or join date'}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+                        {lang === 'lo' ? 'ຊາວໜຸ່ມ' : 'Youth Union'}
+                      </label>
+                      <input
+                        value={editYouthUnion}
+                        onChange={(e) => setEditYouthUnion(e.target.value)}
+                        placeholder={lang === 'lo' ? 'ສະຖານະ ຫຼື ວັນທີເຂົ້າຊາວໜຸ່ມ' : 'Status or join date'}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+                        {lang === 'lo' ? 'ແມ່ຍິງ' : 'Women Union'}
+                      </label>
+                      <input
+                        value={editWomenUnion}
+                        onChange={(e) => setEditWomenUnion(e.target.value)}
+                        placeholder={lang === 'lo' ? 'ສະຖານະ ຫຼື ວັນທີເຂົ້າແມ່ຍິງ' : 'Status or join date'}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+                        {lang === 'lo' ? 'ພັກສຳຮອງ' : 'Reserve Party'}
+                      </label>
+                      <input
+                        value={editPartyReserve}
+                        onChange={(e) => setEditPartyReserve(e.target.value)}
+                        placeholder={lang === 'lo' ? 'ວັນທີເຂົ້າພັກສຳຮອງ ຫຼື ສະຖານະ' : 'Date or status'}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+                        {lang === 'lo' ? 'ພັກສົມບູນ' : 'Full Party'}
+                      </label>
+                      <input
+                        value={editPartyFull}
+                        onChange={(e) => setEditPartyFull(e.target.value)}
+                        placeholder={lang === 'lo' ? 'ວັນທີເຂົ້າພັກສົມບູນ ຫຼື ສະຖານະ' : 'Date or status'}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
                       />
                     </div>
                   </div>

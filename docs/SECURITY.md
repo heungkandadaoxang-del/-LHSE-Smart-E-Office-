@@ -1,69 +1,59 @@
-# LHSE Smart E-Office Enterprise — Security Architecture (V3.2)
+# LHSE Smart E-Office Enterprise — Security Architecture & Hardening Reference (V4.1)
 
-- **Version:** V3.2 Release Security Hardening (V4.0 Master Prompt — PART A)
-- **Last Updated:** 2026-11-30
-- **Compliance Statement:** Controls below reflect actual implemented and tested engineering safeguards. External infrastructure prerequisites not provisioned in the preview runtime are explicitly marked `BLOCKED`. No formal OWASP ASVS, ISO 27001, or third-party penetration-test certification is claimed.
+**Version**: `4.1.0-staging` · **Security Posture**: Staging Hardened / Production **NO-GO** (External Infra Pending)
 
 ---
 
-## 1. Centralized Startup Validation & Unified Environment Resolution (`src/lib/securityConfig.ts`)
-- **Single Source of Truth:** `resolveSecurityEnvironment()` and `isProductionEnvironment()` unify `APP_ENV` and `NODE_ENV` across `server.ts`, `featureGates.ts`, `firebase-admin.ts`, `cryptoEnvelope.ts`, `vaultStorage.ts`, `malwareScanner.ts`, `zktecoAgentAuth.ts`, and `src/db/index.ts`.
-- **Fail-Closed Validation:** Unknown tokens in `APP_ENV`/`NODE_ENV` throw `SECURITY_CONFIG_INVALID_ENV`; contradictory pairs (`APP_ENV=production` + `NODE_ENV=development|test`, or `APP_ENV=development|test` + `NODE_ENV=production`) throw `SECURITY_CONFIG_ENV_CONFLICT`. Staging optimization (`APP_ENV=staging` + `NODE_ENV=production`) is explicitly preserved and resolves strictly to `'staging'`.
-- **Production Startup Guard (`assertStartupSecurityConfig`):** Blocks server startup with non-zero exit if production lacks 7 unique domain keys (or valid `GCP_KMS_KEY_RESOURCE` + 3 HMAC signing keys), `GCS_VAULT_BUCKET`, external AV (`CLAMAV_HOST` or `https://` `MALWARE_SCANNER_ENDPOINT`), explicit `https://` `TRUSTED_ORIGINS` (no wildcards), approved DB transport, or if `FIREBASE_REQUIRE_REVOCATION=false` or deprecated `ZKTECO_AGENT_SHARED_SECRET` is present.
+## 1. Identity, Authentication & Session-Bound MFA
+
+- **Authentication**: Real Firebase Authentication (Google Sign-In) verified server-side via Firebase Admin SDK. Zero client-side auth bypass, zero auto-promotion of first user, zero automatic registration of unauthorized Google accounts.
+- **Session Model**: HttpOnly, SameSite, Secure (in production) session cookies bound to server-side `user_sessions` rows with revocation support (`sessions_revoked_before`). No auth tokens stored in `localStorage`.
+- **MFA (RFC 6238 TOTP)**: Real authenticator enrollment (`mfa_state`: `NOT_ENROLLED -> PENDING_ENROLLMENT -> ENROLLED`), AES-256-GCM encrypted TOTP secrets (`mfa_secret_encrypted`), replay protection (`mfa_last_accepted_step`), hashed recovery codes, and per-session `mfa_verified_at` / Step-Up MFA (`stepUpVerified`) enforcement.
+- **V4.1 Step-Up Fix**: `evaluateErpAccess` enforces explicit `stepUpVerified === false` even when the session has `mfaVerified === true`, preventing stale MFA sessions from performing high-risk ERP actions (`erp.journal.approve`, `erp.journal.post`, `erp.journal.reverse`, `erp.period.manage`, `erp.payment.approve`, `erp.payment.confirm`, `erp.budget.approve`, `erp.budget.override`, `erp.ap.exception_approve`, `erp.supplier.bank.edit`, `erp.inventory.adjust.approve`, `erp.payroll.post_gl`, `erp.reports.export_sensitive`, `erp.release.approve`, `erp.release.revoke`).
 
 ---
 
-## 2. Authentication, Mandatory Production Firebase Revocation & Sessions
-- **Server-Side Verification (`src/lib/firebase-admin.ts`):** Every protected `/api/*` route verifies Firebase ID token signature, `aud`, `iss`, `sub`, `exp`, `iat`, and `email_verified === true`.
-- **No Production Revocation Bypass:** In production, `verifyIdToken(token, true)` is unconditionally mandatory (`productionBypassAllowed: false`) — even `FIREBASE_REQUIRE_REVOCATION=false` or caller-passed `strictRequired: false` cannot weaken production enforcement. Upstream IAM failures return sanitized `503 AUTH_PROVIDER_UNAVAILABLE` with `X-Correlation-Id`.
-- **Live IAM Capability Probe (`verifyFirebaseRevocationCapability`):** Actively tests Identity Toolkit Admin permissions rather than trusting env flags; truthfully reports `VERIFIED`, `BLOCKED`, or `FAILED` to `GET /api/security/status`.
-- **No Auto-Promotion & Persistent PostgreSQL Sessions (`user_sessions`):** Bootstrap uses `BOOTSTRAP_OWNER_EMAIL` only; unauthorized accounts receive `403 UNAUTHORIZED_USER_REGISTRATION_DISABLED`; sessions support logout, logout-all (with fail-closed upstream Firebase revocation in prod), per-session revocation, rotation, and zero `localStorage` secret storage.
+## 2. Authorization: RBAC, ABAC, Separation of Duties & Data Minimization
+
+- **Strict `SUPER_ADMIN` Finance Isolation**: `SUPER_ADMIN` is denied access to confidential accounting, treasury, supplier bank details, financial reports, and Customer 360 financial totals (`DENY_SUPER_ADMIN_FINANCE_ISOLATION`).
+- **Strict `INTERNAL_AUDITOR` Read-Only Guarantee**: `INTERNAL_AUDITOR` is permitted read-only inspection across ERP/audit datasets and blocked from every write/approval/mutation (`DENY_AUDITOR_READ_ONLY`).
+- **ABAC Multi-Tenant & Office/Department Enforcement (`src/phase4/erpPolicy.ts`)**:
+  - Every ERP query and mutation is scoped by `actor.organizationId`.
+  - Non-org-wide roles (`DEPT_MANAGER`, `PROJECT_MANAGER`, `FLY_ASH_SUPERVISOR`, `EMPLOYEE`) are restricted to their own `officeId`/`departmentId` (`resolveScopedQueryFilters`, `resolveScopedWriteTarget`, `assertRecordWithinScope`), returning `403 DENY_ABAC_SCOPE_MISMATCH` on cross-org, cross-office, or cross-department IDOR attempts.
+- **Separation of Duties (SoD)**:
+  - Journal lifecycle: `DRAFT -> SUBMITTED -> REVIEWED -> APPROVED -> POSTED`. Preparer cannot review, approve, or post their own journal entry (`DENY_SOD_PREPARER_POSTER_SPLIT`).
+  - Manual journals cannot bypass approval via `autoPost: true` (`AUTOPOST_NOT_ALLOWED_FOR_MANUAL_JOURNAL`), and cannot post directly to control accounts (`CONTROL_ACCOUNT_MANUAL_POSTING_BLOCKED`).
+  - AP 3-way match exception approvals require an independent approver (`DENY_SOD_SELF_APPROVAL`) + Step-Up MFA.
+- **DTO Data Minimization (`src/phase4/erpDtos.ts`)**:
+  - `toBankAccountDto` and `toSupplierDto` unconditionally strip encrypted ciphertext columns (`accountNumberEncrypted`, `bankAccountEncrypted`) before serialization.
+  - `toSupplierDto` redacts `bankName`, `bankAccountMasked`, `bankApprovedByUserId`, and `apAccountId` unless the caller holds `erp.supplier.bank.read`.
+  - `toCustomerDto` / `toCustomer360Dto` redact `creditLimitBase`, `arAccountId`, invoices, and financial summary totals unless the caller holds `erp.finance.read`.
+- **CSV Formula Injection Neutralization (CWE-1236)**: `sanitizeCsvCell` neutralizes leading `=`, `+`, `-`, `@`, `\t`, `\r` payloads while preserving strict signed decimal numbers (e.g., `-150000.00`), applied across all ERP report CSV exports alongside `REPORT_EXPORT_CSV` audit logging.
 
 ---
 
-## 3. Session-Bound TOTP MFA & 15-Minute Step-Up
-- **5-State Enrollment Machine:** `NOT_ENROLLED | PENDING_ENROLLMENT | ENROLLED | RESET_PENDING | DISABLED` with 100% local QR generation (`qrcode`) and scrypt-hashed one-time recovery codes.
-- **Session Isolation & Step-Up:** MFA is bound to individual `user_sessions` rows; 15-minute `requireStepUpMfa` protects IAM, settings, document classification downgrades, HR private profile reveal, ZKTeco agent create/rotate/revoke, and payroll `APPROVED` / `FINALIZED` / `PAID` transitions.
-- **Replay & Brute-Force Protection:** Atomic `users.mfa_last_accepted_step` blocks TOTP code reuse; `security_rate_limits` enforces escalating 60s/300s/900s lockouts.
+## 3. Cryptographic Controls & Transport Security
+
+- **7-Domain Key Separation**: Dedicated key domains for `mfa`, `hr_private`, `zkteco_agent`, `vault`, `download`, `session`, and `audit` with `*_PREVIOUS` key rotation support and fail-closed production validation.
+- **PostgreSQL Transport Security**: Production enforces TLS with certificate verification (`DB_SSL_REJECT_UNAUTHORIZED=false` fails startup immediately, verified by `smoke:prod`).
+- **Audit Log Integrity**: Transactional `writeAuditLog(params, tx)` acquires `pg_advisory_xact_lock(918273645)` and participates in the caller's PostgreSQL transaction so rolled-back financial transactions leave zero orphan `audit_logs` and preserve an unbroken SHA-256 hash chain (`verifyAuditChainInDb() -> valid: true, brokenIds: []`).
 
 ---
 
-## 4. Seven-Domain Cryptographic Key Separation & Cloud KMS (`src/lib/cryptoEnvelope.ts`)
-- **7 Independent Security Domains (V3.2):**
-  1. `mfa` (`MFA_ENCRYPTION_KEY`) — User TOTP secrets
-  2. `hr_private` (`HR_PRIVATE_ENCRYPTION_KEY`) — Employee National ID, Passport, Bank Account PII
-  3. `zkteco_agent` (`ZKTECO_AGENT_ENCRYPTION_KEY`) — Per-office ZKTeco collector HMAC credentials
-  4. `vault` (`VAULT_ENCRYPTION_KEY`) — Encrypted Secure Document Vault binary blobs
-  5. `download_token` (`DOWNLOAD_TOKEN_SIGNING_KEY`) — 60-second session-bound download HMAC tokens
-  6. `session_binding` (`SESSION_BINDING_SECRET`) — HMAC-SHA256 session binding tokens
-  7. `audit_checkpoint` (`AUDIT_CHECKPOINT_KEY`) — Signed audit hash-chain checkpoints
-- **Zero Key Reuse & Rotation:** Production startup rejects key reuse across domains; every domain supports `*_PREVIOUS` zero-downtime key rotation.
-- **Backward-Compatible Read & Verified Domain Migration:** `decryptSecretEnvelopeWithLegacyFallbackAsync` preserves non-destructive read compatibility for pre-V3.2 HR Private (`mfa`) and ZKTeco Agent (`session_binding`) rows; `migrateSecretEnvelopeDomainAsync` re-encrypts with timing-safe round-trip proof.
-- **Cloud KMS Envelope Wrapping (`v31:kms-aes256gcm` & `LHSE31`):** Wired across MFA, HR Private Profile, ZKTeco Agent Secret, and Vault Binary with live DEK round-trip probe (`verifyKmsConnectivity`).
+## 4. Attack Surface Minimization & Release Gates
+
+- **Minimal Unauthenticated `/api/ready`**: Rate-limited (`60 req/min` per IP) and returns strictly `{ ok, ready, status, timestamp }` — zero leakage of database versions, latency, environment names, or internal topology.
+- **DB-Backed Production Feature Gates (`src/lib/featureGates.ts`)**: In `production`, Phase 3 HRM and Phase 4 ERP routes fail closed (`503 FEATURE_GATE_LOCKED`) unless BOTH environment flags AND active unrevoked `release_approvals` rows exist in PostgreSQL. Revoking a release approval (`POST /api/security/release-approvals/:id/revoke`, Step-Up MFA + `erp.release.revoke`) immediately locks production routes.
+- **Integration Test Environment Guard (`src/phase4/integrationTestGuard.ts`)**: Write-capable DB integration tests strictly refuse to execute when `APP_ENV=production`, `NODE_ENV=production`, `LHSE_PRODUCTION=true`, any `*_prod*` database name/URL is detected, or `LHSE_ALLOW_INTEGRATION_DB=true` is absent.
 
 ---
 
-## 5. PostgreSQL Transport Security & Audit DB Role Separation
-- **Database Transport Hardening (`src/db/index.ts`, `src/lib/securityConfig.ts`):**
-  - Production permits ONLY Cloud SQL Unix socket (`/cloudsql/...`), Cloud SQL Auth Proxy loopback (`DB_TRANSPORT_MODE=cloud_sql_proxy` + `127.0.0.1`), or verified TLS (`DB_SSL_MODE=require|verify-ca|verify-full` with `rejectUnauthorized: true` and optional custom CA via `DB_SSL_CA_CERT`/`DB_SSL_CA_FILE`).
-  - `DB_SSL_REJECT_UNAUTHORIZED=false` and `NODE_TLS_REJECT_UNAUTHORIZED=0` are strictly rejected in ALL environments.
-- **Tamper-Evident Audit Trail & Non-Owner Role:** Serialized SHA-256 hash chain (`pg_advisory_xact_lock`), signed checkpoints, zero-password `migrations/0003_audit_roles_provision.sql`, and live `pg_auth_members` / `TRUNCATE` inspection (`inspectAuditDbRoleSeparation`).
+## 5. Known Open Security/Infrastructure Blockers (Production `NO-GO`)
 
----
-
-## 6. Secure Document Vault, ZKTeco Collector Agents & Feature Gates
-- **Vault & Malware Pipeline (`src/lib/vaultStorage.ts`, `src/lib/malwareScanner.ts`):** Magic-byte/extension/EICAR/archive-bomb checks, raw-byte SHA-256, `GcsVaultStorageAdapter` (UBLA + PAP), `ClamAvTcpScanner` & HTTPS-enforced `HttpAntivirusScanner`; downloads strictly require `scanStatus === 'CLEAN'`.
-- **Office-Scoped ZKTeco K50 Collectors (`src/lib/zktecoAgentAuth.ts`, `scripts/zkteco-local-agent.ts`):** Canonical raw-body SHA-256 HMAC, atomic `zkteco_agent_nonces` replay lock (`409`), `±300s` skew, per-office & device allowlist, encrypted offline spool, zero public port 4370 exposure, zero biometric templates.
-- **Server-Side Phase 3 Feature Gates (`src/lib/featureGates.ts`):** Production fails closed (`503 FEATURE_GATE_LOCKED`) on HRM, Payroll, and ZKTeco Agent routes until module flags plus `PHASE2_UAT_APPROVED=true` and `PHASE3_UAT_APPROVED=true` are enabled.
-
----
-
-## 7. Remaining Production Prerequisites (`BLOCKED` in Preview)
-See `/docs/PRODUCTION_INFRASTRUCTURE_CHECKLIST.md`:
-1. Private GCS bucket (`GCS_VAULT_BUCKET`)
-2. External ClamAV / HTTPS Antivirus engine (`CLAMAV_HOST` / `MALWARE_SCANNER_ENDPOINT`)
-3. Google Cloud KMS key (`GCP_KMS_KEY_RESOURCE`) + Secret Manager 7-domain keys
-4. Cloud SQL non-owner `lhse_app_runtime` role & verified TLS / Cloud SQL Unix socket cutover
-5. Physical ZKTeco K50 collector deployment at `VTE-HQ` & `HSA-OFFICE`
-6. Cloud SQL & GCS backup/restore verification drill
-7. Owner Phase 2 & Phase 3 Final UAT sign-off before production cutover
+| Item | Current Status | Required Production Action |
+| :--- | :--- | :--- |
+| DB-level `audit_logs` immutability triggers (`UPDATE`/`DELETE` block) | `BLOCKED` | Run `migrations/0003_v31_audit_immutability_and_rls.sql` as PostgreSQL table owner (`ai_studio_admin` or DBA) and run app as least-privilege `ai_studio_app_user` |
+| Dedicated Cloud KMS keyring | `NOT CONFIGURED` | Provision GCP KMS keyring and set KMS key resource URIs |
+| GCS Vault bucket + private IAM | `NOT CONFIGURED` | Provision `GCS_VAULT_BUCKET` with uniform bucket-level access |
+| Antivirus malware scanning (ClamAV / Cloud AV) | `NOT CONFIGURED` | Deploy scanner service and enforce `AV_SCAN_MODE=enforced` |
+| Committed `package-lock.json` + `npm audit --omit=dev` | `WARNING / BLOCKED` | Generate & commit `package-lock.json` and gate CI on `npm ci && npm audit` |

@@ -34,6 +34,8 @@ import {
 } from '../phase1/types';
 import { demoStore } from '../phase1/demoStore';
 import { hrmDemoStore } from '../phase3/hrmDemoStore';
+import { EmployeeAiInsightPayload, SafeAiWorkforceContext } from '../phase3/employeeAiAnalytics';
+import { CompliantLeaveTypeView, leaveDemoStore } from '../phase3/leaveDemoStore';
 import {
   AttendanceDailyRecord,
   AttendanceDeviceMappingRecord,
@@ -41,18 +43,42 @@ import {
   AttendanceImportBatchRecord,
   AuditCheckpointRecord,
   BusinessTripRequestRecord,
+  EmployeeImportBatchDetail,
+  EmployeeImportBatchRecord,
+  EmployeeImportCommitResult,
+  EmployeeImportStagingRowRecord,
   EmployeePrivateProfileRecord,
   EmploymentContractRecord,
+  EmployeeWorkScheduleRecord,
+  GpsAttendancePunchRecord,
+  GpsGeofenceZoneRecord,
+  GpsPunchSubmissionInput,
   HolidayCalendarRecord,
   HrmDashboardPayload,
   HrmReportCode,
   HrmReportResponse,
+  LeaveAdjustmentRecord,
+  LeaveApprovalDecisionAction,
+  LeaveAttachmentRecord,
+  LeaveAttendanceConflictRecord,
+  LeaveBalanceDetailedRecord,
+  LeaveBalanceLedgerRecord,
   LeaveBalanceRecord,
+  LeaveCalculationPreview,
+  LeaveDurationMode,
+  LeaveNotificationOutboxRecord,
+  LeaveOverviewPayload,
+  LeavePayrollImpactRow,
   LeavePolicyRecord,
+  LeavePolicyVersionRecord,
+  LeaveReportCode,
+  LeaveReportResult,
+  LeaveRequestDetailedRecord,
   LeaveRequestRecord,
   LeaveTypeRecord,
   OvertimeRecordEntry,
   OvertimeRequestRecord,
+  PersonalLeaveLegalEvent,
   PayrollAdjustmentRecord,
   PayrollItemRecord,
   PayrollPeriodRecord,
@@ -415,8 +441,14 @@ export function createEnterpriseApi(ctx: ApiClientContext) {
       return apiFetch(ctx, `/api/employees/${employeeId}/assignments`);
     },
 
+    async getNextEmployeeCode(): Promise<string> {
+      if (isDemo) return demoStore.getNextEmployeeCode();
+      const res = await apiFetch<{ nextCode: string }>(ctx, '/api/employees/next-code');
+      return res.nextCode;
+    },
+
     async createEmployee(data: {
-      employeeCode: string;
+      employeeCode?: string;
       fullNameLo: string;
       fullNameEn: string;
       email: string;
@@ -428,9 +460,18 @@ export function createEnterpriseApi(ctx: ApiClientContext) {
       employmentType: 'FULL_TIME' | 'CONTRACT' | 'PROBATION';
       reportingManagerId: string | null;
       hireDate: string;
+      photoDataUrl?: string | null;
     }): Promise<EmployeeRecord> {
       if (isDemo) return demoStore.createEmployee(data);
       return apiFetch(ctx, '/api/employees', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async updateEmployeePhoto(employeeId: string, photoDataUrl: string | null): Promise<EmployeeRecord> {
+      if (isDemo) return demoStore.updateEmployeePhoto(employeeId, photoDataUrl);
+      return apiFetch(ctx, `/api/employees/${employeeId}/photo`, {
+        method: 'PATCH',
+        body: JSON.stringify({ photoDataUrl }),
+      });
     },
 
     async transferEmployee(
@@ -814,9 +855,25 @@ export function createEnterpriseApi(ctx: ApiClientContext) {
       return apiFetch(ctx, '/api/notifications/read-all', { method: 'POST' });
     },
 
-    async listAuditLogs(): Promise<AuditLogRecord[]> {
+    async listAuditLogs(filters?: {
+      limit?: number;
+      module?: string;
+      action?: string;
+      actorRole?: string;
+      dateFrom?: string;
+      dateTo?: string;
+      q?: string;
+    }): Promise<AuditLogRecord[]> {
       if (isDemo) return demoStore.listAuditLogs();
-      return apiFetch(ctx, '/api/audit-logs?limit=150');
+      const params = new URLSearchParams();
+      params.set('limit', String(filters?.limit ?? 300));
+      if (filters?.module && filters.module !== 'ALL') params.set('module', filters.module);
+      if (filters?.action && filters.action !== 'ALL') params.set('action', filters.action);
+      if (filters?.actorRole && filters.actorRole !== 'ALL') params.set('actorRole', filters.actorRole);
+      if (filters?.dateFrom) params.set('dateFrom', filters.dateFrom);
+      if (filters?.dateTo) params.set('dateTo', filters.dateTo);
+      if (filters?.q) params.set('q', filters.q);
+      return apiFetch(ctx, `/api/audit-logs?${params.toString()}`);
     },
 
     async verifyAuditChain(): Promise<AuditChainVerificationResult> {
@@ -955,6 +1012,33 @@ export function createEnterpriseApi(ctx: ApiClientContext) {
       return apiFetch(ctx, `/api/hrm/attendance/daily/${id}/adjust`, { method: 'POST', body: JSON.stringify(data) });
     },
 
+    async listGpsZones(): Promise<GpsGeofenceZoneRecord[]> {
+      if (isDemo) return hrmDemoStore.listGpsZones();
+      return apiFetch(ctx, '/api/hrm/attendance/gps/zones');
+    },
+
+    async updateGpsZone(
+      id: string,
+      data: Partial<Pick<GpsGeofenceZoneRecord, 'nameLo' | 'nameEn' | 'dmsLabel' | 'latitude' | 'longitude' | 'radiusMeters' | 'maxAccuracyMeters' | 'strictGeofence' | 'allowOutOfRangeWithReason'>>,
+    ): Promise<GpsGeofenceZoneRecord> {
+      if (isDemo) return hrmDemoStore.updateGpsZone(id, data);
+      return apiFetch(ctx, `/api/hrm/attendance/gps/zones/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+    },
+
+    async listGpsPunches(filters?: { workDate?: string; employeeId?: string }): Promise<GpsAttendancePunchRecord[]> {
+      if (isDemo) return hrmDemoStore.listGpsPunches();
+      const params = new URLSearchParams();
+      if (filters?.workDate) params.set('workDate', filters.workDate);
+      if (filters?.employeeId) params.set('employeeId', filters.employeeId);
+      const qs = params.toString();
+      return apiFetch(ctx, `/api/hrm/attendance/gps/punches${qs ? `?${qs}` : ''}`);
+    },
+
+    async recordGpsPunch(data: GpsPunchSubmissionInput): Promise<{ punch: GpsAttendancePunchRecord; dailyRecord?: AttendanceDailyRecord }> {
+      if (isDemo) return hrmDemoStore.recordGpsPunch(data);
+      return apiFetch(ctx, '/api/hrm/attendance/gps/punch', { method: 'POST', body: JSON.stringify(data) });
+    },
+
     async listShifts(): Promise<ShiftDefinitionRecord[]> {
       if (isDemo) return hrmDemoStore.listShifts();
       return apiFetch(ctx, '/api/hrm/shifts');
@@ -976,12 +1060,12 @@ export function createEnterpriseApi(ctx: ApiClientContext) {
     },
 
     async listHolidays(): Promise<HolidayCalendarRecord[]> {
-      if (isDemo) return hrmDemoStore.listHolidays();
+      if (isDemo) return leaveDemoStore.listHolidays();
       return apiFetch(ctx, '/api/hrm/holidays');
     },
 
     async createHoliday(data: { officeId?: string | null; holidayDate: string; nameLo: string; nameEn: string; isPaidHoliday: boolean; isNational: boolean }): Promise<HolidayCalendarRecord> {
-      if (isDemo) return hrmDemoStore.createHoliday(data);
+      if (isDemo) return leaveDemoStore.addHoliday(data);
       return apiFetch(ctx, '/api/hrm/holidays', { method: 'POST', body: JSON.stringify(data) });
     },
 
@@ -1209,7 +1293,7 @@ export function createEnterpriseApi(ctx: ApiClientContext) {
     },
 
     async createReleaseApproval(data: {
-      phaseCode: 'PHASE2_UAT' | 'PHASE3_PART_A' | 'PHASE3_UAT' | 'PHASE4_STAGING_UAT';
+      phaseCode: 'PHASE2_UAT' | 'PHASE3_PART_A' | 'PHASE3_UAT' | 'PHASE4_STAGING_UAT' | 'PHASE4_UAT';
       appVersion: string;
       environment: 'development' | 'staging' | 'production';
       approvalType?: string;
@@ -1218,6 +1302,11 @@ export function createEnterpriseApi(ctx: ApiClientContext) {
     }): Promise<ReleaseApprovalSummaryView> {
       if (isDemo) return erpDemoStore.createReleaseApproval(data);
       return apiFetch(ctx, '/api/security/release-approvals', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async revokeReleaseApproval(id: string, reason: string): Promise<ReleaseApprovalSummaryView> {
+      if (isDemo) throw new Error('Release approval revocation requires live sign-in with Step-Up MFA.');
+      return apiFetch(ctx, `/api/security/release-approvals/${id}/revoke`, { method: 'POST', body: JSON.stringify({ reason }) });
     },
 
     async getFinanceDashboard(): Promise<FinanceDashboardPayload> {
@@ -1307,6 +1396,21 @@ export function createEnterpriseApi(ctx: ApiClientContext) {
       return apiFetch(ctx, '/api/erp/accounting/journals', { method: 'POST', body: JSON.stringify(data) });
     },
 
+    async submitJournalEntry(id: string): Promise<JournalEntryRecord> {
+      if (isDemo) return erpDemoStore.getJournalById(id);
+      return apiFetch(ctx, `/api/erp/accounting/journals/${id}/submit`, { method: 'POST' });
+    },
+
+    async reviewJournalEntry(id: string, notes?: string): Promise<JournalEntryRecord> {
+      if (isDemo) return erpDemoStore.getJournalById(id);
+      return apiFetch(ctx, `/api/erp/accounting/journals/${id}/review`, { method: 'POST', body: JSON.stringify({ notes }) });
+    },
+
+    async approveJournalEntry(id: string, notes?: string): Promise<JournalEntryRecord> {
+      if (isDemo) return erpDemoStore.getJournalById(id);
+      return apiFetch(ctx, `/api/erp/accounting/journals/${id}/approve`, { method: 'POST', body: JSON.stringify({ notes }) });
+    },
+
     async postJournalEntry(id: string): Promise<JournalEntryRecord> {
       if (isDemo) return erpDemoStore.postJournal(id);
       return apiFetch(ctx, `/api/erp/accounting/journals/${id}/post`, { method: 'POST' });
@@ -1315,6 +1419,16 @@ export function createEnterpriseApi(ctx: ApiClientContext) {
     async reverseJournalEntry(id: string, reason: string, reversalDate?: string): Promise<JournalEntryRecord> {
       if (isDemo) return erpDemoStore.reverseJournal(id, reason);
       return apiFetch(ctx, `/api/erp/accounting/journals/${id}/reverse`, { method: 'POST', body: JSON.stringify({ reason, reversalDate }) });
+    },
+
+    async getOutboxSummary(): Promise<Record<string, unknown>> {
+      if (isDemo) return { pendingCount: 0, processedCount: 0, failedCount: 0, deadLetterCount: 0, recent: [] };
+      return apiFetch(ctx, '/api/erp/integration/outbox');
+    },
+
+    async processOutboxBatch(limit = 25): Promise<Record<string, unknown>> {
+      if (isDemo) return { processed: 0, failed: 0, deadLettered: 0 };
+      return apiFetch(ctx, '/api/erp/integration/outbox/process', { method: 'POST', body: JSON.stringify({ limit }) });
     },
 
     async listPostingRules(): Promise<PostingRuleRecord[]> {
@@ -1644,6 +1758,11 @@ export function createEnterpriseApi(ctx: ApiClientContext) {
       return apiFetch(ctx, '/api/erp/finance/payables', { method: 'POST', body: JSON.stringify(data) });
     },
 
+    async approveSupplierInvoiceException(invoiceId: string, reason: string): Promise<SupplierInvoiceRecord> {
+      if (isDemo) throw new Error('AP exception approval requires live sign-in with Step-Up MFA.');
+      return apiFetch(ctx, `/api/erp/finance/payables/${invoiceId}/approve-exception`, { method: 'POST', body: JSON.stringify({ reason }) });
+    },
+
     async allocateSupplierPayment(invoiceId: string, data: { allocationDate: string; allocatedAmountBase: string; referenceNo?: string }): Promise<unknown> {
       if (isDemo) return erpDemoStore.allocatePayable(invoiceId, data.allocatedAmountBase);
       return apiFetch(ctx, `/api/erp/finance/payables/${invoiceId}/allocate`, { method: 'POST', body: JSON.stringify(data) });
@@ -1684,9 +1803,19 @@ export function createEnterpriseApi(ctx: ApiClientContext) {
       return apiFetch(ctx, '/api/erp/inventory/transfers');
     },
 
-    async createStockTransfer(data: { fromWarehouseId: string; toWarehouseId: string; productId: string; quantity: string; transferDate: string; notes?: string }): Promise<StockTransferRecord> {
+    async createStockTransfer(data: { fromWarehouseId: string; toWarehouseId: string; productId: string; quantity: string; transferDate: string; notes?: string; stageOnly?: boolean; immediateComplete?: boolean }): Promise<StockTransferRecord> {
       if (isDemo) return erpDemoStore.createStockTransfer(data);
       return apiFetch(ctx, '/api/erp/inventory/transfers', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async dispatchStockTransfer(id: string): Promise<StockTransferRecord> {
+      if (isDemo) throw new Error('Staged stock transfer dispatch requires live sign-in.');
+      return apiFetch(ctx, `/api/erp/inventory/transfers/${id}/dispatch`, { method: 'POST' });
+    },
+
+    async receiveStockTransfer(id: string, notes?: string): Promise<StockTransferRecord> {
+      if (isDemo) throw new Error('Staged stock transfer receipt requires live sign-in.');
+      return apiFetch(ctx, `/api/erp/inventory/transfers/${id}/receive`, { method: 'POST', body: JSON.stringify({ notes }) });
     },
 
     async listStockCounts(): Promise<StockCountRecord[]> {
@@ -1714,6 +1843,423 @@ export function createEnterpriseApi(ctx: ApiClientContext) {
       if (filters?.supplierId) q.set('supplierId', filters.supplierId);
       const qs = q.toString();
       return apiFetch(ctx, `/api/erp/reports/${reportCode}${qs ? `?${qs}` : ''}`);
+    },
+
+    // ---- V4.1 Master Employee Import Center ----
+
+    async listEmployeeImportBatches(): Promise<EmployeeImportBatchRecord[]> {
+      if (isDemo) return hrmDemoStore.listEmployeeImportBatches();
+      return apiFetch(ctx, '/api/hrm/employee-imports');
+    },
+
+    async uploadEmployeeImportFile(
+      file: File,
+      expectedHeadcount = 103,
+      onProgress?: (percent: number) => void,
+    ): Promise<EmployeeImportBatchDetail> {
+      if (isDemo) {
+        onProgress?.(100);
+        return hrmDemoStore.uploadEmployeeImportFile(file, expectedHeadcount);
+      }
+      const form = new FormData();
+      form.append('file', file);
+      form.append('expectedHeadcount', String(expectedHeadcount));
+      return apiUploadMultipart<EmployeeImportBatchDetail>(
+        ctx,
+        '/api/hrm/employee-imports/upload',
+        form,
+        onProgress,
+      );
+    },
+
+    async getEmployeeImportBatchDetail(batchId: string): Promise<EmployeeImportBatchDetail> {
+      if (isDemo) return hrmDemoStore.getEmployeeImportBatchDetail(batchId);
+      return apiFetch(ctx, `/api/hrm/employee-imports/${batchId}`);
+    },
+
+    async resolveEmployeeImportRow(
+      batchId: string,
+      rowId: string,
+      patch: {
+        employeeCode?: string;
+        fullNameLo?: string;
+        fullNameEn?: string;
+        officialEmail?: string;
+        mappedDepartmentId?: string | null;
+        mappedOfficeId?: string | null;
+        positionLo?: string;
+        positionEn?: string;
+        hireDate?: string;
+        resolutionNotes?: string;
+        action?: 'RESOLVE' | 'SKIP';
+      },
+    ): Promise<{ batch: EmployeeImportBatchRecord; row: EmployeeImportStagingRowRecord }> {
+      if (isDemo) return hrmDemoStore.resolveEmployeeImportRow(batchId, rowId, patch);
+      return apiFetch(ctx, `/api/hrm/employee-imports/${batchId}/rows/${rowId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      });
+    },
+
+    async commitEmployeeImportBatch(
+      batchId: string,
+      rowIds?: string[],
+    ): Promise<EmployeeImportCommitResult> {
+      if (isDemo) return hrmDemoStore.commitEmployeeImportBatch(batchId, rowIds);
+      return apiFetch(ctx, `/api/hrm/employee-imports/${batchId}/commit`, {
+        method: 'POST',
+        body: JSON.stringify(rowIds && rowIds.length > 0 ? { rowIds } : {}),
+      });
+    },
+
+    async downloadEmployeeImportTemplate(): Promise<void> {
+      if (isDemo) {
+        const csvContent = [
+          'Employee Code,Full Name (Lao),Full Name (English),Department,Office Location,Position (Lao),Official Email,Hire Date',
+          'LHSE-DEMO-01,ທ່ານ ຕົວຢ່າງ ພະນັກງານ,Demo Employee,ADM-FIN,VTE-HQ,ວິຊາການ,demo.staff@lhse.la,2026-01-01',
+        ].join('\n');
+        const blob = new Blob([`\uFEFF${csvContent}`], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'LHSE_Employee_Import_Demo_Template.csv';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        return;
+      }
+      const token = await ctx.getToken(false);
+      if (!token) {
+        throw new ApiError('Authentication required.', 401, 'AUTH_REQUIRED');
+      }
+      const response = await fetch('/api/hrm/employee-imports/template', {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(activeMemorySessionId ? { 'X-LHSE-Session-Id': activeMemorySessionId } : {}),
+          ...(activeMemorySessionToken ? { 'X-LHSE-Session-Token': activeMemorySessionToken } : {}),
+        },
+      });
+      if (!response.ok) {
+        throw new ApiError('Unable to download Excel import template.', response.status);
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'LHSE_Employee_Master_Import_Template_V4.1.xlsx';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    },
+
+    // ---- V4.2 Lao Labour Law Leave Management & Balance Engine ----
+
+    async getLeaveOverviewV42(year?: number): Promise<LeaveOverviewPayload> {
+      if (isDemo) return leaveDemoStore.getOverview(year ?? 2026);
+      return apiFetch(ctx, `/api/hrm/leave/v42/overview${year ? `?year=${year}` : ''}`);
+    },
+
+    async listLeaveTypesV42(): Promise<CompliantLeaveTypeView[]> {
+      if (isDemo) return leaveDemoStore.listCompliantTypes();
+      return apiFetch(ctx, '/api/hrm/leave/v42/types');
+    },
+
+    async listLeavePoliciesV42(): Promise<LeavePolicyVersionRecord[]> {
+      if (isDemo) return leaveDemoStore.listPolicies();
+      return apiFetch(ctx, '/api/hrm/leave/v42/policies');
+    },
+
+    async createLeavePolicyV42(data: Record<string, unknown>): Promise<LeavePolicyVersionRecord> {
+      if (isDemo) {
+        return leaveDemoStore.createPolicyVersion(
+          data as Partial<LeavePolicyVersionRecord> & { leaveTypeId: string; leaveTypeCode: string },
+        );
+      }
+      return apiFetch(ctx, '/api/hrm/leave/v42/policies', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async verifyLeavePolicyV42(
+      policyId: string,
+      data: { verificationStatus: 'HR_LEGAL_APPROVED' | 'LEGAL_REVIEW_REQUIRED'; notes: string; activateNow: boolean },
+    ): Promise<LeavePolicyVersionRecord> {
+      if (isDemo) return leaveDemoStore.verifyPolicyVersion(policyId, data.verificationStatus, data.notes, data.activateNow);
+      return apiFetch(ctx, `/api/hrm/leave/v42/policies/${policyId}/verify`, { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async listEmployeeWorkSchedulesV42(): Promise<EmployeeWorkScheduleRecord[]> {
+      if (isDemo) return leaveDemoStore.listWorkSchedules();
+      return apiFetch(ctx, '/api/hrm/leave/v42/work-schedules');
+    },
+
+    async upsertEmployeeWorkScheduleV42(
+      employeeId: string,
+      data: {
+        employmentClassification: EmployeeWorkScheduleRecord['employmentClassification'];
+        workDaysMask: string;
+        standardDailyMinutes: number;
+        hazardClassification: EmployeeWorkScheduleRecord['hazardClassification'];
+        gender: EmployeeWorkScheduleRecord['gender'];
+        reportingManagerEmployeeId?: string | null;
+      },
+    ): Promise<EmployeeWorkScheduleRecord> {
+      if (isDemo) return leaveDemoStore.upsertWorkSchedule(employeeId, data);
+      return apiFetch(ctx, `/api/hrm/leave/v42/work-schedules/${employeeId}`, { method: 'PUT', body: JSON.stringify(data) });
+    },
+
+    async previewLeaveV42(data: {
+      employeeId: string;
+      leaveTypeId: string;
+      startDate: string;
+      endDate: string;
+      durationMode: LeaveDurationMode;
+      hourlyHours?: number | null;
+      personalEventType?: PersonalLeaveLegalEvent | null;
+    }): Promise<LeaveCalculationPreview> {
+      if (isDemo) return leaveDemoStore.previewLeave(data);
+      return apiFetch(ctx, '/api/hrm/leave/v42/preview', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async listLeaveRequestsV42(filters?: { status?: string; year?: number }): Promise<LeaveRequestDetailedRecord[]> {
+      if (isDemo) {
+        const all = leaveDemoStore.listRequests();
+        return all.filter(
+          (r) =>
+            (!filters?.status || filters.status === 'ALL' || r.status === filters.status) &&
+            (!filters?.year || r.startDate.startsWith(String(filters.year))),
+        );
+      }
+      const q = new URLSearchParams();
+      if (filters?.status) q.set('status', filters.status);
+      if (filters?.year) q.set('year', String(filters.year));
+      const qs = q.toString();
+      return apiFetch(ctx, `/api/hrm/leave/v42/requests${qs ? `?${qs}` : ''}`);
+    },
+
+    async createLeaveRequestV42(data: {
+      employeeId: string;
+      leaveTypeId: string;
+      startDate: string;
+      endDate: string;
+      durationMode: LeaveDurationMode;
+      hourlyHours?: number | null;
+      personalEventType?: PersonalLeaveLegalEvent | null;
+      reason: string;
+      saveAsDraft: boolean;
+      isEmergency?: boolean;
+    }): Promise<LeaveRequestDetailedRecord> {
+      if (isDemo) return leaveDemoStore.createRequest(data);
+      return apiFetch(ctx, '/api/hrm/leave/v42/requests', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async updateLeaveDraftV42(
+      requestId: string,
+      data: {
+        startDate?: string;
+        endDate?: string;
+        durationMode?: LeaveDurationMode;
+        hourlyHours?: number | null;
+        reason?: string;
+        submitNow?: boolean;
+      },
+    ): Promise<LeaveRequestDetailedRecord> {
+      if (isDemo) return leaveDemoStore.updateDraft(requestId, data);
+      return apiFetch(ctx, `/api/hrm/leave/v42/requests/${requestId}`, { method: 'PATCH', body: JSON.stringify(data) });
+    },
+
+    async withdrawLeaveRequestV42(requestId: string, reason: string): Promise<LeaveRequestDetailedRecord> {
+      if (isDemo) return leaveDemoStore.withdrawRequest(requestId, reason);
+      return apiFetch(ctx, `/api/hrm/leave/v42/requests/${requestId}/withdraw`, { method: 'POST', body: JSON.stringify({ reason }) });
+    },
+
+    async decideLeaveRequestV42(
+      requestId: string,
+      data: {
+        action: LeaveApprovalDecisionAction;
+        comment: string;
+        delegatedToUserId?: string | null;
+        partialCancelDates?: string[];
+        expectedVersion?: number;
+      },
+    ): Promise<LeaveRequestDetailedRecord> {
+      if (isDemo) return leaveDemoStore.decideRequest(requestId, data.action, data.comment, data.partialCancelDates);
+      return apiFetch(ctx, `/api/hrm/leave/v42/requests/${requestId}/decision`, { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async uploadLeaveAttachmentV42(
+      requestId: string,
+      file: File,
+      documentCategory: LeaveAttachmentRecord['documentCategory'],
+    ): Promise<LeaveAttachmentRecord> {
+      if (isDemo) return leaveDemoStore.uploadAttachment(requestId, file, documentCategory);
+      const form = new FormData();
+      form.append('file', file);
+      form.append('documentCategory', documentCategory);
+      return apiUploadMultipart<LeaveAttachmentRecord>(ctx, `/api/hrm/leave/v42/requests/${requestId}/attachments`, form);
+    },
+
+    async listLeaveBalancesV42(year?: number): Promise<LeaveBalanceDetailedRecord[]> {
+      if (isDemo) return leaveDemoStore.listBalances(year ?? 2026);
+      return apiFetch(ctx, `/api/hrm/leave/v42/balances${year ? `?year=${year}` : ''}`);
+    },
+
+    async listLeaveLedgerV42(filters?: { employeeId?: string; leaveYear?: number }): Promise<LeaveBalanceLedgerRecord[]> {
+      if (isDemo) return leaveDemoStore.listLedger(filters);
+      const q = new URLSearchParams();
+      if (filters?.employeeId) q.set('employeeId', filters.employeeId);
+      if (filters?.leaveYear) q.set('year', String(filters.leaveYear));
+      const qs = q.toString();
+      return apiFetch(ctx, `/api/hrm/leave/v42/ledger${qs ? `?${qs}` : ''}`);
+    },
+
+    async generateLeaveEntitlementsV42(leaveYear: number, leaveTypeCode = 'ANNUAL_LEAVE'): Promise<{
+      leaveYear: number;
+      leaveTypeCode: string;
+      grantedCount: number;
+      ineligibleCount: number;
+      flaggedHrCount: number;
+    }> {
+      if (isDemo) return leaveDemoStore.generateEntitlements(leaveYear, leaveTypeCode);
+      return apiFetch(ctx, '/api/hrm/leave/v42/entitlements/generate', {
+        method: 'POST',
+        body: JSON.stringify({ leaveYear, leaveTypeCode }),
+      });
+    },
+
+    async listLeaveAdjustmentsV42(): Promise<LeaveAdjustmentRecord[]> {
+      if (isDemo) return leaveDemoStore.listAdjustments();
+      return apiFetch(ctx, '/api/hrm/leave/v42/adjustments');
+    },
+
+    async createLeaveAdjustmentV42(data: {
+      employeeId: string;
+      leaveTypeId: string;
+      leaveYear: number;
+      adjustmentType: LeaveAdjustmentRecord['adjustmentType'];
+      deltaDays: number;
+      reason: string;
+    }): Promise<LeaveAdjustmentRecord> {
+      if (isDemo) return leaveDemoStore.createAdjustment(data);
+      return apiFetch(ctx, '/api/hrm/leave/v42/adjustments', { method: 'POST', body: JSON.stringify(data) });
+    },
+
+    async decideLeaveAdjustmentV42(id: string, decision: 'APPROVED' | 'REJECTED', reason: string): Promise<LeaveAdjustmentRecord> {
+      if (isDemo) return leaveDemoStore.decideAdjustment(id, decision, reason);
+      return apiFetch(ctx, `/api/hrm/leave/v42/adjustments/${id}/decide`, { method: 'POST', body: JSON.stringify({ decision, reason }) });
+    },
+
+    async listLeaveAttendanceConflictsV42(): Promise<LeaveAttendanceConflictRecord[]> {
+      if (isDemo) return leaveDemoStore.listAttendanceConflicts();
+      return apiFetch(ctx, '/api/hrm/leave/v42/attendance-conflicts');
+    },
+
+    async listLeavePayrollImpactV42(year?: number): Promise<LeavePayrollImpactRow[]> {
+      if (isDemo) return leaveDemoStore.listPayrollImpact(year ?? 2026);
+      return apiFetch(ctx, `/api/hrm/leave/v42/payroll-impact${year ? `?year=${year}` : ''}`);
+    },
+
+    async listLeaveNotificationsV42(): Promise<LeaveNotificationOutboxRecord[]> {
+      if (isDemo) return leaveDemoStore.listNotifications();
+      return apiFetch(ctx, '/api/hrm/leave/v42/notifications');
+    },
+
+    async generateLeaveReportV42(reportCode: LeaveReportCode, year?: number): Promise<LeaveReportResult> {
+      if (isDemo) return leaveDemoStore.generateReport(reportCode, year ?? 2026);
+      return apiFetch(ctx, `/api/hrm/leave/v42/reports/${reportCode}${year ? `?year=${year}` : ''}`);
+    },
+
+    async downloadLeaveReportExcelV42(reportCode: LeaveReportCode, year = 2026): Promise<void> {
+      if (isDemo) {
+        const rep = leaveDemoStore.generateReport(reportCode, year);
+        const headers = rep.columns.map((c) => `"${(c.labelLo + ' (' + c.labelEn + ')').replace(/"/g, '""')}"`).join(',');
+        const lines = rep.rows.map((r) =>
+          rep.columns
+            .map((c) => `"${String(r[c.key] ?? '').replace(/"/g, '""')}"`)
+            .join(','),
+        );
+        const csv = `\uFEFF${headers}\n${lines.join('\n')}`;
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `LHSE_Leave_${reportCode}_${year}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        return;
+      }
+      const token = await ctx.getToken(false);
+      if (!token) throw new ApiError('Authentication required.', 401, 'AUTH_REQUIRED');
+      const response = await fetch(`/api/hrm/leave/v42/reports/${reportCode}/export?year=${year}`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(activeMemorySessionId ? { 'X-LHSE-Session-Id': activeMemorySessionId } : {}),
+          ...(activeMemorySessionToken ? { 'X-LHSE-Session-Token': activeMemorySessionToken } : {}),
+        },
+      });
+      if (!response.ok) throw new ApiError('Failed to export leave workbook.', response.status);
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `LHSE_Leave_${reportCode}_${year}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    },
+
+    // --- Server-Side Gemini AI Employee Intelligence ---
+    async analyzeEmployeesWithAi(
+      previewContext: SafeAiWorkforceContext,
+      lang: 'lo' | 'en',
+    ): Promise<EmployeeAiInsightPayload> {
+      if (!isDemo) {
+        return apiFetch(ctx, '/api/ai/employees/analyze', {
+          method: 'POST',
+          body: JSON.stringify({ lang }),
+        });
+      }
+      const res = await fetch('/api/ai/employees/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lang, previewContext }),
+      });
+      const payload = (await res.json().catch(() => ({}))) as { error?: string } & EmployeeAiInsightPayload;
+      if (!res.ok) {
+        throw new ApiError(payload.error || 'AI workforce analysis failed.', res.status);
+      }
+      return payload;
+    },
+
+    async askEmployeesAi(
+      previewContext: SafeAiWorkforceContext,
+      question: string,
+      lang: 'lo' | 'en',
+    ): Promise<{ answer: string; generatedAt: string; model: string }> {
+      if (!isDemo) {
+        return apiFetch(ctx, '/api/ai/employees/ask', {
+          method: 'POST',
+          body: JSON.stringify({ lang, question }),
+        });
+      }
+      const res = await fetch('/api/ai/employees/ask', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lang, question, previewContext }),
+      });
+      const payload = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        answer: string;
+        generatedAt: string;
+        model: string;
+      };
+      if (!res.ok) {
+        throw new ApiError(payload.error || 'AI workforce Q&A failed.', res.status);
+      }
+      return payload;
     },
   };
 }

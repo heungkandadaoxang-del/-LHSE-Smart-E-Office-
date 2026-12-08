@@ -71,6 +71,7 @@ export interface EmployeeRecord {
   employmentType: 'FULL_TIME' | 'CONTRACT' | 'PROBATION';
   reportingManagerId: string | null;
   hireDate: string;
+  photoDataUrl?: string | null;
   status: string;
   version: number;
   createdAt: string;

@@ -213,6 +213,57 @@ export function AccountingLedgerPage({
     }
   };
 
+  const handleSubmitJournal = async (jv: JournalEntryRecord) => {
+    try {
+      const updated = await api.submitJournalEntry(jv.id);
+      setActiveJournal(updated);
+      await alertSuccess('ສົ່ງໃບບັນຊີເພື່ອກວດສອບສຳເລັດ', 'Journal submitted for review', lang);
+      await loadAll();
+    } catch (err) {
+      await alertError(err instanceof Error ? err.message : 'Submit failed', lang);
+    }
+  };
+
+  const handleReviewJournal = async (jv: JournalEntryRecord) => {
+    await confirmWorkflowAction({
+      lang,
+      titleLo: `ກວດສອບ (Review) ໃບບັນຊີ ${jv.journalNumber}?`,
+      titleEn: `Review journal ${jv.journalNumber}?`,
+      textLo: 'ລະບົບບັງຄັບ SoD (ຜູ້ກວດສອບຕ້ອງບໍ່ແມ່ນຜູ້ສ້າງ).',
+      textEn: 'Enforces SoD (Reviewer must not be the preparer).',
+      confirmLo: 'ຢືນຢັນ Review',
+      confirmEn: 'Confirm Review',
+      onConfirm: async () => {
+        const updated = await api.reviewJournalEntry(jv.id);
+        setActiveJournal(updated);
+        await loadAll();
+      },
+    });
+  };
+
+  const handleApproveJournal = async (jv: JournalEntryRecord) => {
+    await confirmWorkflowAction({
+      lang,
+      titleLo: `ອະນຸມັດ (Approve) ໃບບັນຊີ ${jv.journalNumber}?`,
+      titleEn: `Approve journal ${jv.journalNumber}?`,
+      textLo: 'ຕ້ອງຢືນຢັນ Step-Up MFA ແລະ SoD ກ່ອນອະນຸຍາດ Post ເຂົ້າ GL.',
+      textEn: 'Requires Step-Up MFA and SoD before posting to GL.',
+      confirmLo: 'ຢືນຢັນ Approve',
+      confirmEn: 'Approve Journal',
+      onConfirm: async () => {
+        try {
+          const updated = await api.approveJournalEntry(jv.id);
+          setActiveJournal(updated);
+          await loadAll();
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Approval failed';
+          if (msg.toLowerCase().includes('mfa')) onOpenMfa();
+          throw err;
+        }
+      },
+    });
+  };
+
   const handlePostJournal = async (jv: JournalEntryRecord) => {
     await confirmWorkflowAction({
       lang,
@@ -571,6 +622,36 @@ export function AccountingLedgerPage({
                               <span>{lang === 'lo' ? 'ເບິ່ງ' : 'View'}</span>
                             </button>
                             {jv.status === 'DRAFT' && (
+                              <button
+                                type="button"
+                                onClick={() => handleSubmitJournal(jv)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#2879C5] text-white hover:bg-[#1E63A6]"
+                              >
+                                <Send className="w-3 h-3" />
+                                <span>{lang === 'lo' ? 'ສົ່ງກວດ' : 'Submit'}</span>
+                              </button>
+                            )}
+                            {jv.status === 'SUBMITTED' && (
+                              <button
+                                type="button"
+                                onClick={() => handleReviewJournal(jv)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-amber-600 text-white hover:bg-amber-700"
+                              >
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>{lang === 'lo' ? 'ກວດສອບ' : 'Review'}</span>
+                              </button>
+                            )}
+                            {jv.status === 'REVIEWED' && (
+                              <button
+                                type="button"
+                                onClick={() => handleApproveJournal(jv)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#12365B] text-white hover:bg-[#0D2744]"
+                              >
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>{lang === 'lo' ? 'ອະນຸມັດ' : 'Approve'}</span>
+                              </button>
+                            )}
+                            {jv.status === 'APPROVED' && (
                               <button
                                 type="button"
                                 onClick={() => handlePostJournal(jv)}

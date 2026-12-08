@@ -60,6 +60,7 @@ export type EnterpriseRoute =
   | 'notifications'
   | 'hrm-dashboard'
   | 'employees'
+  | 'hrm-employee-import'
   | 'organization'
   | 'hrm-org-chart'
   | 'hrm-positions'
@@ -181,6 +182,7 @@ export const ENTERPRISE_SIDEBAR_GROUPS: SidebarGroupConfig[] = [
     children: [
       { route: 'hrm-dashboard', labelLo: 'ພາບລວມຊັບພະຍາກອນມະນຸດ', labelEn: 'HRM Dashboard', icon: LayoutDashboard, phaseBadge: 'LIVE' },
       { route: 'employees', labelLo: 'ທະບຽນພະນັກງານ', labelEn: 'Employee Directory', icon: Users, phaseBadge: 'LIVE' },
+      { route: 'hrm-employee-import', labelLo: 'ຂໍ້ມູນພະນັກງານ (Dashboard AI)', labelEn: 'Employee Data & AI Dashboard', icon: BarChart3, phaseBadge: 'LIVE' },
       { route: 'organization', labelLo: 'ພະແນກ & ຫ້ອງການ', labelEn: 'Departments & Offices', icon: Building2, phaseBadge: 'LIVE' },
       { route: 'hrm-org-chart', labelLo: 'ໂຄງສ້າງ ແລະ ຜັງອົງກອນ', labelEn: 'Org Structure & Chart', icon: Network, phaseBadge: 'LIVE' },
       { route: 'hrm-positions', labelLo: 'ຕຳແໜ່ງງານ', labelEn: 'Job Positions', icon: Award, phaseBadge: 'LIVE' },
@@ -337,8 +339,8 @@ export const ENTERPRISE_SIDEBAR_GROUPS: SidebarGroupConfig[] = [
     icon: ClipboardCheck,
     defaultRoute: 'audit',
     children: [
-      { route: 'audit', labelLo: 'ບັນທຶກກວດສອບ & Hash Chain', labelEn: 'Immutable Audit Trail', icon: FileCheck2, phaseBadge: 'LIVE' },
-      { route: 'security-verification', labelLo: 'ຄວາມປອດໄພ & ສະຖານະ V4.0', labelEn: 'V4.0 Security & Infra Status', icon: ShieldAlert, phaseBadge: 'LIVE' },
+      { route: 'audit', labelLo: 'ໂມດູນ Audit Log & Hash Chain', labelEn: 'Audit Log & Hash Chain', icon: FileCheck2, phaseBadge: 'LIVE' },
+      { route: 'security-verification', labelLo: 'ຄວາມປອດໄພ & ສະຖານະ V4.1', labelEn: 'V4.1 Security & Infra Status', icon: ShieldAlert, phaseBadge: 'LIVE' },
     ],
   },
   {
@@ -404,6 +406,7 @@ export function findRouteMeta(route: EnterpriseRoute): {
 
 export const ROUTE_PATH_MAP: Partial<Record<EnterpriseRoute, string>> = {
   dashboard: '/',
+  'hrm-employee-import': '/employees/intelligence',
   'erp-finance-dashboard': '/finance/dashboard',
   'erp-accounts': '/finance/accounts',
   'erp-journals': '/finance/journals',
@@ -433,6 +436,7 @@ export const ROUTE_PATH_MAP: Partial<Record<EnterpriseRoute, string>> = {
   'erp-transfers': '/inventory/transfers',
   'erp-counts': '/inventory/counts',
   'erp-inventory-reports': '/inventory/reports',
+  audit: '/audit-logs',
 };
 
 export function resolvePathToRoute(pathname: string): {
@@ -441,6 +445,7 @@ export function resolvePathToRoute(pathname: string): {
   customerId?: string;
 } {
   const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean === '/audit' || clean === '/audit-logs') return { route: 'audit' };
   if (clean === '/finance' || clean === '/finance/dashboard') return { route: 'erp-finance-dashboard' };
   const journalMatch = /^\/finance\/journals\/([^/]+)$/.exec(clean);
   if (journalMatch) return { route: 'erp-journals', journalId: journalMatch[1] };

@@ -1,30 +1,37 @@
 import 'dotenv/config';
 import { describe, it, after } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { eq, inArray } from 'drizzle-orm';
 import { db, pool, probeDatabaseConnectivity } from '../db/index.ts';
 import {
   accountingPeriods,
-  auditLogs,
   budgetLines,
   budgetReservations,
   budgets,
   chartOfAccounts,
+  departments,
   fiscalYears,
   journalEntries,
   journalLines,
+  offices,
+  organizations,
   products,
   stockBalances,
   stockMovements,
+  users,
   warehouses,
 } from '../db/schema.ts';
 import {
+  approveJournalEntry,
   createBudgetWithLines,
   createChartOfAccount,
   createFiscalYearWithPeriods,
   createJournalEntryTransactional,
   postDraftJournalEntry,
   reserveBudgetTransactional,
+  reviewJournalEntry,
+  submitJournalEntry,
   updateAccountingPeriodStatus,
 } from '../db/erpAccountingRepository.ts';
 import {
@@ -32,16 +39,18 @@ import {
   createWarehouse,
   postStockMovementTransactional,
 } from '../db/erpOperationsRepository.ts';
+import { assertIntegrationTestEnvironmentAllowed } from './integrationTestGuard.ts';
 
 /**
- * LHSE Smart E-Office Enterprise V4.0 — Real Live Staging Cloud SQL Integration Tests.
+ * LHSE Smart E-Office Enterprise V4.1 — Isolated Synthetic-Org Cloud SQL Integration Tests.
  *
- * Tests genuine PostgreSQL persistence, transactions, rollbacks, row-level `FOR UPDATE` locking,
- * period locking, and negative-stock prevention against the live staging Cloud SQL instance,
- * then cleans up all synthetic test rows cleanly in `after()` without touching real org data.
+ * Security & Data Safety:
+ * - Strictly guarded by `assertIntegrationTestEnvironmentAllowed()` (blocks production, requires LHSE_ALLOW_INTEGRATION_DB=true).
+ * - NEVER reads or modifies real `LHSE` organization, offices, departments, or users.
+ * - Uses a dedicated synthetic sandbox organization (`LHSE-TEST-SANDBOX`) and cleans up all ERP records in `after()`.
  */
 
-const RUN_TAG = `ITEST${Date.now().toString().slice(-6)}`;
+const RUN_TAG = `IT41${Date.now().toString().slice(-6)}`;
 const createdAccountIds: string[] = [];
 const createdFiscalYearIds: string[] = [];
 const createdPeriodIds: string[] = [];
@@ -50,39 +59,155 @@ const createdBudgetIds: string[] = [];
 const createdProductIds: string[] = [];
 const createdWarehouseIds: string[] = [];
 
-describe('Phase 4 Enterprise ERP — Live Staging Cloud SQL Transactional Integration', async () => {
-  const probe = await probeDatabaseConnectivity();
-  if (!probe.connected) {
-    console.warn(`[test:integration] Skipping live Cloud SQL integration tests: ${probe.detail}`);
+async function ensureSandboxTenant(orgCode: string, officeCode: string, deptCode: string) {
+  let [org] = await db.select().from(organizations).where(eq(organizations.code, orgCode)).limit(1);
+  if (!org) {
+    [org] = await db
+      .insert(organizations)
+      .values({
+        code: orgCode,
+        nameLo: `Sandbox Org ${orgCode}`,
+        nameEn: `Sandbox Org ${orgCode}`,
+        status: 'TEST_SANDBOX',
+        taxConfigJson: {
+          vatRatePercent: 10,
+          ssoEmployeePercent: 5.5,
+          ssoEmployerPercent: 6.0,
+          payrollCutoffDay: 25,
+          dateFormat: 'YYYY-MM-DD',
+          workingHoursPerDay: 8,
+          pitBracketsLak: [{ upToLak: null, ratePercent: 10 }],
+        },
+      })
+      .returning();
+  }
+
+  let [off] = await db.select().from(offices).where(eq(offices.code, officeCode)).limit(1);
+  if (!off) {
+    [off] = await db
+      .insert(offices)
+      .values({
+        organizationId: org.id,
+        code: officeCode,
+        nameLo: `Sandbox Office ${officeCode}`,
+        nameEn: `Sandbox Office ${officeCode}`,
+        provinceLo: 'Test',
+        provinceEn: 'Test',
+        status: 'TEST_SANDBOX',
+      })
+      .returning();
+  }
+
+  let [dept] = await db.select().from(departments).where(eq(departments.code, deptCode)).limit(1);
+  if (!dept) {
+    [dept] = await db
+      .insert(departments)
+      .values({
+        organizationId: org.id,
+        officeId: off.id,
+        code: deptCode,
+        nameLo: `Sandbox Dept ${deptCode}`,
+        nameEn: `Sandbox Dept ${deptCode}`,
+        status: 'TEST_SANDBOX',
+      })
+      .returning();
+  }
+
+  return { org, office: off, department: dept };
+}
+
+async function ensureSandboxUser(params: {
+  uid: string;
+  organizationId: string;
+  officeId: string;
+  departmentId: string;
+  email: string;
+  roleCode: 'FINANCE_MANAGER' | 'EXECUTIVE_MD';
+}) {
+  let [u] = await db.select().from(users).where(eq(users.uid, params.uid)).limit(1);
+  if (!u) {
+    [u] = await db
+      .insert(users)
+      .values({
+        uid: params.uid,
+        organizationId: params.organizationId,
+        officeId: params.officeId,
+        departmentId: params.departmentId,
+        email: params.email,
+        displayName: `Sandbox ${params.roleCode}`,
+        roleCode: params.roleCode,
+        status: 'TEST_SANDBOX',
+      })
+      .returning();
+  }
+  return {
+    id: u.id,
+    organizationId: u.organizationId,
+    email: u.email,
+    roleCode: params.roleCode,
+    officeId: u.officeId,
+    departmentId: u.departmentId,
+  };
+}
+
+describe('Phase 4 Enterprise ERP — Isolated Synthetic-Org Cloud SQL Transactional Integration', async () => {
+  const envGuard = assertIntegrationTestEnvironmentAllowed();
+  const requireDb = process.env.LHSE_REQUIRE_INTEGRATION_DB === 'true';
+
+  if (!envGuard.allowed) {
+    if (requireDb) {
+      throw new Error(`Integration DB required but blocked: ${envGuard.reason}`);
+    }
+    console.warn(`[test:integration] Skipped: ${envGuard.reason}`);
     return;
   }
 
-  // Resolve real existing organization, office, and user from Cloud SQL (never mutate them)
-  const [orgRow] = await db.execute<{ id: string }>('SELECT id FROM organizations LIMIT 1').then((r) => r.rows);
-  const [officeRow] = await db.execute<{ id: string }>('SELECT id FROM offices LIMIT 1').then((r) => r.rows);
-  const [deptRow] = await db.execute<{ id: string }>('SELECT id FROM departments LIMIT 1').then((r) => r.rows);
-  const [userRow] = await db
-    .execute<{ id: string; email: string; display_name: string }>('SELECT id, email, display_name FROM users LIMIT 1')
-    .then((r) => r.rows);
+  const probe = await probeDatabaseConnectivity();
+  if (!probe.connected) {
+    if (requireDb) {
+      throw new Error(`Integration DB required but unreachable: ${probe.detail}`);
+    }
+    console.warn(`[test:integration] Skipped (DB unreachable): ${probe.detail}`);
+    return;
+  }
 
-  const actorA = {
-    id: userRow.id,
-    organizationId: orgRow.id,
-    email: userRow.email,
-    displayName: userRow.display_name,
-    roleCode: 'FINANCE_MANAGER' as const,
-    officeId: officeRow.id,
-    departmentId: deptRow.id,
-    mfaVerified: true,
-    stepUpVerified: true,
-  };
+  const sandbox = await ensureSandboxTenant('LHSE-TEST-SANDBOX-P4', 'SBX-P4-OFF-1', 'SBX-P4-DEPT-1');
 
-  const actorB = {
-    ...actorA,
-    id: '00000000-0000-4000-8000-0000000000b2',
-    email: 'poster-sod@lhse.la',
-    displayName: 'Independent Poster (Integration Test)',
-  };
+  const actorA = await ensureSandboxUser({
+    uid: 'sbx-p4-v41-preparer',
+    organizationId: sandbox.org.id,
+    officeId: sandbox.office.id,
+    departmentId: sandbox.department.id,
+    email: 'preparer.sandbox@test.invalid',
+    roleCode: 'FINANCE_MANAGER',
+  });
+
+  const actorB = await ensureSandboxUser({
+    uid: 'sbx-p4-v41-reviewer',
+    organizationId: sandbox.org.id,
+    officeId: sandbox.office.id,
+    departmentId: sandbox.department.id,
+    email: 'reviewer.sandbox@test.invalid',
+    roleCode: 'FINANCE_MANAGER',
+  });
+
+  const actorC = await ensureSandboxUser({
+    uid: 'sbx-p4-v41-approver',
+    organizationId: sandbox.org.id,
+    officeId: sandbox.office.id,
+    departmentId: sandbox.department.id,
+    email: 'approver.sandbox@test.invalid',
+    roleCode: 'EXECUTIVE_MD',
+  });
+
+  const actorD = await ensureSandboxUser({
+    uid: 'sbx-p4-v41-poster',
+    organizationId: sandbox.org.id,
+    officeId: sandbox.office.id,
+    departmentId: sandbox.department.id,
+    email: 'poster.sandbox@test.invalid',
+    roleCode: 'FINANCE_MANAGER',
+  });
 
   let debitAccId = '';
   let creditAccId = '';
@@ -93,7 +218,6 @@ describe('Phase 4 Enterprise ERP — Live Staging Cloud SQL Transactional Integr
   let warehouseId = '';
 
   after(async () => {
-    // Clean up ONLY synthetic test artifacts created during this integration run
     try {
       if (createdJournalIds.length > 0) {
         await db.delete(journalLines).where(inArray(journalLines.journalEntryId, createdJournalIds));
@@ -124,19 +248,18 @@ describe('Phase 4 Enterprise ERP — Live Staging Cloud SQL Transactional Integr
       if (createdAccountIds.length > 0) {
         await db.delete(chartOfAccounts).where(inArray(chartOfAccounts.id, createdAccountIds));
       }
-      // Note: audit_logs are immutable by design and intentionally left intact as forensic record of integration verification
-      assert.ok(orgRow.id);
     } finally {
       await pool.end();
     }
   });
 
-  it('1. verifies live PostgreSQL SELECT 1 readiness probe', () => {
+  it('1. verifies live PostgreSQL SELECT 1 readiness probe in isolated sandbox org', () => {
     assert.equal(probe.connected, true);
     assert.ok(probe.latencyMs !== null && probe.latencyMs >= 0);
+    assert.equal(sandbox.org.code, 'LHSE-TEST-SANDBOX-P4');
   });
 
-  it('2. persists COA + Fiscal Year + Periods, enforces balanced journal + SoD posting + rejects unbalanced & locked period', async () => {
+  it('2. persists COA + Fiscal Year + Periods, enforces balanced journal + multi-step SoD + rejects locked period', async () => {
     const acc1 = await createChartOfAccount(actorA, {
       accountCode: `${RUN_TAG}-5100`,
       nameLo: `Test Expense ${RUN_TAG}`,
@@ -169,7 +292,7 @@ describe('Phase 4 Enterprise ERP — Live Staging Cloud SQL Transactional Integr
     for (const p of fyRes.periods) createdPeriodIds.push(p.id);
     openPeriodId = fyRes.periods[0].id;
 
-    // Unbalanced journal MUST reject and NOT persist
+    // Unbalanced journal MUST reject
     await assert.rejects(
       () =>
         createJournalEntryTransactional(actorA, {
@@ -184,7 +307,6 @@ describe('Phase 4 Enterprise ERP — Live Staging Cloud SQL Transactional Integr
       /Unbalanced/i,
     );
 
-    // Balanced draft persists cleanly
     const draft = await createJournalEntryTransactional(actorA, {
       accountingPeriodId: openPeriodId,
       entryDate: '2026-01-15',
@@ -197,12 +319,17 @@ describe('Phase 4 Enterprise ERP — Live Staging Cloud SQL Transactional Integr
     createdJournalIds.push(draft.id);
     assert.equal(draft.status, 'DRAFT');
 
-    // Preparer CANNOT post their own draft (SoD)
+    // Submit -> Review -> Approve (independent actors)
+    await submitJournalEntry(actorA, draft.id);
+    await reviewJournalEntry(actorB, draft.id);
+    await approveJournalEntry(actorC, draft.id);
+
+    // Preparer CANNOT post their own approved journal
     await assert.rejects(() => postDraftJournalEntry(actorA, draft.id), /Separation of Duties/i);
 
-    // Lock period -> posting MUST be rejected
+    // Lock period -> independent poster MUST be rejected
     await updateAccountingPeriodStatus(actorA, openPeriodId, 'LOCKED', 'Integration lock test');
-    await assert.rejects(() => postDraftJournalEntry(actorB, draft.id), /LOCKED/i);
+    await assert.rejects(() => postDraftJournalEntry(actorD, draft.id), /LOCKED/i);
   });
 
   it('3. enforces concurrent transactional FOR UPDATE budget reservation preventing overcommitment', async () => {
@@ -216,8 +343,6 @@ describe('Phase 4 Enterprise ERP — Live Staging Cloud SQL Transactional Integr
     createdBudgetIds.push(bud.id);
     budgetLineId = bud.lines![0].id;
 
-    // Fire two concurrent reservations of 600,000 against a 1,000,000 budget line.
-    // PostgreSQL FOR UPDATE serialization guarantees EXACTLY ONE succeeds and ONE fails!
     const results = await Promise.allSettled([
       reserveBudgetTransactional(actorA, {
         budgetLineId,
@@ -235,8 +360,8 @@ describe('Phase 4 Enterprise ERP — Live Staging Cloud SQL Transactional Integr
 
     const fulfilled = results.filter((r) => r.status === 'fulfilled');
     const rejected = results.filter((r) => r.status === 'rejected');
-    assert.equal(fulfilled.length, 1, 'Exactly one concurrent 600k reservation should succeed on 1M line');
-    assert.equal(rejected.length, 1, 'The competing 600k reservation must be rejected by FOR UPDATE budget lock');
+    assert.equal(fulfilled.length, 1);
+    assert.equal(rejected.length, 1);
 
     const [persistedLine] = await db.select().from(budgetLines).where(eq(budgetLines.id, budgetLineId)).limit(1);
     assert.equal(Number(persistedLine.reservedBase), 600000);
@@ -254,7 +379,7 @@ describe('Phase 4 Enterprise ERP — Live Staging Cloud SQL Transactional Integr
     productId = prod.id;
 
     const wh = await createWarehouse(actorA, {
-      officeId: officeRow.id,
+      officeId: sandbox.office.id,
       code: `WH-${RUN_TAG}`,
       nameLo: `Test Warehouse ${RUN_TAG}`,
       nameEn: `Test Warehouse ${RUN_TAG}`,
@@ -262,7 +387,6 @@ describe('Phase 4 Enterprise ERP — Live Staging Cloud SQL Transactional Integr
     createdWarehouseIds.push(wh.id);
     warehouseId = wh.id;
 
-    // Receipt 10 TON @ 100,000
     const mv1 = await postStockMovementTransactional(actorA, {
       movementType: 'RECEIPT',
       productId,
@@ -274,7 +398,6 @@ describe('Phase 4 Enterprise ERP — Live Staging Cloud SQL Transactional Integr
     });
     assert.equal(Number(mv1.movement.balanceAfter), 10);
 
-    // Attempt to issue 15 TON -> MUST fail and roll back cleanly leaving 10 TON intact
     await assert.rejects(
       () =>
         postStockMovementTransactional(actorA, {
@@ -290,6 +413,5 @@ describe('Phase 4 Enterprise ERP — Live Staging Cloud SQL Transactional Integr
 
     const [bal] = await db.select().from(stockBalances).where(eq(stockBalances.productId, productId)).limit(1);
     assert.equal(Number(bal.onHandQuantity), 10);
-    assert.ok(auditLogs);
   });
 });

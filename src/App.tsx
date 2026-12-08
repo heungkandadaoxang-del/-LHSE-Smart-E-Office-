@@ -48,6 +48,7 @@ import { HrmLeaveOtPage } from './components/phase3/HrmLeaveOtPage';
 import { HrmPayrollPage } from './components/phase3/HrmPayrollPage';
 import { HrmTalentWelfarePage } from './components/phase3/HrmTalentWelfarePage';
 import { HrmReportsPage } from './components/phase3/HrmReportsPage';
+import { EmployeeDataAiHubPage } from './components/phase3/EmployeeDataAiHubPage';
 import { FinanceDashboardPage } from './components/phase4/FinanceDashboardPage';
 import { AccountingLedgerPage } from './components/phase4/AccountingLedgerPage';
 import { TreasuryBudgetPage } from './components/phase4/TreasuryBudgetPage';
@@ -118,6 +119,13 @@ function EnterpriseShell() {
   const [dashboardData, setDashboardData] = useState<DashboardPayload | null>(null);
   const [dataLoading, setDataLoading] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
+
+  useEffect(() => {
+    const onQuotaExceeded = () => setGmpQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
@@ -477,6 +485,22 @@ function EnterpriseShell() {
 
       {/* Main Workspace */}
       <div className="flex-1 min-w-0 flex flex-col">
+        {gmpQuotaExceeded && (
+          <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+            <span>
+              Google Maps Platform quota reached. If you are the app owner, visit{' '}
+              <a
+                href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline font-semibold text-amber-950 hover:text-amber-800"
+              >
+                maps developer site
+              </a>{' '}
+              for instructions to update your account.
+            </span>
+          </div>
+        )}
         {/* Isolated Demo Banner — strictly shown only in Demo Preview mode */}
         {mode === 'demo' && (
           <div className="bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-900 px-4 lg:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200">
@@ -609,6 +633,7 @@ function EnterpriseShell() {
           {activeRoute === 'dashboard' && (
             <DashboardPage
               lang={lang}
+              api={api}
               data={dashboardData}
               loading={dataLoading}
               error={dataError}
@@ -630,6 +655,17 @@ function EnterpriseShell() {
           )}
           {(activeRoute === 'employees' || activeRoute === 'hrm-transfers') && (
             <EmployeesPage
+              lang={lang}
+              initialTab="directory"
+              employees={employees}
+              offices={offices}
+              departments={departments}
+              api={api}
+              onRefresh={refreshWorkspaceData}
+            />
+          )}
+          {activeRoute === 'hrm-employee-import' && (
+            <EmployeeDataAiHubPage
               lang={lang}
               employees={employees}
               offices={offices}
@@ -679,6 +715,8 @@ function EnterpriseShell() {
               lang={lang}
               initialTab={activeRoute === 'hrm-overtime' ? 'overtime' : 'leave'}
               employees={employees}
+              offices={offices}
+              departments={departments}
               api={api}
             />
           )}

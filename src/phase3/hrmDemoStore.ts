@@ -5,8 +5,15 @@ import {
   AttendanceImportBatchRecord,
   AuditCheckpointRecord,
   BusinessTripRequestRecord,
+  EmployeeImportBatchDetail,
+  EmployeeImportBatchRecord,
+  EmployeeImportCommitResult,
+  EmployeeImportStagingRowRecord,
   EmployeePrivateProfileRecord,
   EmploymentContractRecord,
+  GpsAttendancePunchRecord,
+  GpsGeofenceZoneRecord,
+  GpsPunchSubmissionInput,
   HolidayCalendarRecord,
   HrmDashboardPayload,
   HrmReportCode,
@@ -36,6 +43,16 @@ import {
 import { demoStore } from '../phase1/demoStore';
 import { calculateEmployeePayslip, aggregatePayrollRunTotals, formatCentsToDecimal, parseDecimalToCents } from './payrollEngine';
 import { parseZktecoBatchText, normalizeAndDeduplicatePunches, toVientianeParts } from './attendanceEngine';
+import {
+  DEFAULT_GEOFENCE_RADIUS_METERS,
+  DEFAULT_MAX_GPS_ACCURACY_METERS,
+  evaluateGpsGeofencePunch,
+  formatDecimalToDms,
+  LHSE_HQ_DMS_LABEL,
+  LHSE_HQ_LAT,
+  LHSE_HQ_LNG,
+  mergeAttendanceSourceSummary,
+} from './gpsAttendanceEngine';
 import { calculateLeaveDays, detectLeaveOverlap, reconcileOvertimeWithAttendance } from './leaveAndOtEngine';
 
 /**
@@ -50,6 +67,27 @@ const TODAY = toVientianeParts(new Date()).date;
 function uid(prefix: string) {
   return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
 }
+
+let gpsZonesState: GpsGeofenceZoneRecord[] = [
+  {
+    id: 'gps-zone-vte-hq',
+    organizationId: ORG_ID,
+    officeId: '00000000-0000-4000-8000-000000000101',
+    zoneCode: 'GPS-VTE-HQ',
+    nameLo: 'ສຳນັກງານໃຫຍ່ ລັດວິສາຫະກິດ LHSE (ວຽງຈັນ)',
+    nameEn: 'LHSE Head Office (Vientiane HQ)',
+    dmsLabel: LHSE_HQ_DMS_LABEL,
+    latitude: LHSE_HQ_LAT,
+    longitude: LHSE_HQ_LNG,
+    radiusMeters: DEFAULT_GEOFENCE_RADIUS_METERS,
+    maxAccuracyMeters: DEFAULT_MAX_GPS_ACCURACY_METERS,
+    strictGeofence: true,
+    allowOutOfRangeWithReason: true,
+    status: 'ACTIVE',
+  },
+];
+
+let gpsPunchesState: GpsAttendancePunchRecord[] = [];
 
 let positionsState: PositionRecord[] = [
   {
@@ -542,6 +580,19 @@ export const hrmDemoStore = {
       signatureValid: true,
     };
     auditCheckpointsState = [cp, ...auditCheckpointsState];
+    demoStore.recordAuditEvent({
+      module: 'SECURITY',
+      action: 'AUDIT_CHECKPOINT_CREATED',
+      entityType: 'audit_integrity_checkpoints',
+      entityId: cp.id,
+      summaryLo: `ສ້າງຈຸດຢັ້ງຢືນ Audit Integrity Checkpoint (${logs.length} ລາຍການ)`,
+      summaryEn: `Captured signed audit integrity checkpoint (${logs.length} chained events)`,
+      metadataJson: {
+        backupVerificationRef: ref || 'N/A',
+        chainedCount: logs.length,
+        keyVersion: cp.keyVersion,
+      },
+    });
     return { checkpoint: cp, chainVerification: demoStore.verifyAuditChain() };
   },
 
@@ -644,6 +695,13 @@ export const hrmDemoStore = {
         emergencyContactRelation: 'Family',
         emergencyContactPhone: '020-5555-0000',
         educationSummary: 'Bachelor Degree',
+        tradeUnion: 'ສະມາຊິກກຳມະບານ (2021)',
+        youthUnion: 'ສະມາຊິກຊາວໜຸ່ມ (2019)',
+        ethnicity: 'ລາວລຸ່ມ',
+        partyReserve: '2022-04-01',
+        partyFull: '2023-04-01',
+        religion: 'ພຸດ',
+        womenUnion: employeeId === 'emp-demo-3' || employeeId === 'emp-demo-5' || employeeId === 'emp-demo-6' ? 'ສະມາຊິກແມ່ຍິງ (2020)' : '—',
       }
     );
   },
@@ -666,6 +724,13 @@ export const hrmDemoStore = {
       emergencyContactRelation: data.emergencyContactRelation ?? cur.emergencyContactRelation,
       emergencyContactPhone: data.emergencyContactPhone ?? cur.emergencyContactPhone,
       educationSummary: data.educationSummary ?? cur.educationSummary,
+      tradeUnion: data.tradeUnion ?? cur.tradeUnion,
+      youthUnion: data.youthUnion ?? cur.youthUnion,
+      ethnicity: data.ethnicity ?? cur.ethnicity,
+      partyReserve: data.partyReserve ?? cur.partyReserve,
+      partyFull: data.partyFull ?? cur.partyFull,
+      religion: data.religion ?? cur.religion,
+      womenUnion: data.womenUnion ?? cur.womenUnion,
     };
     privateProfilesState.set(employeeId, next);
     return next;
@@ -758,6 +823,142 @@ export const hrmDemoStore = {
   adjustDailyAttendance: (id: string, data: { adjustedState: AttendanceDailyRecord['attendanceState']; reason: string }) => {
     dailyAttendanceState = dailyAttendanceState.map((r) => (r.id === id ? { ...r, attendanceState: data.adjustedState, isAdjusted: true } : r));
     return { record: dailyAttendanceState.find((r) => r.id === id) };
+  },
+
+  listGpsZones: () => [...gpsZonesState],
+  updateGpsZone: (
+    zoneId: string,
+    data: Partial<Pick<GpsGeofenceZoneRecord, 'nameLo' | 'nameEn' | 'dmsLabel' | 'latitude' | 'longitude' | 'radiusMeters' | 'maxAccuracyMeters' | 'strictGeofence' | 'allowOutOfRangeWithReason'>>,
+  ) => {
+    let updated: GpsGeofenceZoneRecord | null = null;
+    gpsZonesState = gpsZonesState.map((z) => {
+      if (z.id !== zoneId) return z;
+      const nextLat = typeof data.latitude === 'number' ? data.latitude : z.latitude;
+      const nextLng = typeof data.longitude === 'number' ? data.longitude : z.longitude;
+      const nextDms =
+        data.dmsLabel?.trim() ||
+        (data.latitude !== undefined || data.longitude !== undefined ? formatDecimalToDms(nextLat, nextLng) : z.dmsLabel);
+      updated = {
+        ...z,
+        ...data,
+        latitude: nextLat,
+        longitude: nextLng,
+        dmsLabel: nextDms,
+      };
+      return updated;
+    });
+    if (!updated) throw new Error('GPS geofence zone not found');
+    return updated;
+  },
+  listGpsPunches: () => {
+    ensureDemoSeeded();
+    return [...gpsPunchesState];
+  },
+  recordGpsPunch: (data: GpsPunchSubmissionInput) => {
+    ensureDemoSeeded();
+    const emps = demoStore.listEmployees();
+    const emp = (data.employeeId ? emps.find((e) => e.id === data.employeeId) : undefined) ?? emps[0];
+    if (!emp) throw new Error('Employee record not found');
+    const zone =
+      (data.zoneId ? gpsZonesState.find((z) => z.id === data.zoneId) : undefined) ?? gpsZonesState[0];
+    if (!zone) throw new Error('No active GPS geofence zone configured');
+
+    const evaluation = evaluateGpsGeofencePunch({
+      latitude: data.latitude,
+      longitude: data.longitude,
+      accuracyMeters: data.accuracyMeters,
+      note: data.note,
+      zone,
+    });
+    if (!evaluation.allowed) {
+      throw new Error(evaluation.messageLo);
+    }
+
+    const nowIso = new Date().toISOString();
+    const workDate = toVientianeParts(nowIso).date;
+    const existingDaily = dailyAttendanceState.find((d) => d.employeeId === emp.id && d.workDate === workDate);
+    let dailyRecord: AttendanceDailyRecord;
+    if (existingDaily) {
+      const firstIn = existingDaily.firstCheckInAt ?? (data.punchType === 'CHECK_IN' ? nowIso : nowIso);
+      const lastOut = data.punchType === 'CHECK_OUT' ? nowIso : existingDaily.lastCheckOutAt;
+      let workedMinutes = existingDaily.workedMinutes;
+      if (firstIn && lastOut) {
+        const gross = Math.max(0, Math.round((Date.parse(lastOut) - Date.parse(firstIn)) / 60_000));
+        workedMinutes = gross > 240 ? gross - 60 : gross;
+      }
+      dailyRecord = {
+        ...existingDaily,
+        firstCheckInAt: firstIn,
+        lastCheckOutAt: lastOut,
+        workedMinutes,
+        attendanceState: lastOut ? 'PRESENT' : 'MISSING_CHECKOUT',
+        sourceSummary: mergeAttendanceSourceSummary(existingDaily.sourceSummary, 'GPS_LOCATION'),
+      };
+      dailyAttendanceState = dailyAttendanceState.map((d) => (d.id === existingDaily.id ? dailyRecord : d));
+    } else {
+      dailyRecord = {
+        id: uid('att-gps'),
+        officeId: emp.officeId,
+        departmentId: emp.departmentId,
+        employeeId: emp.id,
+        shiftId: 'shift-day',
+        workDate,
+        firstCheckInAt: data.punchType === 'CHECK_IN' ? nowIso : null,
+        lastCheckOutAt: data.punchType === 'CHECK_OUT' ? nowIso : null,
+        workedMinutes: 0,
+        lateMinutes: 0,
+        earlyLeaveMinutes: 0,
+        overtimeMinutes: 0,
+        attendanceState: data.punchType === 'CHECK_IN' ? 'MISSING_CHECKOUT' : 'PRESENT',
+        sourceSummary: 'GPS_LOCATION',
+        isAdjusted: false,
+        status: 'RECORDED',
+      };
+      dailyAttendanceState = [dailyRecord, ...dailyAttendanceState];
+    }
+
+    const punch: GpsAttendancePunchRecord = {
+      id: uid('gpsp'),
+      officeId: emp.officeId,
+      departmentId: emp.departmentId,
+      employeeId: emp.id,
+      zoneId: zone.id,
+      dailyRecordId: dailyRecord.id,
+      workDate,
+      punchType: data.punchType,
+      punchedAt: nowIso,
+      latitude: Number(data.latitude.toFixed(6)),
+      longitude: Number(data.longitude.toFixed(6)),
+      accuracyMeters: evaluation.accuracyMeters,
+      anchorLatitude: zone.latitude,
+      anchorLongitude: zone.longitude,
+      geofenceRadiusMeters: zone.radiusMeters,
+      distanceMeters: evaluation.distanceMeters,
+      geofenceStatus: evaluation.geofenceStatus === 'OUT_OF_RANGE' ? 'OUT_OF_RANGE' : 'IN_GEOFENCE',
+      note: (data.note ?? '').trim(),
+      status: 'RECORDED',
+      createdAt: nowIso,
+    };
+    gpsPunchesState = [punch, ...gpsPunchesState];
+    demoStore.recordAuditEvent({
+      module: 'HRM',
+      action: data.punchType === 'CHECK_IN' ? 'GPS_ATTENDANCE_CHECK_IN' : 'GPS_ATTENDANCE_CHECK_OUT',
+      entityType: 'gps_attendance_punches',
+      entityId: punch.id,
+      officeId: emp.officeId,
+      departmentId: emp.departmentId,
+      summaryLo: `${emp.fullNameLo} ລົງເວລາ${data.punchType === 'CHECK_IN' ? 'ເຂົ້າວຽກ' : 'ອອກວຽກ'}ດ້ວຍ GPS ທີ່ ${zone.nameLo} (${evaluation.distanceMeters} m · ${punch.geofenceStatus})`,
+      summaryEn: `${emp.fullNameEn} recorded GPS ${data.punchType} at ${zone.nameEn} (${evaluation.distanceMeters} m · ${punch.geofenceStatus})`,
+      metadataJson: {
+        employeeCode: emp.employeeCode,
+        zoneCode: zone.zoneCode,
+        latitude: punch.latitude,
+        longitude: punch.longitude,
+        distanceMeters: evaluation.distanceMeters,
+        geofenceStatus: punch.geofenceStatus,
+      },
+    });
+    return { punch, dailyRecord, evaluation };
   },
 
   listShifts: () => [...shiftsState],
@@ -1309,4 +1510,346 @@ export const hrmDemoStore = {
       })),
     };
   },
+
+  // Isolated Demo Mode state for Employee Import Center (strictly separate from Cloud SQL)
+  listEmployeeImportBatches(): EmployeeImportBatchRecord[] {
+    return demoEmployeeImportBatches.map((b) => ({ ...b.batch }));
+  },
+
+  async uploadEmployeeImportFile(file: File, expectedHeadcount = 103): Promise<EmployeeImportBatchDetail> {
+    const ext = file.name.toLowerCase();
+    const format: 'XLSX' | 'CSV' | 'JSON' = ext.endsWith('.json')
+      ? 'JSON'
+      : ext.endsWith('.csv')
+        ? 'CSV'
+        : 'XLSX';
+    const batchId = uid('demo-imp');
+    const nowIso = new Date().toISOString();
+    const depts = demoStore.listDepartments();
+    const offs = demoStore.listOffices();
+    const deptByCode = new Map(depts.map((d) => [d.code.toUpperCase(), d]));
+    const offByCode = new Map(offs.map((o) => [o.code.toUpperCase(), o]));
+    const resolveDemoDept = (raw: string) => {
+      const clean = raw.trim();
+      const compact = clean.toLowerCase().replace(/[\s\-–—_.,/()]+/g, '');
+      if (!compact || /ຄະນະອຳນວຍການ|ຄະນະອໍານວຍການ|boardofdirectors|^bod$/.test(compact)) return null;
+      const direct = deptByCode.get(clean.toUpperCase());
+      if (direct) return direct;
+      if (compact.includes('ບໍລິຫານບັນຊີ') || compact.includes('ບັນຊີການເງິນ') || compact === 'admfin') return deptByCode.get('ADM-FIN') ?? null;
+      if (compact.includes('ຂີ້ເທົ່າລອຍ') || compact === 'flyash') return deptByCode.get('FLY-ASH') ?? null;
+      if (compact.includes('ພະແນກພັດທະນາ') || compact === 'ພັດທະນາ' || compact === 'dev') return deptByCode.get('DEV') ?? null;
+      if (compact.includes('ທຸລະກິດແຜນການ') || compact === 'bizplan') return deptByCode.get('BIZ-PLAN') ?? null;
+      if (compact.includes('ກວດສອບພາຍໃນ') || compact === 'audit') return deptByCode.get('AUDIT') ?? null;
+      return null;
+    };
+    const isRestrictedHeader = (h: string) =>
+      /salary|bank|tax|sso|social security|medical|health|blood|biometric|ເງິນເດືອນ|ບັນຊີທະນາຄານ|ອາກອນ|ປະກັນສັງຄົມ|ສຸຂະພາບ|ລາຍນິ້ວມື/i.test(h);
+
+    const rows: EmployeeImportStagingRowRecord[] = [];
+    const restrictedBlocked: string[] = [];
+
+    if (format === 'CSV' || format === 'JSON') {
+      const text = await file.text();
+      if (format === 'JSON') {
+        const parsed = JSON.parse(text) as unknown;
+        const arr = Array.isArray(parsed)
+          ? parsed
+          : parsed && typeof parsed === 'object' && Array.isArray((parsed as { employees?: unknown[] }).employees)
+            ? (parsed as { employees: Record<string, unknown>[] }).employees
+            : [];
+        arr.forEach((item, idx) => {
+          const rec = item as Record<string, unknown>;
+          const code = String(rec.employeeCode ?? rec.code ?? '').trim().toUpperCase();
+          const nameLo = String(rec.fullNameLo ?? rec.nameLo ?? rec.name ?? '').trim();
+          const nameEn = String(rec.fullNameEn ?? rec.nameEn ?? nameLo).trim();
+          const email = String(rec.officialEmail ?? rec.email ?? '').trim().toLowerCase();
+          const rawDept = String(rec.department ?? rec.orgUnit ?? '').trim();
+          const deptObj = resolveDemoDept(rawDept);
+          const rawOff = String(rec.office ?? rec.officeLocation ?? '').trim();
+          const offObj = offByCode.get(rawOff.toUpperCase()) ?? null;
+          const issues: EmployeeImportStagingRowRecord['issues'] = [];
+          if (!code) issues.push({ code: 'MISSING_EMPLOYEE_CODE', severity: 'ERROR', field: 'employeeCode', messageLo: 'ຂາດລະຫັດພະນັກງານ', messageEn: 'Missing employee code' });
+          if (!email) issues.push({ code: 'MISSING_EMAIL', severity: 'ERROR', field: 'officialEmail', messageLo: 'ຂາດອີເມວທາງການ', messageEn: 'Missing official email' });
+          if (!deptObj) issues.push({ code: 'UNMAPPED_DEPARTMENT', severity: 'ERROR', field: 'mappedDepartmentCode', messageLo: 'ບໍ່ສາມາດຈັບຄູ່ພະແນກ', messageEn: 'Unmapped department' });
+          if (!offObj) issues.push({ code: 'MISSING_OFFICE', severity: 'ERROR', field: 'mappedOfficeCode', messageLo: 'ບໍ່ລະບຸຫ້ອງການ', messageEn: 'Missing office' });
+          const stripped = Object.keys(rec).filter((k) => isRestrictedHeader(k));
+          stripped.forEach((s) => { if (!restrictedBlocked.includes(s)) restrictedBlocked.push(s); });
+          rows.push({
+            id: uid('demo-row'),
+            batchId,
+            rowOrder: idx + 1,
+            worksheetName: 'JSON',
+            sourceRowNumber: idx + 1,
+            rowStatus: issues.length === 0 ? 'READY' : !deptObj || !offObj ? 'PENDING_HR_REVIEW' : 'INCOMPLETE',
+            employeeCode: code,
+            fullNameLo: nameLo,
+            fullNameEn: nameEn,
+            rawOrgUnit: rawDept,
+            isBoardOfDirectors: /ຄະນະອຳນວຍການ|board/i.test(rawDept),
+            mappedDepartmentId: deptObj?.id ?? null,
+            mappedDepartmentCode: deptObj?.code ?? '',
+            mappedOfficeId: offObj?.id ?? null,
+            mappedOfficeCode: offObj?.code ?? '',
+            positionLo: String(rec.positionLo ?? rec.position ?? '').trim(),
+            positionEn: String(rec.positionEn ?? rec.position ?? '').trim(),
+            officialEmail: email,
+            employmentType: 'FULL_TIME',
+            employmentStatus: 'ACTIVE',
+            hireDate: String(rec.hireDate ?? '').trim(),
+            reportingManagerName: '',
+            hasConfidentialData: Boolean(
+              rec.phone ||
+                rec.dateOfBirth ||
+                rec.tradeUnion ||
+                rec.youthUnion ||
+                rec.ethnicity ||
+                rec.partyReserve ||
+                rec.partyFull ||
+                rec.religion ||
+                rec.womenUnion ||
+                rec['ກຳມະບານ'] ||
+                rec['ຊາວໜຸ່ມ'] ||
+                rec['ຊົນເຜົ່າ'] ||
+                rec['ພັກສຳຮອງ'] ||
+                rec['ພັກສົມບູນ'] ||
+                rec['ສາສະໜາ'] ||
+                rec['ແມ່ຍິງ'],
+            ),
+            restrictedFieldsStripped: stripped,
+            issues,
+            matchedEmployeeId: null,
+            committedEmployeeId: null,
+            resolutionNotes: '',
+          });
+        });
+      } else {
+        const lines = text.split(/\r?\n/).filter((l) => l.trim());
+        const headers = (lines[0] || '').split(',').map((h) => h.trim().replace(/^"|"$/g, ''));
+        const restrictedCsvHeaders = headers.filter((h) => isRestrictedHeader(h));
+        restrictedCsvHeaders.forEach((h) => { if (!restrictedBlocked.includes(h)) restrictedBlocked.push(h); });
+        for (let i = 1; i < lines.length; i++) {
+          const vals = lines[i].split(',').map((v) => v.trim().replace(/^"|"$/g, ''));
+          const map = new Map(headers.map((h, idx) => [h.toLowerCase(), vals[idx] || '']));
+          const code = (map.get('employee code') || map.get('code') || '').toUpperCase();
+          const nameLo = map.get('full name (lao)') || map.get('name') || '';
+          const nameEn = map.get('full name (english)') || nameLo;
+          const email = (map.get('official email') || map.get('email') || '').toLowerCase();
+          const rawDept = map.get('department') || '';
+          const deptObj = resolveDemoDept(rawDept);
+          const rawOff = map.get('office location') || map.get('office') || '';
+          const offObj = offByCode.get(rawOff.toUpperCase()) ?? null;
+          const issues: EmployeeImportStagingRowRecord['issues'] = [];
+          if (!code) issues.push({ code: 'MISSING_EMPLOYEE_CODE', severity: 'ERROR', field: 'employeeCode', messageLo: 'ຂາດລະຫັດພະນັກງານ', messageEn: 'Missing employee code' });
+          if (!email) issues.push({ code: 'MISSING_EMAIL', severity: 'ERROR', field: 'officialEmail', messageLo: 'ຂາດອີເມວທາງການ', messageEn: 'Missing official email' });
+          if (!deptObj) issues.push({ code: 'UNMAPPED_DEPARTMENT', severity: 'ERROR', field: 'mappedDepartmentCode', messageLo: 'ບໍ່ສາມາດຈັບຄູ່ພະແນກ', messageEn: 'Unmapped department' });
+          if (!offObj) issues.push({ code: 'MISSING_OFFICE', severity: 'ERROR', field: 'mappedOfficeCode', messageLo: 'ບໍ່ລະບຸຫ້ອງການ', messageEn: 'Missing office' });
+          rows.push({
+            id: uid('demo-row'),
+            batchId,
+            rowOrder: i,
+            worksheetName: 'CSV',
+            sourceRowNumber: i + 1,
+            rowStatus: issues.length === 0 ? 'READY' : !deptObj || !offObj ? 'PENDING_HR_REVIEW' : 'INCOMPLETE',
+            employeeCode: code,
+            fullNameLo: nameLo,
+            fullNameEn: nameEn,
+            rawOrgUnit: rawDept,
+            isBoardOfDirectors: /ຄະນະອຳນວຍການ|board/i.test(rawDept),
+            mappedDepartmentId: deptObj?.id ?? null,
+            mappedDepartmentCode: deptObj?.code ?? '',
+            mappedOfficeId: offObj?.id ?? null,
+            mappedOfficeCode: offObj?.code ?? '',
+            positionLo: map.get('position (lao)') || map.get('position') || '',
+            positionEn: map.get('position (english)') || map.get('position') || '',
+            officialEmail: email,
+            employmentType: 'FULL_TIME',
+            employmentStatus: 'ACTIVE',
+            hireDate: map.get('hire date') || '',
+            reportingManagerName: '',
+            hasConfidentialData: Boolean(
+              map.get('phone') ||
+                map.get('date of birth') ||
+                map.get('ກຳມະບານ') ||
+                map.get('ຊາວໜຸ່ມ') ||
+                map.get('ຊົນເຜົ່າ') ||
+                map.get('ພັກສຳຮອງ') ||
+                map.get('ພັກສົມບູນ') ||
+                map.get('ສາສະໜາ') ||
+                map.get('ແມ່ຍິງ'),
+            ),
+            restrictedFieldsStripped: restrictedCsvHeaders,
+            issues,
+            matchedEmployeeId: null,
+            committedEmployeeId: null,
+            resolutionNotes: '',
+          });
+        }
+      }
+    } else {
+      throw new Error(
+        'Full server-side Excel (.xlsx) multi-worksheet parsing & KMS encryption requires Live Google Sign-In. In Demo Preview, upload a .csv or .json sample or inspect the Demo Staging Batch.',
+      );
+    }
+
+    const readyCount = rows.filter((r) => r.rowStatus === 'READY').length;
+    const pendingReviewCount = rows.filter((r) => r.rowStatus === 'PENDING_HR_REVIEW').length;
+    const incompleteCount = rows.filter((r) => r.rowStatus === 'INCOMPLETE').length;
+    const missingEmailCount = rows.filter((r) => !r.officialEmail).length;
+    const batch: EmployeeImportBatchRecord = {
+      id: batchId,
+      batchCode: `DEMO-IMP-${Math.floor(1000 + Math.random() * 9000)}`,
+      sourceFilename: file.name,
+      sourceFormat: format,
+      fileSha256: 'demo-preview-only',
+      expectedHeadcount,
+      worksheetCount: 1,
+      totalRawRows: rows.length + 1,
+      uniqueEmployeeCount: rows.length,
+      readyCount,
+      pendingReviewCount,
+      duplicateCount: 0,
+      incompleteCount,
+      missingEmailCount,
+      invalidEmailCount: 0,
+      conflictCount: 0,
+      committedCount: 0,
+      restrictedColumnsBlocked: restrictedBlocked,
+      reconciliationReport: {
+        expectedHeadcount,
+        worksheetCount: 1,
+        totalRawRows: rows.length + 1,
+        skippedNonEmployeeRows: 1,
+        actualUniqueEmployees: rows.length,
+        headcountDelta: rows.length - expectedHeadcount,
+        validReadyRecords: readyCount,
+        pendingHrReviewRecords: pendingReviewCount,
+        duplicateRecords: 0,
+        incompleteRecords: incompleteCount,
+        missingEmailRecords: missingEmailCount,
+        invalidEmailRecords: 0,
+        conflictRecords: 0,
+        missingMandatoryFieldRecords: rows.filter((r) => r.issues.length > 0).length,
+        boardOfDirectorsRecords: rows.filter((r) => r.isBoardOfDirectors).length,
+        restrictedColumnsBlocked: restrictedBlocked,
+        worksheets: [],
+        byDepartment: {},
+      },
+      status: 'STAGED',
+      committedAt: null,
+      createdAt: nowIso,
+    };
+
+    const detail: EmployeeImportBatchDetail = { batch, rows };
+    demoEmployeeImportBatches.unshift(detail);
+    return detail;
+  },
+
+  getEmployeeImportBatchDetail(batchId: string): EmployeeImportBatchDetail {
+    const found = demoEmployeeImportBatches.find((b) => b.batch.id === batchId);
+    if (!found) throw new Error('Demo import batch not found.');
+    return { batch: { ...found.batch }, rows: found.rows.map((r) => ({ ...r })) };
+  },
+
+  resolveEmployeeImportRow(
+    batchId: string,
+    rowId: string,
+    patch: {
+      employeeCode?: string;
+      fullNameLo?: string;
+      fullNameEn?: string;
+      officialEmail?: string;
+      mappedDepartmentId?: string | null;
+      mappedOfficeId?: string | null;
+      positionLo?: string;
+      positionEn?: string;
+      hireDate?: string;
+      resolutionNotes?: string;
+      action?: 'RESOLVE' | 'SKIP';
+    },
+  ): { batch: EmployeeImportBatchRecord; row: EmployeeImportStagingRowRecord } {
+    const found = demoEmployeeImportBatches.find((b) => b.batch.id === batchId);
+    if (!found) throw new Error('Demo import batch not found.');
+    const row = found.rows.find((r) => r.id === rowId);
+    if (!row) throw new Error('Demo staging row not found.');
+    const dept = patch.mappedDepartmentId
+      ? demoStore.listDepartments().find((d) => d.id === patch.mappedDepartmentId)
+      : demoStore.listDepartments().find((d) => d.id === row.mappedDepartmentId);
+    const off = patch.mappedOfficeId
+      ? demoStore.listOffices().find((o) => o.id === patch.mappedOfficeId)
+      : demoStore.listOffices().find((o) => o.id === row.mappedOfficeId);
+
+    if (patch.employeeCode !== undefined) row.employeeCode = patch.employeeCode.trim().toUpperCase();
+    if (patch.fullNameLo !== undefined) row.fullNameLo = patch.fullNameLo.trim();
+    if (patch.fullNameEn !== undefined) row.fullNameEn = patch.fullNameEn.trim();
+    if (patch.officialEmail !== undefined) row.officialEmail = patch.officialEmail.trim().toLowerCase();
+    if (patch.positionLo !== undefined) row.positionLo = patch.positionLo.trim();
+    if (patch.positionEn !== undefined) row.positionEn = patch.positionEn.trim();
+    if (patch.resolutionNotes !== undefined) row.resolutionNotes = patch.resolutionNotes.trim();
+    row.mappedDepartmentId = dept?.id ?? null;
+    row.mappedDepartmentCode = dept?.code ?? '';
+    row.mappedOfficeId = off?.id ?? null;
+    row.mappedOfficeCode = off?.code ?? '';
+
+    if (patch.action === 'SKIP') {
+      row.rowStatus = 'SKIPPED';
+      row.issues = [];
+    } else {
+      const issues: EmployeeImportStagingRowRecord['issues'] = [];
+      if (!row.employeeCode) issues.push({ code: 'MISSING_EMPLOYEE_CODE', severity: 'ERROR', field: 'employeeCode', messageLo: 'ຂາດລະຫັດພະນັກງານ', messageEn: 'Missing employee code' });
+      if (!row.officialEmail || !row.officialEmail.includes('@')) issues.push({ code: 'MISSING_EMAIL', severity: 'ERROR', field: 'officialEmail', messageLo: 'ຂາດອີເມວທາງການ', messageEn: 'Valid official email required' });
+      if (!row.mappedDepartmentId) issues.push({ code: 'UNMAPPED_DEPARTMENT', severity: 'ERROR', field: 'mappedDepartmentCode', messageLo: 'ກະລຸນາເລືອກພະແນກ', messageEn: 'Select department' });
+      if (!row.mappedOfficeId) issues.push({ code: 'MISSING_OFFICE', severity: 'ERROR', field: 'mappedOfficeCode', messageLo: 'ກະລຸນາເລືອກຫ້ອງການ', messageEn: 'Select office' });
+      row.issues = issues;
+      row.rowStatus = issues.length === 0 ? 'READY' : !row.mappedDepartmentId || !row.mappedOfficeId ? 'PENDING_HR_REVIEW' : 'INCOMPLETE';
+    }
+
+    found.batch.readyCount = found.rows.filter((r) => r.rowStatus === 'READY').length;
+    found.batch.pendingReviewCount = found.rows.filter((r) => r.rowStatus === 'PENDING_HR_REVIEW').length;
+    found.batch.incompleteCount = found.rows.filter((r) => r.rowStatus === 'INCOMPLETE').length;
+    found.batch.missingEmailCount = found.rows.filter((r) => !r.officialEmail && r.rowStatus !== 'DUPLICATE' && r.rowStatus !== 'SKIPPED').length;
+    return { batch: { ...found.batch }, row: { ...row } };
+  },
+
+  commitEmployeeImportBatch(batchId: string, rowIds?: string[]): EmployeeImportCommitResult {
+    const found = demoEmployeeImportBatches.find((b) => b.batch.id === batchId);
+    if (!found) throw new Error('Demo import batch not found.');
+    let createdCount = 0;
+    const targetRows = found.rows.filter(
+      (r) => r.rowStatus === 'READY' && (!rowIds || rowIds.length === 0 || rowIds.includes(r.id)),
+    );
+    for (const r of targetRows) {
+      if (!r.mappedDepartmentId || !r.mappedOfficeId) continue;
+      demoStore.createEmployee({
+        employeeCode: r.employeeCode,
+        fullNameLo: r.fullNameLo,
+        fullNameEn: r.fullNameEn || r.fullNameLo,
+        email: r.officialEmail,
+        phone: '',
+        officeId: r.mappedOfficeId,
+        departmentId: r.mappedDepartmentId,
+        positionLo: r.positionLo || 'ພະນັກງານ',
+        positionEn: r.positionEn || 'Staff',
+        employmentType: 'FULL_TIME',
+        reportingManagerId: null,
+        hireDate: r.hireDate || TODAY,
+      });
+      r.rowStatus = 'COMMITTED';
+      createdCount += 1;
+    }
+    found.batch.committedCount = found.rows.filter((r) => r.rowStatus === 'COMMITTED').length;
+    found.batch.readyCount = found.rows.filter((r) => r.rowStatus === 'READY').length;
+    found.batch.status = found.batch.readyCount === 0 && found.batch.pendingReviewCount === 0 ? 'COMMITTED' : 'PARTIALLY_COMMITTED';
+    found.batch.committedAt = new Date().toISOString();
+    return {
+      batch: { ...found.batch },
+      createdCount,
+      updatedCount: 0,
+      skippedCount: 0,
+      userAccountsActivated: 0,
+      adminRolesAssigned: 0,
+    };
+  },
 };
+
+const demoEmployeeImportBatches: EmployeeImportBatchDetail[] = [];
+

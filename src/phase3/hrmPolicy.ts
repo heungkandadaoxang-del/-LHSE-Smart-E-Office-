@@ -681,3 +681,90 @@ export function maskSensitiveString(value: string | null | undefined, visibleTai
   return `${'•'.repeat(Math.min(8, clean.length - visibleTail))}${clean.slice(-visibleTail)}`;
 }
 
+/**
+ * V4.1 Master Employee Import Center Authorization Policy (RBAC + SoD + Privacy Isolation).
+ * - Allowed READ: HR_MANAGER, HR_OFFICER, EXECUTIVE_MD, INTERNAL_AUDITOR (read-only).
+ * - Denied: SUPER_ADMIN (IT Admin cannot browse confidential HR staging data), DEPT_MANAGER, EMPLOYEE, Finance/Sales.
+ */
+export function canAccessEmployeeImportCenter(actor: HrmActorContext): HrmPolicyDecision {
+  if (actor.roleCode === 'SUPER_ADMIN') {
+    return {
+      allowed: false,
+      code: 'DENY_IT_ADMIN_PRIVATE_HR',
+      reason: 'IT Administrator is strictly blocked from accessing Employee Import Center confidential HR staging data.',
+    };
+  }
+  if (
+    actor.roleCode === 'EXECUTIVE_MD' ||
+    actor.roleCode === 'HR_MANAGER' ||
+    actor.roleCode === 'HR_OFFICER' ||
+    actor.roleCode === 'INTERNAL_AUDITOR'
+  ) {
+    return {
+      allowed: true,
+      code: 'ALLOW_EMPLOYEE_IMPORT_READ',
+      reason: 'Authorized HR/Executive/Internal Auditor read access to Employee Import Center.',
+    };
+  }
+  return {
+    allowed: false,
+    code: 'DENY_EMPLOYEE_IMPORT_SCOPE',
+    reason: `Role ${actor.roleCode} is not authorized to access the Employee Import Center.`,
+  };
+}
+
+/**
+ * Evaluates upload, staging, and HR review mutation privileges.
+ * Blocks INTERNAL_AUDITOR (SOD-03 read-only) and IT Admin (`SUPER_ADMIN`).
+ */
+export function canMutateEmployeeImport(actor: HrmActorContext): HrmPolicyDecision {
+  if (actor.roleCode === 'INTERNAL_AUDITOR') {
+    return {
+      allowed: false,
+      code: 'DENY_SOD_AUDITOR_READ_ONLY',
+      reason: 'Internal Auditor is read-only and cannot upload or modify employee import staging batches (SOD-03).',
+    };
+  }
+  if (actor.roleCode === 'SUPER_ADMIN') {
+    return {
+      allowed: false,
+      code: 'DENY_IT_ADMIN_PRIVATE_HR',
+      reason: 'IT Administrator cannot upload or modify HR employee master imports.',
+    };
+  }
+  if (actor.roleCode === 'EXECUTIVE_MD' || actor.roleCode === 'HR_MANAGER' || actor.roleCode === 'HR_OFFICER') {
+    return {
+      allowed: true,
+      code: 'ALLOW_EMPLOYEE_IMPORT_MUTATE',
+      reason: 'Authorized HR/Executive employee import staging operation.',
+    };
+  }
+  return {
+    allowed: false,
+    code: 'DENY_EMPLOYEE_IMPORT_SCOPE',
+    reason: `Role ${actor.roleCode} is not permitted to stage or edit employee imports.`,
+  };
+}
+
+/**
+ * Evaluates final commit into production `employees` master table.
+ * Enforces RBAC + Step-Up MFA + zero auto-activation of user login accounts.
+ */
+export function canCommitEmployeeImport(actor: HrmActorContext): HrmPolicyDecision {
+  const base = canMutateEmployeeImport(actor);
+  if (!base.allowed) return base;
+  if (!actor.mfaVerified || !actor.stepUpVerified) {
+    return {
+      allowed: false,
+      code: 'DENY_STEP_UP_MFA_REQUIRED',
+      reason: 'Session-bound Step-Up MFA verification is required to commit staged employees into master records.',
+    };
+  }
+  return {
+    allowed: true,
+    code: 'ALLOW_EMPLOYEE_IMPORT_COMMIT',
+    reason: 'Authorized HR/Executive commit with verified Step-Up MFA.',
+  };
+}
+
+

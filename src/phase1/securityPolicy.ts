@@ -827,11 +827,11 @@ export function buildProductionSecurityHeaders(options: {
     "base-uri 'self'",
     "object-src 'none'",
     `frame-ancestors ${frameAncestors}`,
-    "script-src 'self' 'unsafe-inline' https://apis.google.com https://accounts.google.com https://www.gstatic.com",
+    "script-src 'self' 'unsafe-inline' https://apis.google.com https://accounts.google.com https://www.gstatic.com https://maps.googleapis.com https://maps.gstatic.com",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' data: https://fonts.gstatic.com",
-    "img-src 'self' data: blob: https://*.googleusercontent.com https://www.gstatic.com",
-    "connect-src 'self' https://*.googleapis.com https://securetoken.googleapis.com https://identitytoolkit.googleapis.com https://accounts.google.com https://*.firebaseio.com",
+    "img-src 'self' data: blob: https://*.googleusercontent.com https://www.gstatic.com https://maps.googleapis.com https://maps.gstatic.com https://*.ggpht.com",
+    "connect-src 'self' https://*.googleapis.com https://maps.gstatic.com https://securetoken.googleapis.com https://identitytoolkit.googleapis.com https://accounts.google.com https://*.firebaseio.com",
     "frame-src 'self' https://accounts.google.com https://*.firebaseapp.com https://*.web.app",
     "form-action 'self'",
   ];
@@ -840,7 +840,7 @@ export function buildProductionSecurityHeaders(options: {
     'Content-Security-Policy': cspDirectives.join('; '),
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
-    'Permissions-Policy': 'geolocation=(), microphone=(), camera=(), payment=()',
+    'Permissions-Policy': 'geolocation=(self), microphone=(), camera=(), payment=()',
     'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
   };
 

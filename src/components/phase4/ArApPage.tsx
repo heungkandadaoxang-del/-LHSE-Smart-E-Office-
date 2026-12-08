@@ -140,6 +140,23 @@ export function ArApPage({ lang, initialTab = 'receivables', api }: ArApPageProp
     }
   };
 
+  const handleApproveApException = async (inv: SupplierInvoiceRecord) => {
+    await confirmWorkflowAction({
+      lang,
+      titleLo: `ອະນຸມັດຂໍ້ຍົກເວັ້ນ 3-Way Match ສຳລັບ ${inv.invoiceNumber}?`,
+      titleEn: `Approve AP Exception for ${inv.invoiceNumber}?`,
+      textLo: 'ຕ້ອງຢືນຢັນ Step-Up MFA, SoD (ຜູ້ອະນຸມັດຕ້ອງບໍ່ແມ່ນຜູ້ສ້າງ) ແລະ ລະບຸເຫດຜົນເພື່ອບັນທຶກ Audit.',
+      textEn: 'Requires Step-Up MFA, SoD (Approver ≠ Creator), and an audit reason.',
+      confirmLo: 'ອະນຸມັດຂໍ້ຍົກເວັ້ນ',
+      confirmEn: 'Approve Exception',
+      requireReason: true,
+      onConfirm: async (reason) => {
+        await api.approveSupplierInvoiceException(inv.id, reason ?? 'Finance exception approval');
+        await loadAll();
+      },
+    });
+  };
+
   const handleAllocateApPayment = async (inv: SupplierInvoiceRecord) => {
     await confirmWorkflowAction({
       lang,
@@ -302,12 +319,19 @@ export function ArApPage({ lang, initialTab = 'receivables', api }: ArApPageProp
                         <td className="px-4 py-2.5 text-right tabular-nums font-semibold">{Number(inv.outstandingBase).toLocaleString()}</td>
                         <td className="px-4 py-2.5"><StatusText status={inv.threeWayMatchStatus} /></td>
                         <td className="px-4 py-2.5"><StatusText status={inv.status} /></td>
-                        <td className="px-4 py-2.5 text-right">
-                          {Number(inv.outstandingBase) > 0 && inv.threeWayMatchStatus !== 'MISMATCH' && (
-                            <button type="button" onClick={() => handleAllocateApPayment(inv)} className="px-2 py-1 rounded bg-[#2879C5] text-white font-sans">
-                              {lang === 'lo' ? 'ຊຳລະ' : 'Pay'}
-                            </button>
-                          )}
+                        <td className="px-4 py-2.5 text-right space-x-1.5 whitespace-nowrap">
+                          {Number(inv.outstandingBase) > 0 &&
+                            (inv.threeWayMatchStatus === 'MISMATCH' || inv.threeWayMatchStatus === 'PENDING') && (
+                              <button type="button" onClick={() => handleApproveApException(inv)} className="px-2 py-1 rounded bg-amber-600 text-white font-sans">
+                                {lang === 'lo' ? 'ອະນຸມັດຂໍ້ຍົກເວັ້ນ' : 'Approve Exception'}
+                              </button>
+                            )}
+                          {Number(inv.outstandingBase) > 0 &&
+                            (inv.threeWayMatchStatus === 'MATCHED' || inv.threeWayMatchStatus === 'EXCEPTION_APPROVED') && (
+                              <button type="button" onClick={() => handleAllocateApPayment(inv)} className="px-2 py-1 rounded bg-[#2879C5] text-white font-sans">
+                                {lang === 'lo' ? 'ຊຳລະ' : 'Pay'}
+                              </button>
+                            )}
                         </td>
                       </tr>
                     ))

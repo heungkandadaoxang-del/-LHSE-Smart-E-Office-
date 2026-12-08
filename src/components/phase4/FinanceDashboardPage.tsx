@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownLeft,
@@ -16,8 +16,19 @@ import {
 import { Language } from '../../phase0/blueprintData';
 import { EnterpriseRoute } from '../../config/navigation';
 import { FinanceDashboardPayload } from '../../phase4/types';
+import {
+  buildDepartmentBudgetSeries,
+  buildMonthlyFinanceSeries,
+  buildTreasuryCompositionSegments,
+  formatCompactLak,
+} from '../../phase1/dashboardAnalytics';
 import { EnterpriseApi } from '../../services/apiClient';
 import { KpiCard, PageHeader, SectionCard } from '../ui/EnterprisePrimitives';
+import {
+  DepartmentBudgetBarChart,
+  MetricDonutChart,
+  MonthlyFinanceComboChart,
+} from '../ui/EnterpriseCharts';
 
 function fmtLak(value: string | number | undefined): string {
   const num = Number(value ?? 0);
@@ -50,29 +61,37 @@ export function FinanceDashboardPage({ lang, api, onNavigate }: FinanceDashboard
   }, [api]);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
-  const maxMonthly = Math.max(
-    1,
-    ...(data?.monthlyRevenueVsExpense ?? []).flatMap((m) => [Number(m.revenueBase), Number(m.expenseBase)]),
+  const monthlySeries = useMemo(
+    () => buildMonthlyFinanceSeries(data?.monthlyRevenueVsExpense),
+    [data?.monthlyRevenueVsExpense],
+  );
+  const budgetSeries = useMemo(
+    () => buildDepartmentBudgetSeries(data?.departmentSpendSummary),
+    [data?.departmentSpendSummary],
+  );
+  const treasurySegments = useMemo(
+    () => buildTreasuryCompositionSegments(data),
+    [data],
   );
 
   return (
     <div className="space-y-6">
       <PageHeader
         kicker={lang === 'lo' ? 'ກຸ່ມ 03 · ໄລຍະທີ 4 ENTERPRISE ERP (STAGING)' : 'GROUP 03 · PHASE 4 ENTERPRISE ERP (STAGING)'}
-        title={lang === 'lo' ? 'ລະບົບບັນຊີ ແລະ ການເງິນ LHSE' : 'LHSE Accounting & Finance Command Center'}
+        title={lang === 'lo' ? 'ແດຊບອດ & ກຣາຟບັນຊີ-ການເງິນ LHSE' : 'LHSE Accounting & Finance Command Center'}
         description={
           lang === 'lo'
-            ? 'ພາບລວມເງິນສົດ-ທະນາຄານ, ລູກໜີ້-ເຈົ້າໜີ້, ງົບປະມານ, ບັນຊີຄູ່ GL ແລະ ລາຍການລໍຖ້າອະນຸມັດ ຄິດໄລ່ຈາກຖານຂໍ້ມູນ PostgreSQL ໂດຍກົງ.'
-            : 'Real-time PostgreSQL double-entry ledger, treasury, AR/AP, budget commitments, and pending finance approvals across VTE-HQ & HSA-OFFICE.'
+            ? 'ພາບລວມເງິນສົດ-ທະນາຄານ, ລູກໜີ້-ເຈົ້າໜີ້, ກຣາຟລາຍຮັບ-ລາຍຈ່າຍ, ກຣາຟງົບປະມານ 5 ພະແນກ ແລະ ບັນຊີຄູ່ GL ຈາກຖານຂໍ້ມູນ PostgreSQL ໂດຍກົງ.'
+            : 'Real-time PostgreSQL double-entry ledger, treasury composition, monthly revenue vs expense combo chart, budget utilization, and pending finance approvals.'
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={load}
+              onClick={() => void load()}
               disabled={loading}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
             >
@@ -189,47 +208,45 @@ export function FinanceDashboardPage({ lang, api, onNavigate }: FinanceDashboard
         />
       </div>
 
-      {/* Charts & Breakdowns */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      {/* Interactive SVG Charts Row 1: Monthly Revenue vs Expense Combo + Treasury Donut */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         <SectionCard
-          title={lang === 'lo' ? 'ທ່າອ່ຽງລາຍຮັບ ທຽບ ລາຍຈ່າຍ ລາຍເດືອນ (Posted GL)' : 'Monthly Revenue vs Expense Trend (Posted GL)'}
+          className="lg:col-span-7"
+          title={lang === 'lo' ? 'ກຣາຟທ່າອ່ຽງລາຍຮັບ-ລາຍຈ່າຍ & ກຳໄລສຸດທິ (Posted GL)' : 'Monthly Revenue vs Expense & Net Trend'}
           subtitle={lang === 'lo' ? 'ບໍ່ມີຕົວເລກປອມ — ສະແດງສະເພາະຂໍ້ມູນທີ່ Post ໃນບັນຊີແຍກປະເພດ' : 'Zero fabricated numbers — reflects posted GL entries only'}
         >
-          {(data?.monthlyRevenueVsExpense ?? []).length === 0 ? (
-            <div className="py-10 text-center text-xs text-slate-500">
-              {lang === 'lo'
-                ? 'ຍັງບໍ່ມີລາຍການບັນຊີຄູ່ທີ່ Post ໃນສົກປີນີ້. ກະລຸນາຕັ້ງຜັງບັນຊີ (COA), ສົກປີ ແລະ ບັນທຶກ JV ທຳອິດ.'
-                : 'No posted revenue or expense journal entries yet. Configure COA, Fiscal Year, and post your first balanced journal entry.'}
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {data!.monthlyRevenueVsExpense.map((row) => {
-                const revPct = Math.min(100, Math.round((Number(row.revenueBase) / maxMonthly) * 100));
-                const expPct = Math.min(100, Math.round((Number(row.expenseBase) / maxMonthly) * 100));
-                return (
-                  <div key={row.month} className="space-y-1">
-                    <div className="flex items-center justify-between text-xs font-mono">
-                      <span className="font-semibold text-slate-700 dark:text-slate-300">{row.month}</span>
-                      <span className="tabular-nums text-slate-500">
-                        Rev {fmtLak(row.revenueBase)} · Exp {fmtLak(row.expenseBase)}
-                      </span>
-                    </div>
-                    <div className="space-y-1">
-                      <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                        <div className="h-full bg-[#16A34A] rounded-full" style={{ width: `${revPct}%` }} />
-                      </div>
-                      <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                        <div className="h-full bg-[#2879C5] rounded-full" style={{ width: `${expPct}%` }} />
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+          <MonthlyFinanceComboChart lang={lang} rows={monthlySeries} />
         </SectionCard>
 
         <SectionCard
+          className="lg:col-span-5"
+          title={lang === 'lo' ? 'ກຣາຟໂຄງສ້າງເງິນທຶນ & ງົບປະມານ (LAK)' : 'Treasury & Working Capital Composition'}
+          subtitle={lang === 'lo' ? 'ກົດແຕ່ລະໝວດເພື່ອກວດສອບສັດສ່ວນ' : 'Click any segment to inspect share'}
+        >
+          <MetricDonutChart
+            lang={lang}
+            segments={treasurySegments}
+            centerLabelLo="ຍອດລວມ"
+            centerLabelEn="Combined"
+            formatValue={(v) => `${formatCompactLak(v)} LAK`}
+            emptyLo="ຍັງບໍ່ມີຍອດເງິນສົດ ຫຼື ລາຍການບັນຊີ"
+            emptyEn="No treasury balances recorded yet."
+          />
+        </SectionCard>
+      </div>
+
+      {/* Interactive SVG Charts Row 2: Department Budget vs Actual Bar Chart + Office Summary */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        <SectionCard
+          className="lg:col-span-7"
+          title={lang === 'lo' ? 'ກຣາຟການໃຊ້ງົບປະມານ ທຽບ ແຜນ 5 ພະແນກ (LAK)' : 'Department Budget vs Actual Utilization'}
+          subtitle={lang === 'lo' ? 'ແຈ້ງເຕືອນສີແດງອັດຕະໂນມັດເມື່ອໃຊ້ຈ່າຍເກີນງົບປະມານ' : 'Highlights over-budget departments automatically'}
+        >
+          <DepartmentBudgetBarChart lang={lang} rows={budgetSeries} />
+        </SectionCard>
+
+        <SectionCard
+          className="lg:col-span-5"
           title={lang === 'lo' ? 'ສະຫຼຸບຕາມສຳນັກງານ (VTE-HQ & HSA-OFFICE)' : 'Office Treasury & Inventory Summary'}
           subtitle={lang === 'lo' ? 'ແຍກຕາມສຳນັກງານໃຫຍ່ວຽງຈັນ ແລະ ໜ້າງານຫົງສາ' : 'Split across Vientiane HQ & Hongsa Power Plant Site'}
         >
@@ -268,10 +285,10 @@ export function FinanceDashboardPage({ lang, api, onNavigate }: FinanceDashboard
         </SectionCard>
       </div>
 
-      {/* Department Spend & Upcoming Payables */}
+      {/* Department Spend Table & Upcoming Payables */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <SectionCard
-          title={lang === 'lo' ? 'ການໃຊ້ງົບປະມານຕາມ 5 ພະແນກ' : 'Department Budget vs Actual Spend'}
+          title={lang === 'lo' ? 'ຕາຕະລາງການໃຊ້ງົບປະມານຕາມ 5 ພະແນກ' : 'Department Budget vs Actual Spend Table'}
           noPadding
         >
           <div className="overflow-x-auto">
@@ -313,7 +330,7 @@ export function FinanceDashboardPage({ lang, api, onNavigate }: FinanceDashboard
             <button
               type="button"
               onClick={() => onNavigate('erp-payables')}
-              className="text-xs font-medium text-[#2879C5] hover:underline"
+              className="text-xs font-medium text-[#2879C5] hover:underline whitespace-nowrap"
             >
               {lang === 'lo' ? 'ເບິ່ງທັງໝົດ →' : 'View all →'}
             </button>

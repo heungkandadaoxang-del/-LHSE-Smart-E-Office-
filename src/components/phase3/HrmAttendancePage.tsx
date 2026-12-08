@@ -5,6 +5,7 @@ import {
   Edit3,
   Fingerprint,
   Link2,
+  MapPin,
   Plus,
   Upload,
   X,
@@ -16,6 +17,8 @@ import {
   AttendanceDeviceMappingRecord,
   AttendanceDeviceRecord,
   AttendanceImportBatchRecord,
+  GpsAttendancePunchRecord,
+  GpsGeofenceZoneRecord,
   HolidayCalendarRecord,
   ShiftAssignmentRecord,
   ShiftDefinitionRecord,
@@ -23,8 +26,9 @@ import {
 import { EnterpriseApi } from '../../services/apiClient';
 import { alertError, alertSuccess, confirmWorkflowAction } from '../../services/alertService';
 import { PageHeader, SectionCard, StatusText } from '../ui/EnterprisePrimitives';
+import { GpsAttendancePanel } from './GpsAttendancePanel';
 
-export type AttendanceSubTab = 'attendance' | 'shifts' | 'holidays';
+export type AttendanceSubTab = 'attendance' | 'gps' | 'shifts' | 'holidays';
 
 interface HrmAttendancePageProps {
   lang: Language;
@@ -62,6 +66,8 @@ export function HrmAttendancePage({
   const [shifts, setShifts] = useState<ShiftDefinitionRecord[]>([]);
   const [assignments, setAssignments] = useState<ShiftAssignmentRecord[]>([]);
   const [holidays, setHolidays] = useState<HolidayCalendarRecord[]>([]);
+  const [gpsZones, setGpsZones] = useState<GpsGeofenceZoneRecord[]>([]);
+  const [gpsPunches, setGpsPunches] = useState<GpsAttendancePunchRecord[]>([]);
   const [loading, setLoading] = useState(true);
 
   // Modals
@@ -114,7 +120,7 @@ export function HrmAttendancePage({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [dList, mList, bList, dailyList, shList, saList, holList] = await Promise.all([
+      const results = await Promise.allSettled([
         api.listAttendanceDevices(),
         api.listDeviceMappings(),
         api.listAttendanceBatches(),
@@ -122,16 +128,18 @@ export function HrmAttendancePage({
         api.listShifts(),
         api.listShiftAssignments(),
         api.listHolidays(),
+        api.listGpsZones(),
+        api.listGpsPunches(),
       ]);
-      setDevices(dList);
-      setMappings(mList);
-      setBatches(bList);
-      setDaily(dailyList);
-      setShifts(shList);
-      setAssignments(saList);
-      setHolidays(holList);
-    } catch {
-      // keep safe defaults
+      if (results[0].status === 'fulfilled') setDevices(results[0].value);
+      if (results[1].status === 'fulfilled') setMappings(results[1].value);
+      if (results[2].status === 'fulfilled') setBatches(results[2].value);
+      if (results[3].status === 'fulfilled') setDaily(results[3].value);
+      if (results[4].status === 'fulfilled') setShifts(results[4].value);
+      if (results[5].status === 'fulfilled') setAssignments(results[5].value);
+      if (results[6].status === 'fulfilled') setHolidays(results[6].value);
+      if (results[7].status === 'fulfilled') setGpsZones(results[7].value);
+      if (results[8].status === 'fulfilled') setGpsPunches(results[8].value);
     } finally {
       setLoading(false);
     }
@@ -283,11 +291,19 @@ export function HrmAttendancePage({
         title={lang === 'lo' ? 'ລະບົບການລົງເວລາ, ເຄື່ອງສະແກນ ZKTeco K50 & ຕາຕະລາງກະ' : 'Attendance, ZKTeco K50 Sync & Shift Schedules'}
         description={
           lang === 'lo'
-            ? 'ຮອງຮັບເວລາ Asia/Vientiane (UTC+07:00), ກະກາງຄືນ (Overnight Shift ຫົງສາ), ການນຳເຂົ້າ ZKTeco K50 ແບບປ້ອງກັນຂໍ້ມູນຊ້ຳ (Deterministic Dedup) ແລະ ການປັບປຸງເວລາແບບມີ Audit Trail.'
-            : 'Asia/Vientiane timezone attendance computation with overnight shift support, ZKTeco K50 local agent & CSV batch ingestion with deterministic deduplication, and audited manual adjustments.'
+            ? 'ຮອງຮັບເວລາ Asia/Vientiane (UTC+07:00), ລົງເວລາດ້ວຍ GPS Location (17°58\'02.29"N 102°36\'56.93"E), ກະກາງຄືນ (Overnight Shift ຫົງສາ), ການນຳເຂົ້າ ZKTeco K50 ແບບປ້ອງກັນຂໍ້ມູນຊ້ຳ ແລະ Audit Trail.'
+            : 'Asia/Vientiane attendance computation with GPS Location Geofencing (17°58\'02.29"N 102°36\'56.93"E), overnight shift support, ZKTeco K50 sync with deterministic deduplication, and audited manual adjustments.'
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab('gps')}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white whitespace-nowrap"
+            >
+              <MapPin className="w-3.5 h-3.5" />
+              <span>{lang === 'lo' ? 'ລົງເວລາດ້ວຍ GPS' : 'GPS Clock-In'}</span>
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -329,6 +345,7 @@ export function HrmAttendancePage({
           <div className="inline-flex flex-wrap items-center p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg">
             {(
               [
+                { id: 'gps', icon: MapPin, lo: `ລົງເວລາດ້ວຍ GPS (${gpsPunches.length})`, en: `GPS Check-In/Out (${gpsPunches.length})` },
                 { id: 'attendance', icon: Fingerprint, lo: `ລົງເວລາ & ZKTeco (${daily.length})`, en: `Attendance & ZKTeco (${daily.length})` },
                 { id: 'shifts', icon: Clock, lo: `ຕາຕະລາງກະ (${shifts.length})`, en: `Shifts (${shifts.length})` },
                 { id: 'holidays', icon: CalendarDays, lo: `ປະຕິທິນວັນພັກ (${holidays.length})`, en: `Holidays (${holidays.length})` },
@@ -354,6 +371,17 @@ export function HrmAttendancePage({
           </div>
         }
       />
+
+      {activeTab === 'gps' && (
+        <GpsAttendancePanel
+          lang={lang}
+          employees={employees}
+          zones={gpsZones}
+          punches={gpsPunches}
+          api={api}
+          onRefresh={load}
+        />
+      )}
 
       {activeTab === 'attendance' && (
         <div className="space-y-6">

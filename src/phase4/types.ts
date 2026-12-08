@@ -7,7 +7,7 @@ import { RoleCode } from '../phase0/policyEngine.ts';
 export type AccountType = 'ASSET' | 'LIABILITY' | 'EQUITY' | 'REVENUE' | 'EXPENSE';
 export type NormalBalance = 'DEBIT' | 'CREDIT';
 export type PeriodStatus = 'OPEN' | 'CLOSED' | 'LOCKED';
-export type JournalStatus = 'DRAFT' | 'PENDING_APPROVAL' | 'POSTED' | 'REVERSED' | 'CANCELLED';
+export type JournalStatus = 'DRAFT' | 'SUBMITTED' | 'REVIEWED' | 'APPROVED' | 'PENDING_APPROVAL' | 'POSTED' | 'REVERSED' | 'CANCELLED';
 export type JournalType =
   | 'MANUAL'
   | 'OPENING'

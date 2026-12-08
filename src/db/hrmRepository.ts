@@ -13,6 +13,8 @@ import {
   employeePrivateProfiles,
   employees,
   employmentContracts,
+  gpsAttendancePunches,
+  gpsGeofenceZones,
   holidayCalendars,
   leaveBalances,
   leavePolicies,
@@ -61,6 +63,16 @@ import {
   toVientianeParts,
   validateAttendanceAdjustmentInput,
 } from '../phase3/attendanceEngine.ts';
+import {
+  DEFAULT_GEOFENCE_RADIUS_METERS,
+  DEFAULT_MAX_GPS_ACCURACY_METERS,
+  evaluateGpsGeofencePunch,
+  formatDecimalToDms,
+  LHSE_HQ_DMS_LABEL,
+  LHSE_HQ_LAT,
+  LHSE_HQ_LNG,
+  mergeAttendanceSourceSummary,
+} from '../phase3/gpsAttendanceEngine.ts';
 import {
   computeLeaveBalanceFromLedger,
   reconcileOvertimeWithAttendance,
@@ -504,6 +516,13 @@ export async function getEmployeePrivateProfileForActor(employeeId: string, reve
     emergencyContactRelation: row.emergencyContactRelation,
     emergencyContactPhone: row.emergencyContactPhone,
     educationSummary: row.educationSummary,
+    tradeUnion: row.tradeUnion,
+    youthUnion: row.youthUnion,
+    ethnicity: row.ethnicity,
+    partyReserve: row.partyReserve,
+    partyFull: row.partyFull,
+    religion: row.religion,
+    womenUnion: row.womenUnion,
   };
 }
 
@@ -525,6 +544,13 @@ export async function upsertEmployeePrivateProfile(
     emergencyContactRelation?: string;
     emergencyContactPhone?: string;
     educationSummary?: string;
+    tradeUnion?: string;
+    youthUnion?: string;
+    ethnicity?: string;
+    partyReserve?: string;
+    partyFull?: string;
+    religion?: string;
+    womenUnion?: string;
   },
 ) {
   const [emp] = await db.select().from(employees).where(eq(employees.id, employeeId)).limit(1);
@@ -571,6 +597,13 @@ export async function upsertEmployeePrivateProfile(
         emergencyContactRelation: data.emergencyContactRelation ?? existing.emergencyContactRelation,
         emergencyContactPhone: data.emergencyContactPhone ?? existing.emergencyContactPhone,
         educationSummary: data.educationSummary ?? existing.educationSummary,
+        tradeUnion: data.tradeUnion ?? existing.tradeUnion,
+        youthUnion: data.youthUnion ?? existing.youthUnion,
+        ethnicity: data.ethnicity ?? existing.ethnicity,
+        partyReserve: data.partyReserve ?? existing.partyReserve,
+        partyFull: data.partyFull ?? existing.partyFull,
+        religion: data.religion ?? existing.religion,
+        womenUnion: data.womenUnion ?? existing.womenUnion,
         updatedBy: actor.id,
         updatedAt: new Date(),
         version: sql`${employeePrivateProfiles.version} + 1`,
@@ -597,6 +630,13 @@ export async function upsertEmployeePrivateProfile(
       emergencyContactRelation: data.emergencyContactRelation ?? '',
       emergencyContactPhone: data.emergencyContactPhone ?? '',
       educationSummary: data.educationSummary ?? '',
+      tradeUnion: data.tradeUnion ?? '',
+      youthUnion: data.youthUnion ?? '',
+      ethnicity: data.ethnicity ?? '',
+      partyReserve: data.partyReserve ?? '',
+      partyFull: data.partyFull ?? '',
+      religion: data.religion ?? '',
+      womenUnion: data.womenUnion ?? '',
       createdBy: actor.id,
       updatedBy: actor.id,
       status: 'ACTIVE',
@@ -1543,6 +1583,376 @@ export async function adjustDailyAttendance(
   });
 
   return { record: updated, adjustment: adj };
+}
+
+// --- GPS Location Attendance & Geofencing (17°58'02.29"N 102°36'56.93"E) ---
+
+function serializeGpsZone(row: typeof gpsGeofenceZones.$inferSelect) {
+  return {
+    id: row.id,
+    organizationId: row.organizationId,
+    officeId: row.officeId,
+    zoneCode: row.zoneCode,
+    nameLo: row.nameLo,
+    nameEn: row.nameEn,
+    dmsLabel: row.dmsLabel,
+    latitude: Number(row.latitude),
+    longitude: Number(row.longitude),
+    radiusMeters: row.radiusMeters,
+    maxAccuracyMeters: row.maxAccuracyMeters,
+    strictGeofence: row.strictGeofence,
+    allowOutOfRangeWithReason: row.allowOutOfRangeWithReason,
+    status: row.status,
+  };
+}
+
+function serializeGpsPunch(row: typeof gpsAttendancePunches.$inferSelect) {
+  return {
+    id: row.id,
+    officeId: row.officeId,
+    departmentId: row.departmentId,
+    employeeId: row.employeeId,
+    zoneId: row.zoneId,
+    dailyRecordId: row.dailyRecordId,
+    workDate: row.workDate,
+    punchType: row.punchType as 'CHECK_IN' | 'CHECK_OUT',
+    punchedAt: row.punchedAt.toISOString(),
+    latitude: Number(row.latitude),
+    longitude: Number(row.longitude),
+    accuracyMeters: row.accuracyMeters !== null ? Number(row.accuracyMeters) : null,
+    anchorLatitude: Number(row.anchorLatitude),
+    anchorLongitude: Number(row.anchorLongitude),
+    geofenceRadiusMeters: row.geofenceRadiusMeters,
+    distanceMeters: Number(row.distanceMeters),
+    geofenceStatus: row.geofenceStatus as 'IN_GEOFENCE' | 'OUT_OF_RANGE',
+    note: row.note,
+    status: row.status,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export async function ensureDefaultGpsGeofenceZones(organizationId: string) {
+  const existing = await db
+    .select()
+    .from(gpsGeofenceZones)
+    .where(and(eq(gpsGeofenceZones.organizationId, organizationId), eq(gpsGeofenceZones.zoneCode, 'GPS-VTE-HQ')))
+    .limit(1);
+
+  if (existing.length > 0) return;
+
+  const orgOffices = await db
+    .select()
+    .from(offices)
+    .where(eq(offices.organizationId, organizationId));
+  const hqOffice = orgOffices.find((o) => o.code === 'VTE-HQ') ?? orgOffices[0];
+  if (!hqOffice) return;
+
+  await db
+    .insert(gpsGeofenceZones)
+    .values({
+      organizationId,
+      officeId: hqOffice.id,
+      zoneCode: 'GPS-VTE-HQ',
+      nameLo: 'ສຳນັກງານໃຫຍ່ ລັດວິສາຫະກິດ LHSE (ວຽງຈັນ)',
+      nameEn: 'LHSE Head Office (Vientiane HQ)',
+      dmsLabel: LHSE_HQ_DMS_LABEL,
+      latitude: LHSE_HQ_LAT.toFixed(6),
+      longitude: LHSE_HQ_LNG.toFixed(6),
+      radiusMeters: DEFAULT_GEOFENCE_RADIUS_METERS,
+      maxAccuracyMeters: DEFAULT_MAX_GPS_ACCURACY_METERS,
+      strictGeofence: true,
+      allowOutOfRangeWithReason: true,
+      status: 'ACTIVE',
+    })
+    .onConflictDoNothing();
+}
+
+export async function listGpsGeofenceZones() {
+  const org = await getPrimaryOrganization();
+  await ensureDefaultGpsGeofenceZones(org.id);
+  const rows = await db
+    .select()
+    .from(gpsGeofenceZones)
+    .where(eq(gpsGeofenceZones.organizationId, org.id))
+    .orderBy(gpsGeofenceZones.zoneCode);
+  return rows.map(serializeGpsZone);
+}
+
+export async function updateGpsGeofenceZone(
+  actor: HrmActorContext,
+  zoneId: string,
+  data: {
+    nameLo?: string;
+    nameEn?: string;
+    latitude?: number;
+    longitude?: number;
+    dmsLabel?: string;
+    radiusMeters?: number;
+    maxAccuracyMeters?: number;
+    strictGeofence?: boolean;
+    allowOutOfRangeWithReason?: boolean;
+  },
+) {
+  const [existing] = await db
+    .select()
+    .from(gpsGeofenceZones)
+    .where(and(eq(gpsGeofenceZones.id, zoneId), eq(gpsGeofenceZones.organizationId, actor.organizationId)))
+    .limit(1);
+  if (!existing) {
+    throw Object.assign(new Error('GPS geofence zone not found'), { code: 'NOT_FOUND' });
+  }
+
+  const nextLat = typeof data.latitude === 'number' ? data.latitude : Number(existing.latitude);
+  const nextLng = typeof data.longitude === 'number' ? data.longitude : Number(existing.longitude);
+  const nextDms = data.dmsLabel?.trim() || (data.latitude !== undefined || data.longitude !== undefined ? formatDecimalToDms(nextLat, nextLng) : existing.dmsLabel);
+
+  const [updated] = await db
+    .update(gpsGeofenceZones)
+    .set({
+      nameLo: data.nameLo ?? existing.nameLo,
+      nameEn: data.nameEn ?? existing.nameEn,
+      latitude: nextLat.toFixed(6),
+      longitude: nextLng.toFixed(6),
+      dmsLabel: nextDms,
+      radiusMeters: data.radiusMeters ?? existing.radiusMeters,
+      maxAccuracyMeters: data.maxAccuracyMeters ?? existing.maxAccuracyMeters,
+      strictGeofence: data.strictGeofence ?? existing.strictGeofence,
+      allowOutOfRangeWithReason: data.allowOutOfRangeWithReason ?? existing.allowOutOfRangeWithReason,
+      updatedBy: actor.id,
+      updatedAt: new Date(),
+      version: sql`${gpsGeofenceZones.version} + 1`,
+    })
+    .where(eq(gpsGeofenceZones.id, existing.id))
+    .returning();
+
+  await writeAuditLog({
+    organizationId: actor.organizationId,
+    officeId: updated.officeId,
+    actorUserId: actor.id,
+    actorEmail: actor.email,
+    actorRole: actor.roleCode,
+    module: 'HRM_ATTENDANCE',
+    action: 'GPS_GEOFENCE_ZONE_UPDATE',
+    entityType: 'gps_geofence_zones',
+    entityId: updated.id,
+    summaryLo: `ອັບເດດຂອບເຂດ GPS ${updated.zoneCode}: ${updated.dmsLabel} (ລັດສະໝີ ${updated.radiusMeters}m)`,
+    summaryEn: `Updated GPS geofence zone ${updated.zoneCode}: ${updated.dmsLabel} (radius ${updated.radiusMeters}m)`,
+  });
+
+  return serializeGpsZone(updated);
+}
+
+export async function listGpsAttendancePunches(
+  actor: HrmActorContext,
+  filters?: { workDate?: string; employeeId?: string },
+) {
+  const org = await getPrimaryOrganization();
+  const rows = await db
+    .select()
+    .from(gpsAttendancePunches)
+    .where(eq(gpsAttendancePunches.organizationId, org.id))
+    .orderBy(desc(gpsAttendancePunches.punchedAt))
+    .limit(200);
+
+  return rows
+    .filter((r) => {
+      if (!canReadHrmOperationalRecord(actor, r).allowed) return false;
+      if (filters?.workDate && r.workDate !== filters.workDate) return false;
+      if (filters?.employeeId && r.employeeId !== filters.employeeId) return false;
+      return true;
+    })
+    .map(serializeGpsPunch);
+}
+
+export async function recordGpsAttendancePunch(
+  actor: HrmActorContext,
+  input: {
+    employeeId?: string;
+    zoneId?: string;
+    punchType: 'CHECK_IN' | 'CHECK_OUT';
+    latitude: number;
+    longitude: number;
+    accuracyMeters?: number | null;
+    note?: string;
+  },
+  reqMeta?: { userAgent?: string; ipAddress?: string },
+) {
+  if (actor.roleCode === 'INTERNAL_AUDITOR') {
+    throw Object.assign(new Error('Blocked by SOD-03: Internal Auditor cannot submit attendance punches.'), {
+      code: 'DENY_SOD_AUDITOR_READ_ONLY',
+      statusCode: 403,
+    });
+  }
+  if (actor.roleCode === 'SUPER_ADMIN') {
+    throw Object.assign(new Error('Blocked by SOD-02: Super Admin cannot submit operational attendance punches.'), {
+      code: 'DENY_SOD_SUPER_ADMIN_ISOLATION',
+      statusCode: 403,
+    });
+  }
+
+  const org = await getPrimaryOrganization();
+  await ensureDefaultGpsGeofenceZones(org.id);
+
+  const canPunchForOthers =
+    actor.roleCode === 'EXECUTIVE_MD' || actor.roleCode === 'HR_MANAGER' || actor.roleCode === 'HR_OFFICER';
+  const targetEmployeeId = input.employeeId && canPunchForOthers ? input.employeeId : actor.linkedEmployeeId;
+
+  if (!targetEmployeeId) {
+    throw Object.assign(
+      new Error('No employee profile is linked to your account. Contact HR to link your employee record.'),
+      { code: 'VALIDATION_ERROR' },
+    );
+  }
+
+  const [emp] = await db
+    .select()
+    .from(employees)
+    .where(and(eq(employees.id, targetEmployeeId), eq(employees.organizationId, org.id)))
+    .limit(1);
+  if (!emp) {
+    throw Object.assign(new Error('Employee record not found'), { code: 'NOT_FOUND' });
+  }
+
+  const zones = await db
+    .select()
+    .from(gpsGeofenceZones)
+    .where(and(eq(gpsGeofenceZones.organizationId, org.id), eq(gpsGeofenceZones.status, 'ACTIVE')));
+  const zone =
+    (input.zoneId ? zones.find((z) => z.id === input.zoneId) : undefined) ??
+    zones.find((z) => z.zoneCode === 'GPS-VTE-HQ') ??
+    zones[0];
+
+  if (!zone) {
+    throw Object.assign(new Error('No active GPS geofence zone configured'), { code: 'NOT_FOUND' });
+  }
+
+  const evaluation = evaluateGpsGeofencePunch({
+    latitude: input.latitude,
+    longitude: input.longitude,
+    accuracyMeters: input.accuracyMeters,
+    note: input.note,
+    zone: {
+      latitude: Number(zone.latitude),
+      longitude: Number(zone.longitude),
+      radiusMeters: zone.radiusMeters,
+      maxAccuracyMeters: zone.maxAccuracyMeters,
+      strictGeofence: zone.strictGeofence,
+      allowOutOfRangeWithReason: zone.allowOutOfRangeWithReason,
+    },
+  });
+
+  if (!evaluation.allowed) {
+    throw Object.assign(new Error(evaluation.messageLo), {
+      code: 'VALIDATION_ERROR',
+      details: evaluation,
+    });
+  }
+
+  const punchedAt = new Date();
+  const vt = toVientianeParts(punchedAt);
+  await assertDateNotInLockedPayrollPeriod(org.id, vt.date);
+
+  const sourceEventUid = `GPS::${emp.employeeCode}::${Math.floor(punchedAt.getTime() / 1000)}::${input.punchType}::${crypto.randomBytes(3).toString('hex')}`;
+  const [rawEvent] = await db
+    .insert(attendanceRawEvents)
+    .values({
+      organizationId: org.id,
+      officeId: emp.officeId,
+      departmentId: emp.departmentId,
+      deviceId: null,
+      batchId: null,
+      employeeId: emp.id,
+      deviceUserPin: emp.employeeCode,
+      sourceEventUid,
+      punchTimestamp: punchedAt,
+      punchType: input.punchType,
+      verifyMethod: 'GPS_LOCATION',
+      rawPayloadJson: {
+        source: 'GPS_LOCATION',
+        zoneCode: zone.zoneCode,
+        dmsLabel: zone.dmsLabel,
+        latitude: input.latitude,
+        longitude: input.longitude,
+        accuracyMeters: evaluation.accuracyMeters,
+        distanceMeters: evaluation.distanceMeters,
+        geofenceStatus: evaluation.geofenceStatus,
+      },
+      createdBy: actor.id,
+      updatedBy: actor.id,
+      status: 'RECORDED',
+    })
+    .returning();
+
+  const [existingDaily] = await db
+    .select()
+    .from(attendanceDailyRecords)
+    .where(and(eq(attendanceDailyRecords.employeeId, emp.id), eq(attendanceDailyRecords.workDate, vt.date)))
+    .limit(1);
+
+  const mergedSource = mergeAttendanceSourceSummary(existingDaily?.sourceSummary, 'GPS_LOCATION');
+  const dailyRecord = await recalculateDailyRecordForEmployeeDate(
+    org.id,
+    emp.id,
+    vt.date,
+    actor.id,
+    mergedSource,
+  );
+
+  const [punch] = await db
+    .insert(gpsAttendancePunches)
+    .values({
+      organizationId: org.id,
+      officeId: emp.officeId,
+      departmentId: emp.departmentId,
+      employeeId: emp.id,
+      zoneId: zone.id,
+      dailyRecordId: dailyRecord?.id ?? null,
+      rawEventId: rawEvent.id,
+      workDate: vt.date,
+      punchType: input.punchType,
+      punchedAt,
+      latitude: input.latitude.toFixed(6),
+      longitude: input.longitude.toFixed(6),
+      accuracyMeters: evaluation.accuracyMeters !== null ? evaluation.accuracyMeters.toFixed(1) : null,
+      anchorLatitude: zone.latitude,
+      anchorLongitude: zone.longitude,
+      geofenceRadiusMeters: zone.radiusMeters,
+      distanceMeters: evaluation.distanceMeters.toFixed(1),
+      geofenceStatus: evaluation.geofenceStatus === 'OUT_OF_RANGE' ? 'OUT_OF_RANGE' : 'IN_GEOFENCE',
+      note: (input.note ?? '').trim(),
+      deviceUserAgent: (reqMeta?.userAgent ?? '').slice(0, 240),
+      ipAddress: (reqMeta?.ipAddress ?? '').slice(0, 64),
+      createdBy: actor.id,
+      status: 'RECORDED',
+    })
+    .returning();
+
+  await writeAuditLog({
+    organizationId: org.id,
+    officeId: emp.officeId,
+    departmentId: emp.departmentId,
+    actorUserId: actor.id,
+    actorEmail: actor.email,
+    actorRole: actor.roleCode,
+    module: 'HRM_ATTENDANCE',
+    action: 'GPS_ATTENDANCE_PUNCH',
+    entityType: 'gps_attendance_punches',
+    entityId: punch.id,
+    summaryLo: `ລົງເວລາ GPS (${input.punchType}) ລະຫັດ ${emp.employeeCode} ໄລຍະ ${evaluation.distanceMeters}m [${evaluation.geofenceStatus}]`,
+    summaryEn: `GPS ${input.punchType} recorded for ${emp.employeeCode} (${evaluation.distanceMeters}m from ${zone.zoneCode}, ${evaluation.geofenceStatus})`,
+    metadataJson: {
+      zoneCode: zone.zoneCode,
+      distanceMeters: evaluation.distanceMeters,
+      geofenceStatus: evaluation.geofenceStatus,
+      workDate: vt.date,
+    },
+  });
+
+  return {
+    punch: serializeGpsPunch(punch),
+    dailyRecord,
+    evaluation,
+  };
 }
 
 // ============================================================================

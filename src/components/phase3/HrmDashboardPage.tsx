@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Building2,
@@ -14,9 +14,20 @@ import {
 } from 'lucide-react';
 import { Language } from '../../phase0/blueprintData';
 import { HrmDashboardPayload } from '../../phase3/types';
+import {
+  buildAttendanceDonutSegments,
+  buildPayrollBreakdownSegments,
+  buildPendingHrmRequestBars,
+  formatCompactLak,
+} from '../../phase1/dashboardAnalytics';
 import { EnterpriseRoute } from '../../config/navigation';
 import { EnterpriseApi } from '../../services/apiClient';
 import { KpiCard, PageHeader, SectionCard, StatusText } from '../ui/EnterprisePrimitives';
+import {
+  CategoryColumnChart,
+  DepartmentHeadcountChart,
+  MetricDonutChart,
+} from '../ui/EnterpriseCharts';
 
 interface HrmDashboardPageProps {
   lang: Language;
@@ -49,7 +60,7 @@ export function HrmDashboardPage({ lang, api, onNavigate }: HrmDashboardPageProp
   }, [api]);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
   const totalPendingRequests = data
@@ -60,29 +71,53 @@ export function HrmDashboardPage({ lang, api, onNavigate }: HrmDashboardPageProp
     : 0;
 
   const canViewPayrollSummary =
-    data &&
-    data.viewerRole !== 'SUPER_ADMIN' &&
-    data.viewerRole !== 'EMPLOYEE';
+    data && data.viewerRole !== 'SUPER_ADMIN' && data.viewerRole !== 'EMPLOYEE';
+
+  const deptChartRows = useMemo(
+    () =>
+      (data?.departmentHeadcount ?? []).map((dept) => ({
+        departmentId: dept.departmentId,
+        code: dept.code,
+        nameLo: dept.nameLo,
+        nameEn: dept.nameEn,
+        headcountTarget: Math.max(dept.target || 0, 1),
+        activeCount: dept.active,
+        utilizationPercent: dept.target > 0 ? Math.round((dept.active / dept.target) * 100) : 0,
+      })),
+    [data?.departmentHeadcount],
+  );
+
+  const attendanceSegments = useMemo(
+    () => buildAttendanceDonutSegments(data?.attendanceToday),
+    [data?.attendanceToday],
+  );
+
+  const pendingBars = useMemo(() => buildPendingHrmRequestBars(data), [data]);
+
+  const payrollSegments = useMemo(
+    () => buildPayrollBreakdownSegments(data?.latestPayrollRun),
+    [data?.latestPayrollRun],
+  );
 
   return (
     <div className="space-y-6">
       <PageHeader
         kicker={
           lang === 'lo'
-            ? 'ກຸ່ມ 02 · ພາບລວມຊັບພະຍາກອນມະນຸດ, ການລົງເວລາ & ເງິນເດືອນ (Phase 3)'
-            : 'GROUP 02 · PHASE 3 HRM, ATTENDANCE, ZKTECO K50 & PAYROLL'
+            ? 'ກຸ່ມ 02 · ພາບລວມຊັບພະຍາກອນມະນຸດ, ການລົງເວລາ & ເງິນເດືອນ'
+            : 'GROUP 02 · HRM, ATTENDANCE, ZKTECO K50 & PAYROLL ANALYTICS'
         }
-        title={lang === 'lo' ? 'ສູນບໍລິຫານຊັບພະຍາກອນມະນຸດ LHSE' : 'LHSE Human Resources Command Center'}
+        title={lang === 'lo' ? 'ສູນບໍລິຫານ ແລະ ກຣາຟຊັບພະຍາກອນມະນຸດ LHSE' : 'LHSE Human Resources Command Center'}
         description={
           lang === 'lo'
-            ? 'ຕິດຕາມກຳລັງພົນຕົວຈິງທຽບແຜນ 103 ຄົນ across 5 ພະແນກ ແລະ 2 ຫ້ອງການ (VTE-HQ & HSA-OFFICE), ການລົງເວລາ ZKTeco K50, ຄຳຂໍລາພັກ/OT ແລະ ສະຖານະງວດເງິນເດືອນ.'
-            : 'Live role-scoped workforce metrics against the 103-employee plan across 5 departments and 2 offices (VTE-HQ & HSA-OFFICE), ZKTeco K50 attendance, leave/OT queues, and payroll status.'
+            ? 'ຕິດຕາມກຳລັງພົນຕົວຈິງທຽບແຜນ 103 ຄົນ ໃນ 5 ພະແນກ ແລະ 2 ຫ້ອງການ (VTE-HQ & HSA-OFFICE), ກຣາຟການລົງເວລາ ZKTeco K50, ຄຳຂໍລາພັກ/OT ແລະ ໂຄງສ້າງງວດເງິນເດືອນ.'
+            : 'Live role-scoped workforce analytics against the 103-employee plan across 5 departments and 2 offices, ZKTeco K50 attendance breakdown, leave/OT queues, and payroll composition.'
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={load}
+              onClick={() => void load()}
               disabled={loading}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
             >
@@ -165,44 +200,63 @@ export function HrmDashboardPage({ lang, api, onNavigate }: HrmDashboardPageProp
         />
       </div>
 
-      {/* Department & Office Headcount Distribution */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      {/* Interactive SVG Charts Row 1: Department Headcount Chart + Today's Attendance Donut */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         <SectionCard
-          title={lang === 'lo' ? 'ການກະຈາຍກຳລັງພົນຕາມ 5 ພະແນກ' : 'Headcount by 5 Departments'}
-          subtitle={lang === 'lo' ? 'ຂໍ້ມູນຈາກຖານຂໍ້ມູນຕົວຈິງ (ບໍ່ສ້າງໂຕເລກປອມ)' : 'Live count from database records'}
-          className="lg:col-span-2"
+          title={lang === 'lo' ? 'ກຣາຟກຳລັງພົນຕົວຈິງ ທຽບ ແຜນ 5 ພະແນກ' : 'Headcount vs Plan by 5 Departments'}
+          subtitle={lang === 'lo' ? 'ຂໍ້ມູນຈາກຖານຂໍ້ມູນຕົວຈິງ — ກົດແທ່ງກຣາຟເພື່ອເປີດຜັງອົງກອນ' : 'Live count from database — click a column to open Org Chart'}
+          className="lg:col-span-7"
         >
           {loading ? (
-            <div className="text-xs text-slate-500 py-4">{lang === 'lo' ? 'ກຳລັງໂຫຼດ...' : 'Loading...'}</div>
+            <div className="text-xs text-slate-500 py-8 text-center">{lang === 'lo' ? 'ກຳລັງໂຫຼດກຣາຟ...' : 'Loading chart...'}</div>
           ) : (
-            <div className="space-y-3">
-              {(data?.departmentHeadcount ?? []).map((dept) => {
-                const denom = Math.max(dept.target || 1, dept.active || 1, 10);
-                const pct = Math.min(100, Math.round((dept.active / denom) * 100));
-                return (
-                  <div key={dept.departmentId} className="space-y-1">
-                    <div className="flex items-center justify-between text-xs gap-2">
-                      <span className="font-medium text-slate-800 dark:text-slate-200 truncate">
-                        <span className="font-mono text-[#2879C5] dark:text-sky-400 mr-1.5">{dept.code}</span>
-                        {lang === 'lo' ? dept.nameLo : dept.nameEn}
-                      </span>
-                      <span className="font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-300 shrink-0">
-                        {dept.active} {dept.target > 0 ? `/ ${dept.target}` : ''}
-                      </span>
-                    </div>
-                    <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                      <div className="h-full bg-[#12365B] dark:bg-sky-500 transition-all" style={{ width: `${pct}%` }} />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <DepartmentHeadcountChart
+              lang={lang}
+              rows={deptChartRows}
+              onSelectDepartment={() => onNavigate('hrm-org-chart')}
+            />
           )}
+        </SectionCard>
+
+        <SectionCard
+          title={lang === 'lo' ? 'ກຣາຟການລົງເວລາປະຈຳວັນ (ZKTeco)' : "Today's Attendance Breakdown"}
+          subtitle={data?.attendanceToday.date ? `${lang === 'lo' ? 'ວັນທີ' : 'Date'} ${data.attendanceToday.date}` : undefined}
+          className="lg:col-span-5"
+        >
+          <MetricDonutChart
+            lang={lang}
+            segments={attendanceSegments}
+            centerLabelLo="ລວມມື້ນີ້"
+            centerLabelEn="Today Total"
+            emptyLo="ຍັງບໍ່ມີບັນທຶກການລົງເວລາມື້ນີ້"
+            emptyEn="No attendance records for today."
+          />
+        </SectionCard>
+      </div>
+
+      {/* Interactive SVG Charts Row 2: Pending HRM Requests Bar Chart + Office Breakdown */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        <SectionCard
+          title={lang === 'lo' ? 'ກຣາຟຄຳຂໍ HRM ທີ່ລໍຖ້າອະນຸມັດຕາມປະເພດ' : 'Pending HRM Requests by Category'}
+          subtitle={lang === 'lo' ? 'ກົດແຕ່ລະແທ່ງກຣາຟເພື່ອເປີດໜ້າອະນຸມັດ' : 'Click any bar to open the approval queue'}
+          className="lg:col-span-7"
+        >
+          <CategoryColumnChart
+            lang={lang}
+            items={pendingBars}
+            onSelectCategory={(id) => {
+              if (id === 'LEAVE') onNavigate('hrm-leave');
+              else if (id === 'OVERTIME') onNavigate('hrm-overtime');
+              else if (id === 'WELFARE') onNavigate('hrm-welfare');
+              else onNavigate('hrm-business-trips');
+            }}
+          />
         </SectionCard>
 
         <SectionCard
           title={lang === 'lo' ? 'ກຳລັງພົນຕາມ 2 ຫ້ອງການ' : 'Headcount by Office'}
           subtitle="VTE-HQ & HSA-OFFICE"
+          className="lg:col-span-5"
         >
           <div className="space-y-3">
             {(data?.officeHeadcount ?? []).map((office) => (
@@ -265,54 +319,69 @@ export function HrmDashboardPage({ lang, api, onNavigate }: HrmDashboardPageProp
         </SectionCard>
       </div>
 
-      {/* Latest Payroll Run Summary (strictly hidden for SUPER_ADMIN / EMPLOYEE) */}
+      {/* Latest Payroll Run Summary + Payroll Composition Donut (strictly hidden for SUPER_ADMIN / EMPLOYEE) */}
       {canViewPayrollSummary ? (
         <SectionCard
-          title={lang === 'lo' ? 'ສະຫຼຸບງວດເງິນເດືອນລ່າສຸດ (Payroll Engine)' : 'Latest Payroll Run Summary'}
+          title={lang === 'lo' ? 'ສະຫຼຸບ & ກຣາຟງວດເງິນເດືອນລ່າສຸດ (Payroll Engine)' : 'Latest Payroll Run Summary & Breakdown'}
           action={
             <button
               type="button"
               onClick={() => onNavigate('hrm-payroll')}
-              className="text-xs font-medium text-[#2879C5] dark:text-sky-400 hover:underline"
+              className="text-xs font-medium text-[#2879C5] dark:text-sky-400 hover:underline whitespace-nowrap"
             >
               {lang === 'lo' ? 'ເປີດລະບົບຄິດໄລ່ເງິນເດືອນ →' : 'Open Payroll Engine →'}
             </button>
           }
         >
           {data?.latestPayrollRun ? (
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-4 text-xs">
-              <div>
-                <div className="text-slate-500">{lang === 'lo' ? 'ລະຫັດງວດ' : 'Run Code'}</div>
-                <div className="font-mono font-semibold text-slate-900 dark:text-white mt-0.5">
-                  {data.latestPayrollRun.runCode}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+              <div className="lg:col-span-6 grid grid-cols-2 sm:grid-cols-3 gap-4 text-xs">
+                <div>
+                  <div className="text-slate-500">{lang === 'lo' ? 'ລະຫັດງວດ' : 'Run Code'}</div>
+                  <div className="font-mono font-semibold text-slate-900 dark:text-white mt-0.5">
+                    {data.latestPayrollRun.runCode}
+                  </div>
+                  <div className="mt-1">
+                    <StatusText status={data.latestPayrollRun.status} />
+                  </div>
                 </div>
-                <div className="mt-1">
-                  <StatusText status={data.latestPayrollRun.status} />
+                <div>
+                  <div className="text-slate-500">{lang === 'lo' ? 'ພະນັກງານ' : 'Employees'}</div>
+                  <div className="font-mono tabular-nums text-base font-bold text-slate-900 dark:text-white mt-0.5">
+                    {data.latestPayrollRun.employeeCount}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-slate-500">{lang === 'lo' ? 'ລວມ Gross Pay' : 'Total Gross'}</div>
+                  <div className="font-mono tabular-nums font-semibold text-slate-900 dark:text-white mt-0.5">
+                    {formatLak(data.latestPayrollRun.totalGrossLak)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-slate-500">{lang === 'lo' ? 'ອາກອນ + ປະກັນສັງຄົມ' : 'Tax + SSO (Emp)'}</div>
+                  <div className="font-mono tabular-nums font-semibold text-amber-700 dark:text-amber-400 mt-0.5">
+                    {formatLak(
+                      Number(data.latestPayrollRun.totalTaxLak) +
+                        Number(data.latestPayrollRun.totalSsoEmployeeLak),
+                    )}
+                  </div>
+                </div>
+                <div className="sm:col-span-2">
+                  <div className="text-slate-500">{lang === 'lo' ? 'ລວມ Net Pay' : 'Total Net Pay'}</div>
+                  <div className="font-mono tabular-nums text-base font-bold text-[#16A34A] dark:text-emerald-400 mt-0.5">
+                    {formatLak(data.latestPayrollRun.totalNetLak)}
+                  </div>
                 </div>
               </div>
-              <div>
-                <div className="text-slate-500">{lang === 'lo' ? 'ພະນັກງານ' : 'Employees'}</div>
-                <div className="font-mono tabular-nums text-base font-bold text-slate-900 dark:text-white mt-0.5">
-                  {data.latestPayrollRun.employeeCount}
-                </div>
-              </div>
-              <div>
-                <div className="text-slate-500">{lang === 'lo' ? 'ລວມ Gross Pay' : 'Total Gross'}</div>
-                <div className="font-mono tabular-nums font-semibold text-slate-900 dark:text-white mt-0.5">
-                  {formatLak(data.latestPayrollRun.totalGrossLak)}
-                </div>
-              </div>
-              <div>
-                <div className="text-slate-500">{lang === 'lo' ? 'ອາກອນ + ປະກັນສັງຄົມ' : 'Tax + SSO (Emp)'}</div>
-                <div className="font-mono tabular-nums font-semibold text-amber-700 dark:text-amber-400 mt-0.5">
-                  {formatLak(Number(data.latestPayrollRun.totalTaxLak) + Number(data.latestPayrollRun.totalSsoEmployeeLak))}
-                </div>
-              </div>
-              <div>
-                <div className="text-slate-500">{lang === 'lo' ? 'ລວມ Net Pay' : 'Total Net Pay'}</div>
-                <div className="font-mono tabular-nums text-base font-bold text-[#16A34A] dark:text-emerald-400 mt-0.5">
-                  {formatLak(data.latestPayrollRun.totalNetLak)}
-                </div>
+
+              <div className="lg:col-span-6">
+                <MetricDonutChart
+                  lang={lang}
+                  segments={payrollSegments}
+                  centerLabelLo="Gross Pay"
+                  centerLabelEn="Gross Pay"
+                  formatValue={(v) => `${formatCompactLak(v)} LAK`}
+                />
               </div>
             </div>
           ) : (

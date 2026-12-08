@@ -186,27 +186,92 @@ class ErpDemoStore {
   }
 
   getFinanceDashboard(): FinanceDashboardPayload {
+    const accountTypeById = new Map(this.accounts.map((a) => [a.id, a.accountType]));
+    const cashAndBankTotal = this.banks.reduce((sum, b) => sum + Number(b.currentBalance || 0), 0);
+    const arOutstanding = this.customerInvoices.reduce((sum, inv) => sum + Number(inv.outstandingBase || 0), 0);
+    const apOutstanding = this.supplierInvoices.reduce((sum, inv) => sum + Number(inv.outstandingBase || 0), 0);
+
+    let revenueYtd = 0;
+    let expenseYtd = 0;
+    const monthlyMap = new Map<string, { revenue: number; expense: number }>();
+
+    for (const je of this.journals) {
+      if (je.status !== 'POSTED') continue;
+      const monthKey = (je.entryDate || '').slice(0, 7) || '2026-11';
+      const bucket = monthlyMap.get(monthKey) ?? { revenue: 0, expense: 0 };
+      for (const line of je.lines ?? []) {
+        const type = accountTypeById.get(line.accountId);
+        const debit = Number(line.debitBase || 0);
+        const credit = Number(line.creditBase || 0);
+        if (type === 'REVENUE') {
+          const netRev = credit - debit;
+          revenueYtd += netRev;
+          bucket.revenue += netRev;
+        } else if (type === 'EXPENSE') {
+          const netExp = debit - credit;
+          expenseYtd += netExp;
+          bucket.expense += netExp;
+        }
+      }
+      monthlyMap.set(monthKey, bucket);
+    }
+
+    const budgetAllocated = this.budgets.reduce((sum, b) => sum + Number(b.totalBudgetBase || 0), 0);
+    const budgetReserved = this.budgets.reduce(
+      (sum, b) => sum + (b.lines ?? []).reduce((s, l) => s + Number(l.reservedBase || 0), 0),
+      0,
+    );
+    const budgetCommitted = this.budgets.reduce(
+      (sum, b) => sum + (b.lines ?? []).reduce((s, l) => s + Number(l.committedBase || 0), 0),
+      0,
+    );
+    const budgetActual = this.budgets.reduce(
+      (sum, b) => sum + (b.lines ?? []).reduce((s, l) => s + Number(l.actualBase || 0), 0),
+      0,
+    );
+    const budgetRemaining = Math.max(0, budgetAllocated - budgetReserved - budgetCommitted - budgetActual);
+
+    const monthlyRevenueVsExpense = [...monthlyMap.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([month, v]) => ({
+        month,
+        revenueBase: v.revenue.toFixed(2),
+        expenseBase: v.expense.toFixed(2),
+      }));
+
+    const departmentSpendSummary = this.budgets.map((b) => {
+      const actual = (b.lines ?? []).reduce((s, l) => s + Number(l.actualBase || 0), 0);
+      return {
+        departmentId: b.departmentId ?? b.id,
+        code: b.budgetCode,
+        nameLo: b.nameLo,
+        nameEn: b.nameEn,
+        budgetBase: Number(b.totalBudgetBase || 0).toFixed(2),
+        actualBase: actual.toFixed(2),
+      };
+    });
+
     return {
       generatedAt: new Date().toISOString(),
       currencyCode: 'LAK',
-      cashAndBankTotalBase: '0.00',
-      arOutstandingBase: '0.00',
-      apOutstandingBase: '0.00',
-      revenueYtdBase: '0.00',
-      expenseYtdBase: '0.00',
-      netResultYtdBase: '0.00',
-      budgetAllocatedBase: '0.00',
-      budgetReservedBase: '0.00',
-      budgetCommittedBase: '0.00',
-      budgetActualBase: '0.00',
-      budgetRemainingBase: '0.00',
+      cashAndBankTotalBase: cashAndBankTotal.toFixed(2),
+      arOutstandingBase: arOutstanding.toFixed(2),
+      apOutstandingBase: apOutstanding.toFixed(2),
+      revenueYtdBase: revenueYtd.toFixed(2),
+      expenseYtdBase: expenseYtd.toFixed(2),
+      netResultYtdBase: (revenueYtd - expenseYtd).toFixed(2),
+      budgetAllocatedBase: budgetAllocated.toFixed(2),
+      budgetReservedBase: budgetReserved.toFixed(2),
+      budgetCommittedBase: budgetCommitted.toFixed(2),
+      budgetActualBase: budgetActual.toFixed(2),
+      budgetRemainingBase: budgetRemaining.toFixed(2),
       pendingPaymentRequestsCount: this.paymentRequests.filter((r) => r.status === 'PENDING_APPROVAL').length,
       pendingPurchaseRequestsCount: this.purchaseRequests.filter((r) => r.status === 'SUBMITTED').length,
       pendingJournalsCount: this.journals.filter((j) => j.status === 'DRAFT').length,
       unpostedPayrollRunsCount: 0,
       lowStockItemsCount: this.stockBalances.filter((s) => s.belowReorderPoint).length,
-      monthlyRevenueVsExpense: [],
-      departmentSpendSummary: [],
+      monthlyRevenueVsExpense,
+      departmentSpendSummary,
       officeSummary: [],
       upcomingPayables: [],
       viewerRole: 'FINANCE_OFFICER',

@@ -1,5 +1,5 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react';
-import { ArrowLeftRight, History, Plus, Search, Trash2, X } from 'lucide-react';
+import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeftRight, Camera, FileSpreadsheet, History, Plus, Search, Trash2, Upload, UserRound, Users, X } from 'lucide-react';
 import { Language } from '../../phase0/blueprintData';
 import {
   DepartmentRecord,
@@ -9,9 +9,62 @@ import {
 } from '../../phase1/types';
 import { EnterpriseApi } from '../../services/apiClient';
 import { alertError, alertSuccess, confirmDelete } from '../../services/alertService';
+import { computeNextEmployeeCode } from '../../phase1/employeeCodeGenerator';
+import {
+  ALLOWED_EMPLOYEE_PHOTO_MIME_TYPES,
+  computeCenterCropRect,
+  EMPLOYEE_PHOTO_MAX_UPLOAD_BYTES,
+  EMPLOYEE_PHOTO_TARGET_HEIGHT,
+  EMPLOYEE_PHOTO_TARGET_WIDTH,
+  validateEmployeePhotoDataUrl,
+} from '../../phase1/employeePhoto';
+import { EmployeeImportCenter } from '../phase3/EmployeeImportCenter';
+
+async function cropImageFileTo3x4DataUrl(file: File): Promise<string> {
+  if (!ALLOWED_EMPLOYEE_PHOTO_MIME_TYPES.includes(file.type as (typeof ALLOWED_EMPLOYEE_PHOTO_MIME_TYPES)[number])) {
+    throw new Error('ຮອງຮັບສະເພາະໄຟລ໌ຮູບ JPG, PNG ຫຼື WebP ເທົ່ານັ້ນ (JPG, PNG, or WebP only).');
+  }
+  if (file.size > EMPLOYEE_PHOTO_MAX_UPLOAD_BYTES) {
+    throw new Error('ຂະໜາດໄຟລ໌ຮູບຕ້ອງບໍ່ເກີນ 10 MB.');
+  }
+
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => (typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Failed to read image file.')));
+    reader.onerror = () => reject(new Error('Failed to read image file.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('ບໍ່ສາມາດອ່ານໄຟລ໌ຮູບພາບໄດ້ (Invalid image file).'));
+    el.src = rawDataUrl;
+  });
+
+  const rect = computeCenterCropRect(img.naturalWidth || img.width, img.naturalHeight || img.height);
+  const canvas = document.createElement('canvas');
+  canvas.width = EMPLOYEE_PHOTO_TARGET_WIDTH;
+  canvas.height = EMPLOYEE_PHOTO_TARGET_HEIGHT;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Browser canvas unavailable.');
+  }
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, rect.sx, rect.sy, rect.sw, rect.sh, 0, 0, canvas.width, canvas.height);
+
+  const encoded = canvas.toDataURL('image/jpeg', 0.88);
+  const check = validateEmployeePhotoDataUrl(encoded);
+  if (!check.valid || !check.normalized) {
+    throw new Error(check.error || 'Invalid processed 3x4 photo.');
+  }
+  return check.normalized;
+}
 
 interface EmployeesPageProps {
   lang: Language;
+  initialTab?: 'directory' | 'import';
   employees: EmployeeRecord[];
   offices: OfficeRecord[];
   departments: DepartmentRecord[];
@@ -21,12 +74,14 @@ interface EmployeesPageProps {
 
 export function EmployeesPage({
   lang,
+  initialTab = 'directory',
   employees,
   offices,
   departments,
   api,
   onRefresh,
 }: EmployeesPageProps) {
+  const [viewTab, setViewTab] = useState<'directory' | 'import'>(initialTab);
   const [search, setSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState('ALL');
   const [officeFilter, setOfficeFilter] = useState('ALL');
@@ -39,7 +94,9 @@ export function EmployeesPage({
   const [submitting, setSubmitting] = useState(false);
 
   // Create Form
+  const [autoEmpCodeMode, setAutoEmpCodeMode] = useState(true);
   const [empCode, setEmpCode] = useState('');
+  const [loadingNextCode, setLoadingNextCode] = useState(false);
   const [fullNameLo, setFullNameLo] = useState('');
   const [fullNameEn, setFullNameEn] = useState('');
   const [email, setEmail] = useState('');
@@ -50,6 +107,11 @@ export function EmployeesPage({
   const [positionEn, setPositionEn] = useState('');
   const [hireDate, setHireDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [reportingManagerId, setReportingManagerId] = useState('');
+  const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
+  const [processingPhoto, setProcessingPhoto] = useState(false);
+  const [updatingProfilePhoto, setUpdatingProfilePhoto] = useState(false);
+  const createPhotoInputRef = useRef<HTMLInputElement | null>(null);
+  const profilePhotoInputRef = useRef<HTMLInputElement | null>(null);
 
   // Transfer Form
   const [tOfficeId, setTOfficeId] = useState('');
@@ -81,6 +143,10 @@ export function EmployeesPage({
   }, [employees, search, deptFilter, officeFilter]);
 
   const selectedEmployee = employees.find((e) => e.id === selectedEmpId) ?? null;
+
+  useEffect(() => {
+    setViewTab(initialTab);
+  }, [initialTab]);
 
   useEffect(() => {
     if (!selectedEmpId) {
@@ -117,12 +183,70 @@ export function EmployeesPage({
     setShowTransferModal(true);
   };
 
+  const openCreateModal = () => {
+    const localPreview = computeNextEmployeeCode(employees.map((e) => e.employeeCode));
+    setAutoEmpCodeMode(true);
+    setEmpCode(localPreview);
+    setPhotoDataUrl(null);
+    setOfficeId(offices[0]?.id ?? '');
+    setDepartmentId(departments[0]?.id ?? '');
+    setShowCreateModal(true);
+    setLoadingNextCode(true);
+    api
+      .getNextEmployeeCode()
+      .then((serverNextCode) => {
+        if (serverNextCode) setEmpCode(serverNextCode);
+      })
+      .catch(() => {
+        // Keep local preview if endpoint is temporarily unavailable
+      })
+      .finally(() => {
+        setLoadingNextCode(false);
+      });
+  };
+
+  const handleCreatePhotoSelected = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setProcessingPhoto(true);
+    try {
+      const processed = await cropImageFileTo3x4DataUrl(file);
+      setPhotoDataUrl(processed);
+    } catch (err) {
+      await alertError(err instanceof Error ? err.message : 'Unable to process 3x4 photo', lang);
+    } finally {
+      setProcessingPhoto(false);
+    }
+  };
+
+  const handleProfilePhotoUpdate = async (emp: EmployeeRecord, e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUpdatingProfilePhoto(true);
+    try {
+      const processed = await cropImageFileTo3x4DataUrl(file);
+      await api.updateEmployeePhoto(emp.id, processed);
+      await onRefresh();
+      await alertSuccess(
+        `ອັບເດດຮູບ 3×4 cm ຂອງ ${emp.employeeCode} ສຳເລັດ`,
+        `Updated 3x4 cm photo for ${emp.employeeCode}`,
+        lang,
+      );
+    } catch (err) {
+      await alertError(err instanceof Error ? err.message : 'Unable to update employee photo', lang);
+    } finally {
+      setUpdatingProfilePhoto(false);
+    }
+  };
+
   const handleCreateEmployee = async (e: FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     try {
       const created = await api.createEmployee({
-        employeeCode: empCode.trim(),
+        employeeCode: autoEmpCodeMode ? '' : empCode.trim().toUpperCase(),
         fullNameLo: fullNameLo.trim(),
         fullNameEn: fullNameEn.trim(),
         email: email.trim(),
@@ -134,9 +258,12 @@ export function EmployeesPage({
         employmentType: 'FULL_TIME',
         reportingManagerId: reportingManagerId || null,
         hireDate,
+        photoDataUrl,
       });
       setShowCreateModal(false);
+      setAutoEmpCodeMode(true);
       setEmpCode('');
+      setPhotoDataUrl(null);
       setFullNameLo('');
       setFullNameEn('');
       setEmail('');
@@ -145,7 +272,11 @@ export function EmployeesPage({
       setPositionEn('');
       await onRefresh();
       setSelectedEmpId(created.id);
-      await alertSuccess('ເພີ່ມພະນັກງານໃໝ່ສຳເລັດ', 'Employee record created', lang);
+      await alertSuccess(
+        `ເພີ່ມພະນັກງານໃໝ່ ${created.employeeCode} ສຳເລັດ`,
+        `Employee record ${created.employeeCode} created`,
+        lang,
+      );
     } catch (err) {
       await alertError(err instanceof Error ? err.message : 'Failed to create employee', lang);
     } finally {
@@ -193,7 +324,7 @@ export function EmployeesPage({
 
   return (
     <div className="space-y-6">
-      {/* Header & Filters */}
+      {/* Header, Sub-Navigation & Directory Filters */}
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
@@ -202,76 +333,133 @@ export function EmployeesPage({
             </h1>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
               {lang === 'lo'
-                ? 'ຮອງຮັບການຍ້າຍຫ້ອງການ, ປ່ຽນພະແນກ, ປ່ຽນຕຳແໜ່ງ ແລະ ຜູ້ບັງຄັບບັນຊາ ພ້ອມເກັບປະຫວັດຍ້ອນຫຼັງຄົບຖ້ວນ.'
-                : 'Supports office transfers, department reassignments, position updates, and manager changes while preserving historical records.'}
+                ? 'ຮອງຮັບການຍ້າຍຫ້ອງການ, ປ່ຽນພະແນກ, ປ່ຽນຕຳແໜ່ງ, ຜູ້ບັງຄັບບັນຊາ ແລະ ສູນນຳເຂົ້າຂໍ້ມູນພະນັກງານ Excel/JSON ແບບມີ Staging.'
+                : 'Supports office transfers, department reassignments, position updates, and governed Excel/JSON master employee imports.'}
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setOfficeId(offices[0]?.id ?? '');
-              setDepartmentId(departments[0]?.id ?? '');
-              setShowCreateModal(true);
-            }}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg bg-[#12365B] hover:bg-[#0f3165] text-white whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{lang === 'lo' ? 'ເພີ່ມພະນັກງານໃໝ່' : 'Add Employee'}</span>
-          </button>
-        </div>
-
-        <div className="mt-5 grid grid-cols-1 md:grid-cols-3 gap-3">
-          <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={lang === 'lo' ? 'ຄົ້ນຫາລະຫັດ, ຊື່ ຫຼື ຕຳແໜ່ງ...' : 'Search code, name, or position...'}
-              className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
-            />
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setViewTab(viewTab === 'import' ? 'directory' : 'import')}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-[#12365B] dark:text-sky-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              <span>
+                {viewTab === 'import'
+                  ? lang === 'lo'
+                    ? 'ກັບຄືນທະບຽນພະນັກງານ'
+                    : 'Back to Directory'
+                  : lang === 'lo'
+                    ? 'ນຳເຂົ້າພະນັກງານ (Import)'
+                    : 'Import Employees'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg bg-[#12365B] hover:bg-[#0f3165] text-white whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{lang === 'lo' ? 'ເພີ່ມພະນັກງານໃໝ່' : 'Add Employee'}</span>
+            </button>
           </div>
-
-          <select
-            aria-label={lang === 'lo' ? 'ກັ່ນຕອງຕາມພະແນກ' : 'Filter by department'}
-            value={deptFilter}
-            onChange={(e) => setDeptFilter(e.target.value)}
-            className="px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
-          >
-            <option value="ALL">{lang === 'lo' ? 'ທຸກພະແນກ (5)' : 'All Departments'}</option>
-            {departments.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.code} — {lang === 'lo' ? d.nameLo : d.nameEn}
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label={lang === 'lo' ? 'ກັ່ນຕອງຕາມຫ້ອງການ' : 'Filter by office'}
-            value={officeFilter}
-            onChange={(e) => setOfficeFilter(e.target.value)}
-            className="px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
-          >
-            <option value="ALL">{lang === 'lo' ? 'ທຸກສະຖານທີ່ຫ້ອງການ' : 'All Office Locations'}</option>
-            {offices.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.code} — {lang === 'lo' ? o.nameLo : o.nameEn}
-              </option>
-            ))}
-          </select>
         </div>
+
+        {/* Sub-tab Switcher: Directory | Import Employees */}
+        <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex items-center p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg">
+            <button
+              type="button"
+              onClick={() => setViewTab('directory')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                viewTab === 'directory'
+                  ? 'bg-white dark:bg-slate-700 text-[#12365B] dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>
+                {lang === 'lo' ? `ທະບຽນພະນັກງານ (${employees.length})` : `Employee Directory (${employees.length})`}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewTab('import')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                viewTab === 'import'
+                  ? 'bg-white dark:bg-slate-700 text-[#12365B] dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>{lang === 'lo' ? 'ນຳເຂົ້າຂໍ້ມູນພະນັກງານ (Import Employees)' : 'Import Employees'}</span>
+            </button>
+          </div>
+        </div>
+
+        {viewTab === 'directory' && (
+          <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={lang === 'lo' ? 'ຄົ້ນຫາລະຫັດ, ຊື່ ຫຼື ຕຳແໜ່ງ...' : 'Search code, name, or position...'}
+                className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+              />
+            </div>
+
+            <select
+              aria-label={lang === 'lo' ? 'ກັ່ນຕອງຕາມພະແນກ' : 'Filter by department'}
+              value={deptFilter}
+              onChange={(e) => setDeptFilter(e.target.value)}
+              className="px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+            >
+              <option value="ALL">{lang === 'lo' ? 'ທຸກພະແນກ (5)' : 'All Departments'}</option>
+              {departments.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.code} — {lang === 'lo' ? d.nameLo : d.nameEn}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label={lang === 'lo' ? 'ກັ່ນຕອງຕາມຫ້ອງການ' : 'Filter by office'}
+              value={officeFilter}
+              onChange={(e) => setOfficeFilter(e.target.value)}
+              className="px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+            >
+              <option value="ALL">{lang === 'lo' ? 'ທຸກສະຖານທີ່ຫ້ອງການ' : 'All Office Locations'}</option>
+              {offices.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.code} — {lang === 'lo' ? o.nameLo : o.nameEn}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </section>
 
-      {/* Split View: Directory Table + Historical Assignment Inspector */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+      {viewTab === 'import' ? (
+        <EmployeeImportCenter
+          lang={lang}
+          offices={offices}
+          departments={departments}
+          api={api}
+          onCommitted={onRefresh}
+        />
+      ) : (
+        /* Split View: Directory Table + Historical Assignment Inspector */
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         <section className="xl:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
           {filteredEmployees.length === 0 ? (
             <div className="p-10 text-center text-sm text-slate-500 dark:text-slate-400">
               <p>{lang === 'lo' ? 'ບໍ່ພົບຂໍ້ມູນພະນັກງານໃນທະບຽນ' : 'No employee records found.'}</p>
               <button
                 type="button"
-                onClick={() => setShowCreateModal(true)}
+                onClick={openCreateModal}
                 className="mt-3 px-4 py-2 text-xs font-medium rounded-lg bg-[#12365B] text-white"
               >
                 {lang === 'lo' ? 'ເພີ່ມພະນັກງານຄົນທຳອິດ' : 'Add First Employee'}
@@ -315,13 +503,26 @@ export function EmployeesPage({
                           <button
                             type="button"
                             onClick={() => setSelectedEmpId(emp.id)}
-                            className="text-left"
+                            className="text-left flex items-center gap-2.5"
                           >
-                            <div className="font-medium text-slate-900 dark:text-white">
-                              {lang === 'lo' ? emp.fullNameLo : emp.fullNameEn}
-                            </div>
-                            <div className="text-xs text-slate-500 dark:text-slate-400">
-                              {lang === 'lo' ? emp.positionLo : emp.positionEn}
+                            {emp.photoDataUrl ? (
+                              <img
+                                src={emp.photoDataUrl}
+                                alt={emp.fullNameLo}
+                                className="w-7 h-9 rounded border border-slate-200 dark:border-slate-700 object-cover shrink-0 bg-slate-100"
+                              />
+                            ) : (
+                              <span className="w-7 h-9 rounded border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 flex items-center justify-center text-slate-400 shrink-0">
+                                <UserRound className="w-3.5 h-3.5" />
+                              </span>
+                            )}
+                            <div>
+                              <div className="font-medium text-slate-900 dark:text-white">
+                                {lang === 'lo' ? emp.fullNameLo : emp.fullNameEn}
+                              </div>
+                              <div className="text-xs text-slate-500 dark:text-slate-400">
+                                {lang === 'lo' ? emp.positionLo : emp.positionEn}
+                              </div>
                             </div>
                           </button>
                         </td>
@@ -372,21 +573,65 @@ export function EmployeesPage({
           ) : (
             <div>
               <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
-                <div>
-                  <div className="font-mono text-xs font-semibold text-[#12365B] dark:text-blue-400">
-                    {selectedEmployee.employeeCode} · v{selectedEmployee.version}
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <div className="shrink-0 flex flex-col items-center gap-1.5">
+                    <div className="w-[72px] h-[96px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 overflow-hidden flex flex-col items-center justify-center text-slate-400">
+                      {selectedEmployee.photoDataUrl ? (
+                        <img
+                          src={selectedEmployee.photoDataUrl}
+                          alt={selectedEmployee.fullNameLo}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <>
+                          <UserRound className="w-6 h-6" />
+                          <span className="text-[10px] font-mono mt-0.5">3×4 cm</span>
+                        </>
+                      )}
+                    </div>
+                    <input
+                      ref={profilePhotoInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={(e) => void handleProfilePhotoUpdate(selectedEmployee, e)}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={updatingProfilePhoto}
+                      onClick={() => profilePhotoInputRef.current?.click()}
+                      className="inline-flex items-center gap-1 text-[10px] font-medium text-[#2879C5] hover:underline disabled:opacity-50"
+                    >
+                      <Camera className="w-3 h-3" />
+                      <span>
+                        {updatingProfilePhoto
+                          ? '...'
+                          : selectedEmployee.photoDataUrl
+                            ? lang === 'lo'
+                              ? 'ປ່ຽນຮູບ'
+                              : 'Change'
+                            : lang === 'lo'
+                              ? 'ເພີ່ມຮູບ 3×4'
+                              : 'Add 3×4'}
+                      </span>
+                    </button>
                   </div>
-                  <h2 className="mt-1 text-lg font-semibold text-slate-900 dark:text-white">
-                    {lang === 'lo' ? selectedEmployee.fullNameLo : selectedEmployee.fullNameEn}
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {lang === 'lo' ? selectedEmployee.positionLo : selectedEmployee.positionEn}
-                  </p>
+                  <div className="min-w-0">
+                    <div className="font-mono text-xs font-semibold text-[#12365B] dark:text-blue-400">
+                      {selectedEmployee.employeeCode} · v{selectedEmployee.version}
+                    </div>
+                    <h2 className="mt-1 text-lg font-semibold text-slate-900 dark:text-white">
+                      {lang === 'lo' ? selectedEmployee.fullNameLo : selectedEmployee.fullNameEn}
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {lang === 'lo' ? selectedEmployee.positionLo : selectedEmployee.positionEn}
+                    </p>
+                  </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => openTransferFor(selectedEmployee)}
-                  className="px-3 py-1.5 text-xs font-medium rounded-lg bg-[#12365B] hover:bg-[#0f3165] text-white whitespace-nowrap"
+                  className="px-3 py-1.5 text-xs font-medium rounded-lg bg-[#12365B] hover:bg-[#0f3165] text-white whitespace-nowrap shrink-0"
                 >
                   {lang === 'lo' ? 'ບັນທຶກການຍ້າຍ' : 'Record Transfer'}
                 </button>
@@ -466,7 +711,8 @@ export function EmployeesPage({
             </div>
           )}
         </section>
-      </div>
+        </div>
+      )}
 
       {/* Create Employee Modal */}
       {showCreateModal && (
@@ -496,18 +742,148 @@ export function EmployeesPage({
               </button>
             </div>
 
+            {/* 3x4 cm Portrait Photo Upload Section */}
+            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/30 flex flex-col sm:flex-row items-center sm:items-start gap-4">
+              <div className="relative w-[90px] h-[120px] shrink-0 rounded-lg border-2 border-dashed border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950 overflow-hidden flex flex-col items-center justify-center text-slate-400">
+                {photoDataUrl ? (
+                  <>
+                    <img
+                      src={photoDataUrl}
+                      alt={lang === 'lo' ? 'ຮູບພະນັກງານ 3×4 cm' : 'Employee 3x4 cm photo preview'}
+                      className="w-full h-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setPhotoDataUrl(null)}
+                      aria-label={lang === 'lo' ? 'ລຶບຮູບ 3×4 cm' : 'Remove 3x4 photo'}
+                      className="absolute top-1 right-1 p-1 rounded-full bg-slate-900/75 text-white hover:bg-red-600 transition-colors"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <Camera className="w-6 h-6 text-slate-400 mb-1" />
+                    <span className="text-[11px] font-mono font-semibold text-slate-500">3 × 4 cm</span>
+                  </>
+                )}
+              </div>
+
+              <div className="flex-1 text-center sm:text-left space-y-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    {lang === 'lo' ? 'ຮູບຕິດບັດພະນັກງານ (ຂະໜາດ 3 × 4 cm)' : 'Employee Portrait Photo (3 × 4 cm)'}
+                  </label>
+                  <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    {lang === 'lo'
+                      ? 'ຮອງຮັບໄຟລ໌ JPG, PNG, WebP (≤ 10 MB) — ລະບົບຈະຕັດສັດສ່ວນ 3×4 cm (300×400 px) ໃຫ້ອັດຕະໂນມັດ.'
+                      : 'Supports JPG, PNG, WebP (≤ 10 MB) — automatically cropped and sized to exact 3×4 cm (300×400 px).'}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                  <input
+                    ref={createPhotoInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(e) => void handleCreatePhotoSelected(e)}
+                    aria-label={lang === 'lo' ? 'ອັບໂຫຼດຮູບ 3x4 cm' : 'Upload 3x4 cm photo'}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={processingPhoto}
+                    onClick={() => createPhotoInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#12365B] dark:border-sky-500 text-[#12365B] dark:text-sky-300 bg-white dark:bg-slate-900 hover:bg-[#12365B] hover:text-white transition-colors disabled:opacity-50"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>
+                      {processingPhoto
+                        ? lang === 'lo'
+                          ? 'ກຳລັງປັບຂະໜາດ 3×4 cm...'
+                          : 'Formatting 3×4 cm...'
+                        : photoDataUrl
+                          ? lang === 'lo'
+                            ? 'ປ່ຽນຮູບ 3×4 cm'
+                            : 'Change 3×4 Photo'
+                          : lang === 'lo'
+                            ? 'ເລືອກຮູບ 3×4 cm'
+                            : 'Upload 3×4 Photo'}
+                    </span>
+                  </button>
+                  {photoDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setPhotoDataUrl(null)}
+                      className="px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg"
+                    >
+                      {lang === 'lo' ? 'ລຶບຮູບ' : 'Remove'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                  {lang === 'lo' ? 'ລະຫັດພະນັກງານ *' : 'Employee Code *'}
-                </label>
-                <input
-                  required
-                  value={empCode}
-                  onChange={(e) => setEmpCode(e.target.value)}
-                  placeholder="LHSE-090"
-                  className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                />
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+                    {lang === 'lo' ? 'ລະຫັດພະນັກງານ *' : 'Employee Code *'}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextManual = !autoEmpCodeMode;
+                      setAutoEmpCodeMode(nextManual);
+                      if (nextManual) {
+                        setEmpCode(computeNextEmployeeCode(employees.map((e) => e.employeeCode)));
+                        api
+                          .getNextEmployeeCode()
+                          .then((code) => {
+                            if (code) setEmpCode(code);
+                          })
+                          .catch(() => undefined);
+                      }
+                    }}
+                    className="text-[11px] font-medium text-[#2879C5] hover:underline"
+                  >
+                    {autoEmpCodeMode
+                      ? lang === 'lo'
+                        ? 'ປ້ອນເອງ'
+                        : 'Edit manually'
+                      : lang === 'lo'
+                        ? 'ໃຊ້ Run Auto'
+                        : 'Use Auto'}
+                  </button>
+                </div>
+                <div className="relative">
+                  <input
+                    required={!autoEmpCodeMode}
+                    readOnly={autoEmpCodeMode}
+                    value={empCode}
+                    onChange={(e) => setEmpCode(e.target.value)}
+                    placeholder="LHSE-001"
+                    className={`w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 ${
+                      autoEmpCodeMode
+                        ? 'bg-slate-100 dark:bg-slate-800/80 text-[#12365B] dark:text-sky-300 font-semibold pr-16'
+                        : 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white'
+                    }`}
+                  />
+                  {autoEmpCodeMode && (
+                    <span className="absolute right-2.5 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#12365B]/10 dark:bg-sky-500/20 text-[#12365B] dark:text-sky-300">
+                      {loadingNextCode ? '...' : 'AUTO'}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  {autoEmpCodeMode
+                    ? lang === 'lo'
+                      ? 'ລະບົບ Run ລະຫັດອັດຕະໂນມັດຕັ້ງແຕ່ LHSE-001 ເປັນຕົ້ນໄປ'
+                      : 'Auto-running sequence starting from LHSE-001'
+                    : lang === 'lo'
+                      ? 'ໂໝດປ້ອນເອງ (ຮູບແບບແນະນຳ: LHSE-001)'
+                      : 'Manual mode (recommended format: LHSE-001)'}
+                </p>
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">

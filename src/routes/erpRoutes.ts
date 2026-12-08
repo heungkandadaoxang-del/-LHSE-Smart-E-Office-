@@ -2,10 +2,12 @@ import express, { NextFunction, Response } from 'express';
 import { z } from 'zod';
 import { AuthRequest, requireAuth, requireStepUpMfa } from '../middleware/auth.ts';
 import { requireFeatureGate } from '../lib/featureGates.ts';
-import { evaluateErpAccess, ErpPermission } from '../phase4/erpPolicy.ts';
-import { sanitizeCsvCell } from '../phase4/accountingEngine.ts';
+import { evaluateErpAccess, evaluateReportAccess, ErpPermission } from '../phase4/erpPolicy.ts';
+import { sanitizeCsvCell } from '../phase4/erpDtos.ts';
 import { ErpReportCode } from '../phase4/types.ts';
+import { writeAuditLog } from '../db/repository.ts';
 import {
+  approveJournalEntry,
   confirmPaymentDisbursement,
   createBankAccount,
   createBankReconciliation,
@@ -22,6 +24,7 @@ import {
   generateErpReport,
   getFinanceDashboardData,
   getJournalEntryById,
+  getOutboxReconciliationSummary,
   listBankAccounts,
   listBankReconciliations,
   listBudgetsWithLines,
@@ -36,13 +39,17 @@ import {
   listPostingRules,
   postDraftJournalEntry,
   postPayrollRunToGlTransactional,
+  processTransactionalOutboxBatch,
   reversePostedJournalEntry,
+  reviewJournalEntry,
   reviseBudgetLine,
+  submitJournalEntry,
   updateAccountingPeriodStatus,
 } from '../db/erpAccountingRepository.ts';
 import {
   allocateCustomerReceipt,
   allocateSupplierPayment,
+  approveSupplierInvoiceException,
   convertProspectToCustomer,
   createAndPostStockCount,
   createCreditNote,
@@ -58,10 +65,12 @@ import {
   createRfq,
   createSalesActivity,
   createSalesOrder,
+  createStockTransferRequest,
   createSupplier,
   createSupplierInvoiceWithThreeWayMatch,
   createWarehouse,
   decidePurchaseRequest,
+  dispatchStockTransfer,
   executeInterOfficeStockTransfer,
   getCustomer360,
   listCustomerInvoices,
@@ -83,6 +92,7 @@ import {
   listSuppliers,
   listWarehousesAndBalances,
   postStockMovementTransactional,
+  receiveStockTransfer,
   updateOpportunityStage,
   updateSupplierBankDetails,
 } from '../db/erpOperationsRepository.ts';
@@ -98,6 +108,7 @@ function checkErpPermission(permission: ErpPermission, isConfidentialFinance = f
       actor: {
         id: u.id,
         roleCode: u.roleCode,
+        organizationId: u.organizationId,
         officeId: u.officeId,
         departmentId: u.departmentId,
         mfaVerified: u.mfaVerified,
@@ -122,8 +133,16 @@ function sendErpError(res: Response, error: unknown, fallback: string) {
     typeof error === 'object' && error !== null && 'code' in error
       ? String((error as { code?: unknown }).code)
       : 'ERP_INTERNAL_ERROR';
+  const explicitStatus =
+    typeof error === 'object' && error !== null && 'status' in error && typeof (error as { status?: unknown }).status === 'number'
+      ? Number((error as { status?: number }).status)
+      : undefined;
   const msg = error instanceof Error ? error.message : fallback;
   const correlationId = res.getHeader('X-Correlation-Id');
+
+  if (explicitStatus && explicitStatus >= 400 && explicitStatus < 500) {
+    return res.status(explicitStatus).json({ code, error: msg, correlationId });
+  }
   if (code === 'NOT_FOUND' || code === 'ACCOUNT_NOT_FOUND') {
     return res.status(404).json({ code, error: msg, correlationId });
   }
@@ -132,11 +151,22 @@ function sendErpError(res: Response, error: unknown, fallback: string) {
     code === 'PERIOD_LOCKED' ||
     code === 'THREE_WAY_MATCH_BLOCKED' ||
     code === 'NEGATIVE_STOCK_BLOCKED' ||
-    code === 'BUDGET_EXCEEDED'
+    code === 'BUDGET_EXCEEDED' ||
+    code === 'CONTROL_ACCOUNT_MANUAL_POSTING_BLOCKED' ||
+    code === 'AUTOPOST_NOT_ALLOWED_FOR_MANUAL_JOURNAL'
   ) {
     return res.status(403).json({ code, error: msg, correlationId });
   }
-  if (code === 'DUPLICATE_POSTING' || code === 'ALREADY_REVERSED' || code === 'ALREADY_CONVERTED' || code === '23505') {
+  if (
+    code === 'DUPLICATE_POSTING' ||
+    code === 'ALREADY_REVERSED' ||
+    code === 'ALREADY_CONVERTED' ||
+    code === 'ALREADY_REVOKED' ||
+    code === 'CONCURRENT_MODIFICATION' ||
+    code === 'DUPLICATE_ALLOCATION' ||
+    code === 'OVER_RECEIPT_BLOCKED' ||
+    code === '23505'
+  ) {
     return res.status(409).json({ code, error: msg, correlationId });
   }
   if (
@@ -146,14 +176,21 @@ function sendErpError(res: Response, error: unknown, fallback: string) {
     code === 'INACTIVE_ACCOUNT' ||
     code === 'INVALID_ALLOCATION' ||
     code === 'INVALID_AMOUNT' ||
+    code === 'INVALID_QUANTITY' ||
     code === 'INVALID_STATUS' ||
     code === 'REASON_REQUIRED' ||
     code === 'PAYROLL_NOT_APPROVED' ||
-    code === 'INVALID_TRANSFER'
+    code === 'INVALID_TRANSFER' ||
+    code === 'INVALID_PO_LINE' ||
+    code === 'PRODUCT_MISMATCH' ||
+    code === 'PO_NOT_RECEIVABLE' ||
+    code === 'SUPPLIER_MISMATCH' ||
+    code === 'INSUFFICIENT_FUNDS' ||
+    code === 'EMPTY_GRN_LINES'
   ) {
     return res.status(400).json({ code, error: msg, correlationId });
   }
-  return res.status(500).json({ code, error: fallback, correlationId });
+  return res.status(500).json({ code: 'ERP_INTERNAL_ERROR', error: fallback, correlationId });
 }
 
 function validateId(req: AuthRequest, res: Response, next: NextFunction) {
@@ -174,7 +211,7 @@ erpRouter.get(
   checkErpPermission('erp.finance.read', true),
   async (req: AuthRequest, res) => {
     try {
-      const data = await getFinanceDashboardData(req.dbUser!.roleCode);
+      const data = await getFinanceDashboardData(req.dbUser!);
       return res.json(data);
     } catch (err) {
       return sendErpError(res, err, 'Failed to load financial dashboard');
@@ -191,9 +228,9 @@ erpRouter.get(
   requireFeatureGate('accounting'),
   requireAuth,
   checkErpPermission('erp.finance.read', true),
-  async (_req, res) => {
+  async (req: AuthRequest, res) => {
     try {
-      return res.json(await listChartOfAccounts());
+      return res.json(await listChartOfAccounts(req.dbUser!));
     } catch (err) {
       return sendErpError(res, err, 'Failed to load chart of accounts');
     }
@@ -234,9 +271,9 @@ erpRouter.get(
   requireFeatureGate('accounting'),
   requireAuth,
   checkErpPermission('erp.finance.read', true),
-  async (_req, res) => {
+  async (req: AuthRequest, res) => {
     try {
-      return res.json(await listFiscalYearsAndPeriods());
+      return res.json(await listFiscalYearsAndPeriods(req.dbUser!));
     } catch (err) {
       return sendErpError(res, err, 'Failed to load fiscal years and periods');
     }
@@ -296,9 +333,9 @@ erpRouter.get(
   requireFeatureGate('accounting'),
   requireAuth,
   checkErpPermission('erp.finance.read', true),
-  async (_req, res) => {
+  async (req: AuthRequest, res) => {
     try {
-      return res.json(await listCostCenters());
+      return res.json(await listCostCenters(req.dbUser!));
     } catch (err) {
       return sendErpError(res, err, 'Failed to load cost centers');
     }
@@ -334,9 +371,9 @@ erpRouter.get(
   requireFeatureGate('accounting'),
   requireAuth,
   checkErpPermission('erp.finance.read', true),
-  async (_req, res) => {
+  async (req: AuthRequest, res) => {
     try {
-      return res.json(await listJournalEntries(150));
+      return res.json(await listJournalEntries(req.dbUser!, 150));
     } catch (err) {
       return sendErpError(res, err, 'Failed to load journal entries');
     }
@@ -351,7 +388,7 @@ erpRouter.get(
   checkErpPermission('erp.finance.read', true),
   async (req: AuthRequest, res) => {
     try {
-      const entry = await getJournalEntryById(req.params.id);
+      const entry = await getJournalEntryById(req.dbUser!, req.params.id);
       if (!entry) return res.status(404).json({ code: 'NOT_FOUND', error: 'Journal entry not found.' });
       return res.json(entry);
     } catch (err) {
@@ -400,6 +437,52 @@ erpRouter.post(
 );
 
 erpRouter.post(
+  '/accounting/journals/:id/submit',
+  requireFeatureGate('accounting'),
+  requireAuth,
+  validateId,
+  checkErpPermission('erp.journal.prepare', true),
+  async (req: AuthRequest, res) => {
+    try {
+      return res.json(await submitJournalEntry(req.dbUser!, req.params.id));
+    } catch (err) {
+      return sendErpError(res, err, 'Failed to submit journal entry for review');
+    }
+  },
+);
+
+erpRouter.post(
+  '/accounting/journals/:id/review',
+  requireFeatureGate('accounting'),
+  requireAuth,
+  validateId,
+  checkErpPermission('erp.journal.review', true),
+  async (req: AuthRequest, res) => {
+    try {
+      return res.json(await reviewJournalEntry(req.dbUser!, req.params.id));
+    } catch (err) {
+      return sendErpError(res, err, 'Failed to review journal entry');
+    }
+  },
+);
+
+erpRouter.post(
+  '/accounting/journals/:id/approve',
+  requireFeatureGate('accounting'),
+  requireAuth,
+  validateId,
+  checkErpPermission('erp.journal.approve', true),
+  requireStepUpMfa('approving a reviewed General Ledger journal entry'),
+  async (req: AuthRequest, res) => {
+    try {
+      return res.json(await approveJournalEntry(req.dbUser!, req.params.id));
+    } catch (err) {
+      return sendErpError(res, err, 'Failed to approve journal entry');
+    }
+  },
+);
+
+erpRouter.post(
   '/accounting/journals/:id/post',
   requireFeatureGate('accounting'),
   requireAuth,
@@ -442,11 +525,43 @@ erpRouter.get(
   requireFeatureGate('accounting'),
   requireAuth,
   checkErpPermission('erp.finance.read', true),
-  async (_req, res) => {
+  async (req: AuthRequest, res) => {
     try {
-      return res.json(await listPostingRules());
+      return res.json(await listPostingRules(req.dbUser!));
     } catch (err) {
       return sendErpError(res, err, 'Failed to load posting rules');
+    }
+  },
+);
+
+erpRouter.get(
+  '/integration/outbox',
+  requireFeatureGate('accounting'),
+  requireAuth,
+  checkErpPermission('erp.finance.read', true),
+  async (req: AuthRequest, res) => {
+    try {
+      return res.json(await getOutboxReconciliationSummary(req.dbUser!));
+    } catch (err) {
+      return sendErpError(res, err, 'Failed to load outbox reconciliation summary');
+    }
+  },
+);
+
+erpRouter.post(
+  '/integration/outbox/process',
+  requireFeatureGate('accounting'),
+  requireAuth,
+  checkErpPermission('erp.accounting.configure', true),
+  requireStepUpMfa('processing transactional integration outbox batch'),
+  async (req: AuthRequest, res) => {
+    const schema = z.object({ limit: z.coerce.number().int().min(1).max(100).optional() });
+    const parsed = schema.safeParse(req.body ?? {});
+    if (!parsed.success) return res.status(400).json({ error: 'Invalid outbox batch payload' });
+    try {
+      return res.json(await processTransactionalOutboxBatch(req.dbUser!, undefined, parsed.data.limit ?? 25));
+    } catch (err) {
+      return sendErpError(res, err, 'Failed to process transactional outbox batch');
     }
   },
 );
@@ -511,9 +626,9 @@ erpRouter.post(
 // 3. TREASURY, BANKS, PAYMENTS, ADVANCES & BUDGETS (FEATURE GATES: finance / budget)
 // ============================================================================
 
-erpRouter.get('/finance/banks', requireFeatureGate('finance'), requireAuth, checkErpPermission('erp.finance.read', true), async (_req, res) => {
+erpRouter.get('/finance/banks', requireFeatureGate('finance'), requireAuth, checkErpPermission('erp.finance.read', true), async (req: AuthRequest, res) => {
   try {
-    return res.json(await listBankAccounts());
+    return res.json(await listBankAccounts(req.dbUser!));
   } catch (err) {
     return sendErpError(res, err, 'Failed to load bank accounts');
   }
@@ -542,9 +657,9 @@ erpRouter.post('/finance/banks', requireFeatureGate('finance'), requireAuth, che
   }
 });
 
-erpRouter.get('/finance/cash-transactions', requireFeatureGate('finance'), requireAuth, checkErpPermission('erp.finance.read', true), async (_req, res) => {
+erpRouter.get('/finance/cash-transactions', requireFeatureGate('finance'), requireAuth, checkErpPermission('erp.finance.read', true), async (req: AuthRequest, res) => {
   try {
-    return res.json(await listCashTransactions(150));
+    return res.json(await listCashTransactions(req.dbUser!, 150));
   } catch (err) {
     return sendErpError(res, err, 'Failed to load cash transactions');
   }
@@ -573,9 +688,9 @@ erpRouter.post('/finance/cash-transactions', requireFeatureGate('finance'), requ
   }
 });
 
-erpRouter.get('/finance/payment-requests', requireFeatureGate('finance'), requireAuth, checkErpPermission('erp.finance.read', true), async (_req, res) => {
+erpRouter.get('/finance/payment-requests', requireFeatureGate('finance'), requireAuth, checkErpPermission('erp.finance.read', true), async (req: AuthRequest, res) => {
   try {
-    return res.json(await listPaymentRequests(150));
+    return res.json(await listPaymentRequests(req.dbUser!, 150));
   } catch (err) {
     return sendErpError(res, err, 'Failed to load payment requests');
   }
@@ -625,9 +740,9 @@ erpRouter.post(
   },
 );
 
-erpRouter.get('/finance/payments', requireFeatureGate('finance'), requireAuth, checkErpPermission('erp.finance.read', true), async (_req, res) => {
+erpRouter.get('/finance/payments', requireFeatureGate('finance'), requireAuth, checkErpPermission('erp.finance.read', true), async (req: AuthRequest, res) => {
   try {
-    return res.json(await listPayments(150));
+    return res.json(await listPayments(req.dbUser!, 150));
   } catch (err) {
     return sendErpError(res, err, 'Failed to load confirmed payments');
   }
@@ -658,9 +773,9 @@ erpRouter.post(
   },
 );
 
-erpRouter.get('/finance/advances', requireFeatureGate('finance'), requireAuth, checkErpPermission('erp.finance.read', true), async (_req, res) => {
+erpRouter.get('/finance/advances', requireFeatureGate('finance'), requireAuth, checkErpPermission('erp.finance.read', true), async (req: AuthRequest, res) => {
   try {
-    return res.json(await listCashAdvances());
+    return res.json(await listCashAdvances(req.dbUser!));
   } catch (err) {
     return sendErpError(res, err, 'Failed to load cash advances');
   }
@@ -682,9 +797,9 @@ erpRouter.post('/finance/advances', requireFeatureGate('finance'), requireAuth, 
   }
 });
 
-erpRouter.get('/finance/reconciliations', requireFeatureGate('finance'), requireAuth, checkErpPermission('erp.finance.read', true), async (_req, res) => {
+erpRouter.get('/finance/reconciliations', requireFeatureGate('finance'), requireAuth, checkErpPermission('erp.finance.read', true), async (req: AuthRequest, res) => {
   try {
-    return res.json(await listBankReconciliations());
+    return res.json(await listBankReconciliations(req.dbUser!));
   } catch (err) {
     return sendErpError(res, err, 'Failed to load bank reconciliations');
   }
@@ -708,9 +823,9 @@ erpRouter.post('/finance/reconciliations', requireFeatureGate('finance'), requir
 });
 
 // Budgets
-erpRouter.get('/budgets', requireFeatureGate('budget'), requireAuth, checkErpPermission('erp.finance.read', true), async (_req, res) => {
+erpRouter.get('/budgets', requireFeatureGate('budget'), requireAuth, checkErpPermission('erp.finance.read', true), async (req: AuthRequest, res) => {
   try {
-    return res.json(await listBudgetsWithLines());
+    return res.json(await listBudgetsWithLines(req.dbUser!));
   } catch (err) {
     return sendErpError(res, err, 'Failed to load budgets');
   }
@@ -776,9 +891,9 @@ erpRouter.post(
 // 4. CRM, SALES & ACCOUNTS RECEIVABLE (FEATURE GATE: crm / finance)
 // ============================================================================
 
-erpRouter.get('/crm/customers', requireFeatureGate('crm'), requireAuth, checkErpPermission('erp.crm.read'), async (_req, res) => {
+erpRouter.get('/crm/customers', requireFeatureGate('crm'), requireAuth, checkErpPermission('erp.crm.read'), async (req: AuthRequest, res) => {
   try {
-    return res.json(await listCustomers());
+    return res.json(await listCustomers(req.dbUser!));
   } catch (err) {
     return sendErpError(res, err, 'Failed to load customers');
   }
@@ -786,7 +901,7 @@ erpRouter.get('/crm/customers', requireFeatureGate('crm'), requireAuth, checkErp
 
 erpRouter.get('/crm/customers/:id', requireFeatureGate('crm'), requireAuth, validateId, checkErpPermission('erp.crm.read'), async (req: AuthRequest, res) => {
   try {
-    const data = await getCustomer360(req.params.id);
+    const data = await getCustomer360(req.dbUser!, req.params.id);
     if (!data) return res.status(404).json({ code: 'NOT_FOUND', error: 'Customer not found.' });
     return res.json(data);
   } catch (err) {
@@ -816,9 +931,9 @@ erpRouter.post('/crm/customers', requireFeatureGate('crm'), requireAuth, checkEr
   }
 });
 
-erpRouter.get('/crm/prospects', requireFeatureGate('crm'), requireAuth, checkErpPermission('erp.crm.read'), async (_req, res) => {
+erpRouter.get('/crm/prospects', requireFeatureGate('crm'), requireAuth, checkErpPermission('erp.crm.read'), async (req: AuthRequest, res) => {
   try {
-    return res.json(await listProspects());
+    return res.json(await listProspects(req.dbUser!));
   } catch (err) {
     return sendErpError(res, err, 'Failed to load prospects');
   }
@@ -851,9 +966,9 @@ erpRouter.post('/crm/prospects/:id/convert', requireFeatureGate('crm'), requireA
   }
 });
 
-erpRouter.get('/crm/opportunities', requireFeatureGate('crm'), requireAuth, checkErpPermission('erp.crm.read'), async (_req, res) => {
+erpRouter.get('/crm/opportunities', requireFeatureGate('crm'), requireAuth, checkErpPermission('erp.crm.read'), async (req: AuthRequest, res) => {
   try {
-    return res.json(await listOpportunities());
+    return res.json(await listOpportunities(req.dbUser!));
   } catch (err) {
     return sendErpError(res, err, 'Failed to load opportunities');
   }
@@ -893,9 +1008,9 @@ erpRouter.patch('/crm/opportunities/:id/stage', requireFeatureGate('crm'), requi
   }
 });
 
-erpRouter.get('/crm/activities', requireFeatureGate('crm'), requireAuth, checkErpPermission('erp.crm.read'), async (_req, res) => {
+erpRouter.get('/crm/activities', requireFeatureGate('crm'), requireAuth, checkErpPermission('erp.crm.read'), async (req: AuthRequest, res) => {
   try {
-    return res.json(await listSalesActivities());
+    return res.json(await listSalesActivities(req.dbUser!));
   } catch (err) {
     return sendErpError(res, err, 'Failed to load sales activities');
   }
@@ -921,9 +1036,9 @@ erpRouter.post('/crm/activities', requireFeatureGate('crm'), requireAuth, checkE
 });
 
 // Sales & AR
-erpRouter.get('/sales/quotations', requireFeatureGate('crm'), requireAuth, checkErpPermission('erp.crm.read'), async (_req, res) => {
+erpRouter.get('/sales/quotations', requireFeatureGate('crm'), requireAuth, checkErpPermission('erp.crm.read'), async (req: AuthRequest, res) => {
   try {
-    return res.json(await listQuotations());
+    return res.json(await listQuotations(req.dbUser!));
   } catch (err) {
     return sendErpError(res, err, 'Failed to load quotations');
   }
@@ -948,9 +1063,9 @@ erpRouter.post('/sales/quotations', requireFeatureGate('crm'), requireAuth, chec
   }
 });
 
-erpRouter.get('/sales/orders', requireFeatureGate('crm'), requireAuth, checkErpPermission('erp.crm.read'), async (_req, res) => {
+erpRouter.get('/sales/orders', requireFeatureGate('crm'), requireAuth, checkErpPermission('erp.crm.read'), async (req: AuthRequest, res) => {
   try {
-    return res.json(await listSalesOrders());
+    return res.json(await listSalesOrders(req.dbUser!));
   } catch (err) {
     return sendErpError(res, err, 'Failed to load sales orders');
   }
@@ -975,9 +1090,9 @@ erpRouter.post('/sales/orders', requireFeatureGate('crm'), requireAuth, checkErp
   }
 });
 
-erpRouter.get('/sales/invoices', requireFeatureGate('finance'), requireAuth, checkErpPermission('erp.finance.read', true), async (_req, res) => {
+erpRouter.get('/sales/invoices', requireFeatureGate('finance'), requireAuth, checkErpPermission('erp.finance.read', true), async (req: AuthRequest, res) => {
   try {
-    return res.json(await listCustomerInvoices());
+    return res.json(await listCustomerInvoices(req.dbUser!));
   } catch (err) {
     return sendErpError(res, err, 'Failed to load customer invoices');
   }
@@ -1037,9 +1152,9 @@ erpRouter.post('/sales/invoices/:id/credit-note', requireFeatureGate('finance'),
 // 5. PROCUREMENT, SUPPLIERS & ACCOUNTS PAYABLE (FEATURE GATE: procurement)
 // ============================================================================
 
-erpRouter.get('/procurement/suppliers', requireFeatureGate('procurement'), requireAuth, checkErpPermission('erp.finance.read'), async (_req, res) => {
+erpRouter.get('/procurement/suppliers', requireFeatureGate('procurement'), requireAuth, checkErpPermission('erp.finance.read'), async (req: AuthRequest, res) => {
   try {
-    return res.json(await listSuppliers());
+    return res.json(await listSuppliers(req.dbUser!));
   } catch (err) {
     return sendErpError(res, err, 'Failed to load suppliers');
   }
@@ -1090,9 +1205,9 @@ erpRouter.patch(
   },
 );
 
-erpRouter.get('/procurement/requests', requireFeatureGate('procurement'), requireAuth, checkErpPermission('erp.procurement.request'), async (_req, res) => {
+erpRouter.get('/procurement/requests', requireFeatureGate('procurement'), requireAuth, checkErpPermission('erp.procurement.request'), async (req: AuthRequest, res) => {
   try {
-    return res.json(await listPurchaseRequests());
+    return res.json(await listPurchaseRequests(req.dbUser!));
   } catch (err) {
     return sendErpError(res, err, 'Failed to load purchase requests');
   }
@@ -1128,9 +1243,9 @@ erpRouter.post('/procurement/requests/:id/decision', requireFeatureGate('procure
   }
 });
 
-erpRouter.get('/procurement/rfqs', requireFeatureGate('procurement'), requireAuth, checkErpPermission('erp.finance.read'), async (_req, res) => {
+erpRouter.get('/procurement/rfqs', requireFeatureGate('procurement'), requireAuth, checkErpPermission('erp.finance.read'), async (req: AuthRequest, res) => {
   try {
-    return res.json(await listRfqs());
+    return res.json(await listRfqs(req.dbUser!));
   } catch (err) {
     return sendErpError(res, err, 'Failed to load RFQs');
   }
@@ -1154,9 +1269,9 @@ erpRouter.post('/procurement/rfqs', requireFeatureGate('procurement'), requireAu
   }
 });
 
-erpRouter.get('/procurement/orders', requireFeatureGate('procurement'), requireAuth, checkErpPermission('erp.finance.read'), async (_req, res) => {
+erpRouter.get('/procurement/orders', requireFeatureGate('procurement'), requireAuth, checkErpPermission('erp.finance.read'), async (req: AuthRequest, res) => {
   try {
-    return res.json(await listPurchaseOrders());
+    return res.json(await listPurchaseOrders(req.dbUser!));
   } catch (err) {
     return sendErpError(res, err, 'Failed to load purchase orders');
   }
@@ -1183,9 +1298,9 @@ erpRouter.post('/procurement/orders', requireFeatureGate('procurement'), require
   }
 });
 
-erpRouter.get('/procurement/receipts', requireFeatureGate('procurement'), requireAuth, checkErpPermission('erp.inventory.read'), async (_req, res) => {
+erpRouter.get('/procurement/receipts', requireFeatureGate('procurement'), requireAuth, checkErpPermission('erp.inventory.read'), async (req: AuthRequest, res) => {
   try {
-    return res.json(await listGoodsReceipts());
+    return res.json(await listGoodsReceipts(req.dbUser!));
   } catch (err) {
     return sendErpError(res, err, 'Failed to load goods receipts');
   }
@@ -1199,7 +1314,19 @@ erpRouter.post('/procurement/receipts', requireFeatureGate('procurement'), requi
     deliveryNoteRef: z.string().trim().max(100).optional(),
     inspectionStatus: z.enum(['PENDING', 'PASSED', 'PARTIAL_REJECT', 'REJECTED']).optional(),
     notes: z.string().trim().max(500).optional(),
-    lines: z.array(z.object({ purchaseOrderLineId: z.string().uuid().nullable().optional(), productId: z.string().uuid().nullable().optional(), acceptedQuantity: z.string(), rejectedQuantity: z.string().optional(), unitCostBase: z.string(), batchNumber: z.string().optional(), rejectionReason: z.string().optional() })).min(1),
+    lines: z
+      .array(
+        z.object({
+          purchaseOrderLineId: z.string().uuid().nullable().optional(),
+          productId: z.string().uuid().nullable().optional(),
+          acceptedQuantity: z.string(),
+          rejectedQuantity: z.string().optional(),
+          unitCostBase: z.string().optional(),
+          batchNumber: z.string().optional(),
+          rejectionReason: z.string().optional(),
+        }),
+      )
+      .min(1),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid goods receipt payload' });
@@ -1210,9 +1337,9 @@ erpRouter.post('/procurement/receipts', requireFeatureGate('procurement'), requi
   }
 });
 
-erpRouter.get('/finance/payables', requireFeatureGate('finance'), requireAuth, checkErpPermission('erp.finance.read', true), async (_req, res) => {
+erpRouter.get('/finance/payables', requireFeatureGate('finance'), requireAuth, checkErpPermission('erp.finance.read', true), async (req: AuthRequest, res) => {
   try {
-    return res.json(await listSupplierInvoices());
+    return res.json(await listSupplierInvoices(req.dbUser!));
   } catch (err) {
     return sendErpError(res, err, 'Failed to load supplier invoices');
   }
@@ -1241,6 +1368,25 @@ erpRouter.post('/finance/payables', requireFeatureGate('finance'), requireAuth, 
   }
 });
 
+erpRouter.post(
+  '/finance/payables/:id/approve-exception',
+  requireFeatureGate('finance'),
+  requireAuth,
+  validateId,
+  checkErpPermission('erp.ap.exception_approve', true),
+  requireStepUpMfa('approving an AP 3-way match variance or non-PO invoice exception'),
+  async (req: AuthRequest, res) => {
+    const schema = z.object({ reason: z.string().trim().min(5).max(500) });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ code: 'REASON_REQUIRED', error: 'Exception approval reason (min 5 chars) is required.' });
+    try {
+      return res.json(await approveSupplierInvoiceException(req.dbUser!, req.params.id, parsed.data.reason));
+    } catch (err) {
+      return sendErpError(res, err, 'Failed to approve supplier invoice exception');
+    }
+  },
+);
+
 erpRouter.post('/finance/payables/:id/allocate', requireFeatureGate('finance'), requireAuth, validateId, checkErpPermission('erp.ap.manage', true), async (req: AuthRequest, res) => {
   const schema = z.object({
     allocationDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -1261,9 +1407,9 @@ erpRouter.post('/finance/payables/:id/allocate', requireFeatureGate('finance'), 
 // 6. INVENTORY & WAREHOUSES (FEATURE GATE: inventory)
 // ============================================================================
 
-erpRouter.get('/inventory/products', requireFeatureGate('inventory'), requireAuth, checkErpPermission('erp.inventory.read'), async (_req, res) => {
+erpRouter.get('/inventory/products', requireFeatureGate('inventory'), requireAuth, checkErpPermission('erp.inventory.read'), async (req: AuthRequest, res) => {
   try {
-    return res.json(await listProductsAndMaster());
+    return res.json(await listProductsAndMaster(req.dbUser!));
   } catch (err) {
     return sendErpError(res, err, 'Failed to load products');
   }
@@ -1292,9 +1438,9 @@ erpRouter.post('/inventory/products', requireFeatureGate('inventory'), requireAu
   }
 });
 
-erpRouter.get('/inventory/warehouses', requireFeatureGate('inventory'), requireAuth, checkErpPermission('erp.inventory.read'), async (_req, res) => {
+erpRouter.get('/inventory/warehouses', requireFeatureGate('inventory'), requireAuth, checkErpPermission('erp.inventory.read'), async (req: AuthRequest, res) => {
   try {
-    return res.json(await listWarehousesAndBalances());
+    return res.json(await listWarehousesAndBalances(req.dbUser!));
   } catch (err) {
     return sendErpError(res, err, 'Failed to load warehouses and balances');
   }
@@ -1318,9 +1464,9 @@ erpRouter.post('/inventory/warehouses', requireFeatureGate('inventory'), require
   }
 });
 
-erpRouter.get('/inventory/movements', requireFeatureGate('inventory'), requireAuth, checkErpPermission('erp.inventory.read'), async (_req, res) => {
+erpRouter.get('/inventory/movements', requireFeatureGate('inventory'), requireAuth, checkErpPermission('erp.inventory.read'), async (req: AuthRequest, res) => {
   try {
-    return res.json(await listStockMovements(150));
+    return res.json(await listStockMovements(req.dbUser!, 150));
   } catch (err) {
     return sendErpError(res, err, 'Failed to load stock movements');
   }
@@ -1345,9 +1491,9 @@ erpRouter.post('/inventory/movements', requireFeatureGate('inventory'), requireA
   }
 });
 
-erpRouter.get('/inventory/transfers', requireFeatureGate('inventory'), requireAuth, checkErpPermission('erp.inventory.read'), async (_req, res) => {
+erpRouter.get('/inventory/transfers', requireFeatureGate('inventory'), requireAuth, checkErpPermission('erp.inventory.read'), async (req: AuthRequest, res) => {
   try {
-    return res.json(await listStockTransfers());
+    return res.json(await listStockTransfers(req.dbUser!));
   } catch (err) {
     return sendErpError(res, err, 'Failed to load stock transfers');
   }
@@ -1361,19 +1507,40 @@ erpRouter.post('/inventory/transfers', requireFeatureGate('inventory'), requireA
     quantity: z.string().trim().min(1),
     transferDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     notes: z.string().trim().max(500).optional(),
+    stageOnly: z.boolean().optional(),
+    immediateComplete: z.boolean().optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid stock transfer payload' });
   try {
+    if (parsed.data.stageOnly) {
+      return res.status(201).json(await createStockTransferRequest(req.dbUser!, parsed.data));
+    }
     return res.status(201).json(await executeInterOfficeStockTransfer(req.dbUser!, parsed.data));
   } catch (err) {
     return sendErpError(res, err, 'Failed to execute stock transfer');
   }
 });
 
-erpRouter.get('/inventory/counts', requireFeatureGate('inventory'), requireAuth, checkErpPermission('erp.inventory.read'), async (_req, res) => {
+erpRouter.post('/inventory/transfers/:id/dispatch', requireFeatureGate('inventory'), requireAuth, validateId, checkErpPermission('erp.inventory.transact'), async (req: AuthRequest, res) => {
   try {
-    return res.json(await listStockCounts());
+    return res.json(await dispatchStockTransfer(req.dbUser!, req.params.id));
+  } catch (err) {
+    return sendErpError(res, err, 'Failed to dispatch stock transfer');
+  }
+});
+
+erpRouter.post('/inventory/transfers/:id/receive', requireFeatureGate('inventory'), requireAuth, validateId, checkErpPermission('erp.inventory.transact'), async (req: AuthRequest, res) => {
+  try {
+    return res.json(await receiveStockTransfer(req.dbUser!, req.params.id));
+  } catch (err) {
+    return sendErpError(res, err, 'Failed to receive stock transfer');
+  }
+});
+
+erpRouter.get('/inventory/counts', requireFeatureGate('inventory'), requireAuth, checkErpPermission('erp.inventory.read'), async (req: AuthRequest, res) => {
+  try {
+    return res.json(await listStockCounts(req.dbUser!));
   } catch (err) {
     return sendErpError(res, err, 'Failed to load stock counts');
   }
@@ -1434,14 +1601,36 @@ erpRouter.get(
   '/reports/:reportCode',
   requireFeatureGate('finance'),
   requireAuth,
-  checkErpPermission('erp.reports.read', true),
   async (req: AuthRequest, res) => {
     const code = req.params.reportCode as ErpReportCode;
     if (!VALID_REPORT_CODES.includes(code)) {
       return res.status(400).json({ code: 'INVALID_REPORT_CODE', error: `Unknown ERP report code: ${code}` });
     }
+    const isCsv = req.query.format === 'csv';
+    const u = req.dbUser!;
+    const reportDecision = evaluateReportAccess(
+      {
+        id: u.id,
+        roleCode: u.roleCode,
+        organizationId: u.organizationId,
+        officeId: u.officeId,
+        departmentId: u.departmentId,
+        mfaVerified: u.mfaVerified,
+        stepUpVerified: u.stepUpVerified,
+      },
+      code,
+      isCsv,
+    );
+    if (!reportDecision.allowed) {
+      return res.status(403).json({
+        code: reportDecision.code,
+        error: reportDecision.reason,
+        correlationId: res.getHeader('X-Correlation-Id'),
+      });
+    }
+
     try {
-      const report = await generateErpReport(code, {
+      const filters = {
         startDate: typeof req.query.startDate === 'string' ? req.query.startDate : undefined,
         endDate: typeof req.query.endDate === 'string' ? req.query.endDate : undefined,
         officeId: typeof req.query.officeId === 'string' ? req.query.officeId : undefined,
@@ -1449,12 +1638,30 @@ erpRouter.get(
         accountId: typeof req.query.accountId === 'string' ? req.query.accountId : undefined,
         customerId: typeof req.query.customerId === 'string' ? req.query.customerId : undefined,
         supplierId: typeof req.query.supplierId === 'string' ? req.query.supplierId : undefined,
-      });
+      };
+      const report = await generateErpReport(u, code, filters);
 
-      if (req.query.format === 'csv') {
+      if (isCsv) {
         const header = report.columns.map((c) => sanitizeCsvCell(c.labelEn)).join(',');
         const bodyRows = report.rows.map((r) => report.columns.map((c) => sanitizeCsvCell(r[c.key])).join(','));
         const csv = [header, ...bodyRows].join('\n');
+
+        await writeAuditLog({
+          organizationId: u.organizationId,
+          officeId: u.officeId,
+          departmentId: u.departmentId,
+          actorUserId: u.id,
+          actorEmail: u.email,
+          actorRole: u.roleCode,
+          module: 'ERP_REPORTS',
+          action: 'REPORT_EXPORT_CSV',
+          entityType: 'erp_report',
+          entityId: code,
+          summaryLo: `ສົ່ງອອກລາຍງານ ERP CSV (${code}) ຈຳນວນ ${report.rows.length} ແຖວ`,
+          summaryEn: `Exported ERP CSV report ${code} (${report.rows.length} rows)`,
+          metadataJson: { reportCode: code, rowCount: report.rows.length, filters },
+        });
+
         res.setHeader('Content-Type', 'text/csv; charset=utf-8');
         res.setHeader('Content-Disposition', `attachment; filename="LHSE_${code}_${new Date().toISOString().slice(0, 10)}.csv"`);
         return res.send(csv);

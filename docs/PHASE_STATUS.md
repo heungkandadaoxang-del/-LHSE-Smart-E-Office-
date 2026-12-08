@@ -1,16 +1,47 @@
-# LHSE Smart E-Office Enterprise — Phase Status (V3.2)
+# LHSE Smart E-Office Enterprise — Phase Status & Release Governance (V4.1)
 
-- **Current Release:** **V3.2 — Release Security Hardening (V4.0 Master Prompt — PART A Review Gate)**
-- **Updated:** 2026-11-30
-- **Database State:** Cloud SQL PostgreSQL (`ai-studio-684f5164`, project `rare-sorter-fsmzh`, `asia-southeast1`) — **53 live PostgreSQL tables**, all original master data preserved (`organizations`: 1, `offices`: 2, `departments`: 5, `users`: 1).
-- **Release Gate:** **STOPPED AT PART A (V3.2) OWNER REVIEW GATE — PART B (PHASE 4 ENTERPRISE ERP) HAS NOT STARTED**
+**Application Version**: `4.1.0-staging` (Phase 4.1 — ERP Financial Integrity, Super Security Hardening & Production Readiness)
+**Organization**: LHSE Enterprise (~103 employees, 5 departments: `ADM-FIN`, `BIZ-PLAN`, `FLY-ASH`, `DEV`, `AUDIT`; 2 offices: `VTE-HQ`, `HSA-OFFICE`)
+**Primary / Secondary Language**: Lao (`lo`) / English (`en`) · **Timezone**: `Asia/Vientiane` · **Base Currency**: `LAK` (DECIMAL minor-unit BigInt engine)
+**Overall Release Verdict**: **NO-GO FOR PRODUCTION — STAGING UAT READY ONLY**
 
-| Phase | Scope | Implementation Status | UAT / Gate Status |
-|---|---|---|---|
-| **Phase 0** | 13-group enterprise blueprint, 146 submodules, 15 database domains, 122 proposed tables, 9 architecture docs, RBAC/SoD/Workflow specs | `VERIFIED` | Approved Baseline |
-| **Phase 1** | Core organization master data (1 org, 2 offices `VTE-HQ` / `HSA-OFFICE`, 5 departments `ADM-FIN` / `BIZ-PLAN` / `FLY-ASH` / `DEV` / `AUDIT`), HR & Transfers, Central Approval Center, IAM Governance, Audit Trail, Settings | `VERIFIED` | Verified |
-| **Phase 2 (V2.0–V2.2)** | Official Correspondence, Secure Document Vault, Meeting Management, Notification Center, RFC 6238 TOTP MFA, Google Sign-In hardening, PostgreSQL `user_sessions`, AES-256-GCM MFA + local QR, session-bound MFA + 15m step-up, binary Vault upload/versioning/signed downloads | `IMPLEMENTED` / `VERIFIED` (Automated) | Pending Owner Human OAuth UAT Sign-Off (`PARTIAL`) |
-| **Phase 3 (V3.0–V3.1)** | Full HRM Core, Contracts, HR Documents, Private Profiles (IT Admin isolated), ZKTeco K50 Office Collector Agents (`zkteco_agents`, `zkteco_agent_nonces`, canonical HMAC + persistent replay lock + encrypted offline spool), Attendance & CSV Import, Leave/OT/Business Trips/Welfare linked to Central Workflows, BigInt LAK Payroll Engine, 14 Scoped/Audited HRM Reports with formula-safe CSV/Excel/PDF export, Server-Side Production Feature Gates, Cloud KMS call-site wiring, Hardened Audit Role Provisioning SQL | `IMPLEMENTED` & Automated-Tested | **PENDING Phase 3 Final UAT Sign-Off** (`/docs/HRM_UAT_CHECKLIST.md`) |
-| **V3.2 Release Security Hardening (Part A)** | Centralized fail-closed startup & unified `APP_ENV`/`NODE_ENV` validation (`src/lib/securityConfig.ts`), unconditional production Firebase revocation & live IAM probe (`src/lib/firebase-admin.ts`), **7-domain** cryptographic key separation (`mfa`, `hr_private`, `zkteco_agent`, `vault`, `download_token`, `session_binding`, `audit_checkpoint`) with legacy read fallback & verified round-trip migration, PostgreSQL transport security enforcement (Cloud SQL socket / Auth Proxy / verified TLS), compiled backend build (`esbuild` -> `dist-server/server.mjs`), production startup smoke test (`scripts/smoke-prod-startup.ts`), `npm run verify:release` pipeline | `VERIFIED` (**68 / 68 tests PASS + 4 / 4 prod smoke PASS**) | **READY FOR OWNER PART A REVIEW** |
-| **GCP, Hardware & Backup Production Infra** | Private GCS Bucket (`GCS_VAULT_BUCKET`), External Antivirus (`CLAMAV_HOST` / `MALWARE_SCANNER_ENDPOINT`), Google Cloud KMS (`GCP_KMS_KEY_RESOURCE` live DEK round-trip), Cloud SQL Non-Owner Audit Role (`lhse_app_runtime`), Physical ZKTeco K50 LAN Collector Pairing (`VTE-HQ`, `HSA-OFFICE`), Human Google OAuth/MFA UAT, Cloud SQL & GCS Backup/Restore Verification Drill | **`BLOCKED`** (External GCP / Hardware / Human Operations Required) | Pre-Production Cutover Gate (`/docs/PRODUCTION_INFRASTRUCTURE_CHECKLIST.md`) |
-| **Part B — Phase 4 Enterprise ERP** | Finance & General Ledger Posting, AR/AP, Procurement, Inventory, Assets, Fleet, CRM, Fly Ash Operations, Projects | **NOT STARTED (`PAUSED`)** | **Explicitly Blocked Pending Owner Part A Approval** |
+---
+
+## 1. Phase Gate Summary
+
+| Phase | Scope | Code & Staging DB Status | Automated Tests | Production Release Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **Phase 1** | Foundation, IAM, Org/Office/Dept Master, Core Approvals | `IMPLEMENTED` / `VERIFIED` | `PASS` | `BLOCKED` (External infra + Owner UAT) |
+| **Phase 2** | Real Google Sign-In, Session-Bound TOTP MFA, RBAC/ABAC/SoD, Correspondence, Vault, Meetings, Notifications, SHA-256 Audit Chain | `IMPLEMENTED` / `VERIFIED` | `PASS` | `BLOCKED` (Human OAuth/MFA UAT + GCS + AV + KMS + DBA audit trigger) |
+| **Phase 3** | HRM, Employee Master, Attendance, ZKTeco Agent Integration, Leave, Overtime, Payroll Engine | `IMPLEMENTED` / `VERIFIED` | `PASS` | `BLOCKED` (ZKTeco hardware UAT + Owner Payroll UAT + infra blockers) |
+| **Phase 4 (V4.0)** | Enterprise ERP Core (62 additive tables: GL/COA/Periods, Treasury, Budgets, CRM/Sales, AR/AP, Procurement, Inventory, Payroll-to-GL, 19 Reports) | `IMPLEMENTED` / `VERIFIED` | `PASS` | `LOCKED` (Fail-closed `PHASE4_UAT_APPROVED` + DB `release_approvals`) |
+| **Phase 4.1 (V4.1)** | Financial Integrity Hardening, ABAC/IDOR & DTO Minimization, Transactional Atomicity (`FOR UPDATE` + Audit Rollback), Multi-Step Journal SoD, Cumulative 3-Way Match, Staged Transfers, Outbox Retries/DLQ, DB-Backed Release Gate & Revocation, Isolated-Org Integration Suite | `IMPLEMENTED` / `VERIFIED` | `PASS` (**93 unit + 18 live DB + 4 prod smoke**) | **NO-GO** (Staging UAT Ready Only — External Infrastructure & Owner UAT Sign-Off Pending) |
+| **Phase 5** | Future Roadmap | **NOT STARTED (EXPLICITLY STOPPED)** | `N/A` | `LOCKED` |
+
+---
+
+## 2. Reconciled V4.1 Baseline Metrics (Verified Against Live Codebase & Cloud SQL)
+
+- **PostgreSQL Schema Tables (`public` schema)**: **115 tables** (verified via `information_schema.tables`) — strictly additive migration `0006_v41_financial_integrity.sql` applied with zero data loss to `LHSE` enterprise data.
+- **Enterprise Master Data Preserved (`organizations.code = 'LHSE'`)**: 1 organization (`LHSE`), 2 offices (`VTE-HQ`, `HSA-OFFICE`), 5 departments (`ADM-FIN`, `BIZ-PLAN`, `FLY-ASH`, `DEV`, `AUDIT`), existing users untouched, audit hash chain `valid: true` (`brokenIds: []`).
+- **Automated Verification (`npm run verify:release`)**:
+  - `typecheck` (`tsc --noEmit`): `PASS` (0 errors)
+  - `build` (`vite build`): `PASS`
+  - `test:unit`: `PASS` (**93 / 93** passed, 0 failed, 0 skipped)
+  - `test:integration` (live Cloud SQL isolated synthetic sandbox orgs): `PASS` (**18 / 18** passed, 0 failed, 0 skipped)
+  - `smoke:prod`: `PASS` (**4 / 4** fail-closed production startup checks)
+  - `security:scan`: `PASS` (**0 CRITICAL** findings across 116 scanned files; **1 WARNING**: `package-lock.json` absent in workspace)
+  - `load:staging`: `PASS` (20 concurrent workers, 100 requests, `0` unexpected errors, `338.3 req/s`, `p50 30.6 ms`, `p95 147.2 ms`, `p99 172.0 ms`)
+
+---
+
+## 3. External Production Blockers (Why Verdict Remains `NO-GO`)
+
+1. **PostgreSQL Non-Owner Runtime Role (`BLOCKED`)**: Current staging DB runtime role is `ai_studio_app_user` while `audit_logs` owner is `ai_studio_admin`. Database-level `BEFORE UPDATE OR DELETE` immutability triggers (`migrations/0003_v31_audit_immutability_and_rls.sql`) require privileged DBA/table-owner execution.
+2. **Google Cloud Storage Vault Bucket (`NOT CONFIGURED`)**: `GCS_VAULT_BUCKET` is not provisioned in staging; local vault fallback is active for staging only (strictly rejected by `smoke:prod` in production).
+3. **Antivirus / Malware Scanning Engine (`NOT CONFIGURED`)**: ClamAV / VirusTotal / Cloud malware scanner not connected (`AV_SCAN_MODE=disabled` in staging; fail-closed in production).
+4. **Google Cloud KMS Envelope Keyring (`NOT CONFIGURED`)**: Application-level AES-256-GCM 7-domain key separation is active; Cloud KMS asymmetric/symmetric wrapping requires GCP KMS keyring provisioning.
+5. **Cloud SQL Point-in-Time Recovery (PITR) & Restore Drill (`NOT TESTED`)**: Automated backup retention and full restore-to-clone RPO/RTO drill must be executed by GCP DBA before production launch.
+6. **ZKTeco Biometric Hardware Live Sync (`NOT TESTED`)**: Agent protocol and HMAC-signed ingestion are verified in tests; live site device connectivity at `VTE-HQ` and `HSA-OFFICE` requires hardware commissioning.
+7. **Deterministic Supply-Chain Lockfile (`BLOCKED`)**: `package-lock.json` is not committed in the workspace; `npm ci` + `npm audit --omit=dev` against a committed lockfile is required for production CI/CD.
+8. **Human Owner UAT Sign-Off (`NOT TESTED`)**: Real browser Google OAuth + RFC 6238 TOTP MFA enrollment/step-up UAT and Phase 2/3/4 owner approvals in `release_approvals` remain pending.

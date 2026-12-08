@@ -1,7 +1,16 @@
 import express, { Request, Response } from 'express';
+import multer from 'multer';
 import { z } from 'zod';
 import { AuthRequest, requireAuth, requireRoles, requireStepUpMfa } from '../middleware/auth.ts';
 import { getEmployeeById, writeAuditLog, writeSecurityEvent } from '../db/repository.ts';
+import {
+  commitEmployeeImportBatchForActor,
+  getEmployeeImportBatchDetailForActor,
+  listEmployeeImportBatchesForActor,
+  resolveStagingRowForActor,
+  stageEmployeeImportFile,
+} from '../db/employeeImportRepository.ts';
+import { generateEmployeeImportTemplateBuffer } from '../phase3/employeeImportEngine.ts';
 import {
   adjustDailyAttendance,
   consumeZktecoAgentNonce,
@@ -46,6 +55,8 @@ import {
   listDailyAttendance,
   listDeviceMappings,
   listEmploymentContracts,
+  listGpsAttendancePunches,
+  listGpsGeofenceZones,
   listHolidays,
   listImportBatches,
   listLeaveBalances,
@@ -69,18 +80,23 @@ import {
   listWelfareRequests,
   listZktecoAgents,
   loadZktecoAgentForVerification,
+  recordGpsAttendancePunch,
   registerZktecoAgent,
   revokeZktecoAgent,
   rotateZktecoAgentCredential,
   transitionPayrollRunStatus,
+  updateGpsGeofenceZone,
   updatePerformanceEvaluation,
   upsertDeviceMapping,
   upsertEmployeePrivateProfile,
 } from '../db/hrmRepository.ts';
 import {
+  canAccessEmployeeImportCenter,
   canAccessHrmReport,
   canApproveHrmRequest,
+  canCommitEmployeeImport,
   canManageAttendanceInfrastructure,
+  canMutateEmployeeImport,
   canMutateEmployeePrivateProfile,
   canReadAttendanceInfrastructure,
   canReadEmployeePrivateProfile,
@@ -101,11 +117,13 @@ import {
 import { createRateLimiter } from '../phase1/securityPolicy.ts';
 import { HrmReportCode, PayrollRunStatus } from '../phase3/types.ts';
 import { RoleCode } from '../phase0/policyEngine.ts';
+import { leaveRouter } from './leaveRoutes.ts';
 
 export const hrmRouter = express.Router();
 
 // Server-side Phase 3 HRM feature gate (fails closed in APP_ENV=production until UAT approved)
 hrmRouter.use(requireFeatureGate('hrm'));
+hrmRouter.use('/leave/v42', leaveRouter);
 
 const HR_ADMIN_ROLES: RoleCode[] = ['EXECUTIVE_MD', 'HR_MANAGER', 'HR_OFFICER'];
 const COMPENSATION_READ_ROLES: RoleCode[] = ['EXECUTIVE_MD', 'HR_MANAGER', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'PAYROLL_OFFICER', 'INTERNAL_AUDITOR'];
@@ -315,6 +333,13 @@ const privateProfileSchema = z.object({
   emergencyContactRelation: z.string().max(60).optional(),
   emergencyContactPhone: z.string().max(40).optional(),
   educationSummary: z.string().max(1000).optional(),
+  tradeUnion: z.string().max(160).optional(),
+  youthUnion: z.string().max(160).optional(),
+  ethnicity: z.string().max(120).optional(),
+  partyReserve: z.string().max(160).optional(),
+  partyFull: z.string().max(160).optional(),
+  religion: z.string().max(120).optional(),
+  womenUnion: z.string().max(160).optional(),
 });
 
 hrmRouter.put('/employees/:id/private-profile', requireAuth, async (req: AuthRequest, res) => {
@@ -743,6 +768,90 @@ hrmRouter.post(
     }
   },
 );
+
+// --- GPS Location Attendance & Geofencing (17°58'02.29"N 102°36'56.93"E) ---
+
+hrmRouter.get('/attendance/gps/zones', requireAuth, async (_req: AuthRequest, res) => {
+  try {
+    return res.json(await listGpsGeofenceZones());
+  } catch (error) {
+    return handleHrmError(res, error, 'Failed to load GPS geofence zones');
+  }
+});
+
+hrmRouter.put(
+  '/attendance/gps/zones/:id',
+  requireAuth,
+  requireRoles(['EXECUTIVE_MD', 'HR_MANAGER']),
+  async (req: AuthRequest, res) => {
+    if (!uuidParamSchema.safeParse(req.params.id).success) {
+      return res.status(400).json({ code: 'INVALID_UUID', error: 'Invalid zone ID.' });
+    }
+    const parsed = z
+      .object({
+        nameLo: z.string().trim().min(2).max(200).optional(),
+        nameEn: z.string().trim().min(2).max(200).optional(),
+        dmsLabel: z.string().trim().min(4).max(64).optional(),
+        latitude: z.coerce.number().min(-90).max(90).optional(),
+        longitude: z.coerce.number().min(-180).max(180).optional(),
+        radiusMeters: z.coerce.number().int().min(20).max(5000).optional(),
+        maxAccuracyMeters: z.coerce.number().int().min(20).max(2000).optional(),
+        strictGeofence: z.boolean().optional(),
+        allowOutOfRangeWithReason: z.boolean().optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Invalid GPS geofence zone configuration.' });
+    }
+    try {
+      const actor = await buildHrmActor(req);
+      return res.json(await updateGpsGeofenceZone(actor, req.params.id, parsed.data));
+    } catch (error) {
+      return handleHrmError(res, error, 'Failed to update GPS geofence zone');
+    }
+  },
+);
+
+hrmRouter.get('/attendance/gps/punches', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const actor = await buildHrmActor(req);
+    return res.json(
+      await listGpsAttendancePunches(actor, {
+        workDate: typeof req.query.workDate === 'string' ? req.query.workDate : undefined,
+        employeeId: typeof req.query.employeeId === 'string' ? req.query.employeeId : undefined,
+      }),
+    );
+  } catch (error) {
+    return handleHrmError(res, error, 'Failed to load GPS attendance punches');
+  }
+});
+
+hrmRouter.post('/attendance/gps/punch', requireAuth, async (req: AuthRequest, res) => {
+  const parsed = z
+    .object({
+      employeeId: z.string().uuid().optional(),
+      zoneId: z.string().uuid().optional(),
+      punchType: z.enum(['CHECK_IN', 'CHECK_OUT']),
+      latitude: z.coerce.number().min(-90).max(90),
+      longitude: z.coerce.number().min(-180).max(180),
+      accuracyMeters: z.coerce.number().min(0).max(10000).nullable().optional(),
+      note: z.string().trim().max(500).optional(),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Invalid GPS attendance punch payload.' });
+  }
+  try {
+    const actor = await buildHrmActor(req);
+    const result = await recordGpsAttendancePunch(actor, parsed.data, {
+      userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : '',
+      ipAddress: req.ip || '',
+    });
+    return res.status(201).json(result);
+  } catch (error) {
+    return handleHrmError(res, error, 'Failed to record GPS attendance punch');
+  }
+});
 
 hrmRouter.get('/shifts', requireAuth, async (_req: AuthRequest, res) => {
   try {
@@ -1592,3 +1701,224 @@ hrmRouter.get('/reports/:reportCode', requireAuth, async (req: AuthRequest, res)
     return handleHrmError(res, error, 'Failed to generate HRM report');
   }
 });
+
+// ============================================================================
+// V4.1 MASTER EMPLOYEE DATA IMPORT CENTER (XLSX / CSV / JSON + HR STAGING)
+// ============================================================================
+
+const employeeImportUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 10 * 1024 * 1024, // 10 MB strict ceiling
+    files: 1,
+  },
+});
+
+const employeeImportRateLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 20 });
+
+function detectSafeImportFormat(
+  filename: string,
+  buffer: Buffer,
+): { format: 'XLSX' | 'CSV' | 'JSON' } | { error: string } {
+  const lower = filename.trim().toLowerCase();
+  if (lower.endsWith('.xlsm') || lower.endsWith('.xlsb') || lower.endsWith('.exe') || lower.endsWith('.js')) {
+    return { error: 'Macro-enabled workbooks (.xlsm/.xlsb) and executable files are strictly blocked.' };
+  }
+  if (lower.endsWith('.xlsx')) {
+    // Verify ZIP/OOXML magic bytes PK\x03\x04
+    if (buffer.length < 4 || buffer[0] !== 0x50 || buffer[1] !== 0x4b || buffer[2] !== 0x03 || buffer[3] !== 0x04) {
+      return { error: 'Invalid .xlsx binary signature. Please upload a valid Excel (.xlsx) workbook.' };
+    }
+    return { format: 'XLSX' };
+  }
+  if (lower.endsWith('.csv')) {
+    return { format: 'CSV' };
+  }
+  if (lower.endsWith('.json')) {
+    return { format: 'JSON' };
+  }
+  return { error: 'Unsupported file type. Allowed formats: .xlsx, .csv, or .json.' };
+}
+
+hrmRouter.get('/employee-imports/template', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const actor = await buildHrmActor(req);
+    const authz = canAccessEmployeeImportCenter(actor);
+    if (!authz.allowed) {
+      return res.status(403).json({ code: authz.code, error: authz.reason });
+    }
+    const buf = await generateEmployeeImportTemplateBuffer();
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="LHSE_Employee_Master_Import_Template_V4.1.xlsx"',
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    return res.send(buf);
+  } catch (error) {
+    return handleHrmError(res, error, 'Failed to generate employee import template');
+  }
+});
+
+hrmRouter.get('/employee-imports', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const actor = await buildHrmActor(req);
+    const batches = await listEmployeeImportBatchesForActor(actor);
+    return res.json(batches);
+  } catch (error) {
+    return handleHrmError(res, error, 'Failed to list employee import batches');
+  }
+});
+
+hrmRouter.post(
+  '/employee-imports/upload',
+  requireAuth,
+  (req: AuthRequest, res, next) => {
+    const key = `emp-import:${req.dbUser?.id || req.ip || 'anon'}`;
+    const rate = employeeImportRateLimiter.consume(key);
+    if (!rate.allowed) {
+      return res.status(429).json({
+        code: 'RATE_LIMITED',
+        error: 'Too many import uploads. Please retry shortly.',
+        retryAfterSeconds: rate.retryAfterSeconds,
+      });
+    }
+    return next();
+  },
+  employeeImportUpload.single('file'),
+  async (req: AuthRequest, res) => {
+    try {
+      const actor = await buildHrmActor(req);
+      const authz = canMutateEmployeeImport(actor);
+      if (!authz.allowed) {
+        return res.status(403).json({ code: authz.code, error: authz.reason });
+      }
+      const file = req.file;
+      if (!file || !file.buffer || file.buffer.length === 0) {
+        return res.status(400).json({
+          code: 'VALIDATION_ERROR',
+          error: 'Please upload a valid .xlsx, .csv, or .json employee workbook.',
+        });
+      }
+
+      const safeFilename = (file.originalname || 'employee_import.xlsx')
+        .replace(/[\r\n<>:"/\\|?*\x00-\x1f]+/g, '_')
+        .slice(0, 180);
+      const detected = detectSafeImportFormat(safeFilename, file.buffer);
+      if ('error' in detected) {
+        return res.status(400).json({ code: 'INVALID_FILE_FORMAT', error: detected.error });
+      }
+
+      const expectedHeadcountRaw = Number(req.body?.expectedHeadcount);
+      const expectedHeadcount =
+        Number.isInteger(expectedHeadcountRaw) && expectedHeadcountRaw >= 1 && expectedHeadcountRaw <= 10_000
+          ? expectedHeadcountRaw
+          : 103;
+
+      const detail = await stageEmployeeImportFile({
+        actor,
+        filename: safeFilename,
+        format: detected.format,
+        buffer: file.buffer,
+        expectedHeadcount,
+        correlationId: String(res.getHeader('X-Correlation-Id') || ''),
+      });
+      return res.status(201).json(detail);
+    } catch (error) {
+      return handleHrmError(res, error, 'Failed to parse and stage employee workbook');
+    }
+  },
+);
+
+hrmRouter.get('/employee-imports/:batchId', requireAuth, async (req: AuthRequest, res) => {
+  const idCheck = uuidParamSchema.safeParse(req.params.batchId);
+  if (!idCheck.success) {
+    return res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Invalid import batch ID.' });
+  }
+  try {
+    const actor = await buildHrmActor(req);
+    const detail = await getEmployeeImportBatchDetailForActor(actor, idCheck.data);
+    return res.json(detail);
+  } catch (error) {
+    return handleHrmError(res, error, 'Failed to load employee import batch detail');
+  }
+});
+
+const resolveStagingRowSchema = z.object({
+  employeeCode: z.string().trim().max(40).optional(),
+  fullNameLo: z.string().trim().max(200).optional(),
+  fullNameEn: z.string().trim().max(200).optional(),
+  officialEmail: z.string().trim().max(254).optional(),
+  mappedDepartmentId: z.string().uuid().nullable().optional(),
+  mappedOfficeId: z.string().uuid().nullable().optional(),
+  positionLo: z.string().trim().max(200).optional(),
+  positionEn: z.string().trim().max(200).optional(),
+  hireDate: z.string().trim().max(20).optional(),
+  resolutionNotes: z.string().trim().max(500).optional(),
+  action: z.enum(['RESOLVE', 'SKIP']).optional(),
+});
+
+hrmRouter.patch('/employee-imports/:batchId/rows/:rowId', requireAuth, async (req: AuthRequest, res) => {
+  const batchCheck = uuidParamSchema.safeParse(req.params.batchId);
+  const rowCheck = uuidParamSchema.safeParse(req.params.rowId);
+  if (!batchCheck.success || !rowCheck.success) {
+    return res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Invalid batch or row ID.' });
+  }
+  const parsed = resolveStagingRowSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Invalid staging row update payload.' });
+  }
+  try {
+    const actor = await buildHrmActor(req);
+    const updated = await resolveStagingRowForActor({
+      actor,
+      batchId: batchCheck.data,
+      rowId: rowCheck.data,
+      patch: parsed.data,
+      correlationId: String(res.getHeader('X-Correlation-Id') || ''),
+    });
+    return res.json(updated);
+  } catch (error) {
+    return handleHrmError(res, error, 'Failed to resolve staging row');
+  }
+});
+
+const commitImportSchema = z.object({
+  rowIds: z.array(z.string().uuid()).max(500).optional(),
+});
+
+hrmRouter.post(
+  '/employee-imports/:batchId/commit',
+  requireAuth,
+  requireStepUpMfa,
+  async (req: AuthRequest, res: Response) => {
+    const batchCheck = uuidParamSchema.safeParse(req.params.batchId);
+    if (!batchCheck.success) {
+      return res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Invalid import batch ID.' });
+    }
+    const parsed = commitImportSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Invalid commit request payload.' });
+    }
+    try {
+      const actor = await buildHrmActor(req);
+      const authz = canCommitEmployeeImport(actor);
+      if (!authz.allowed) {
+        return res.status(403).json({ code: authz.code, error: authz.reason });
+      }
+      const result = await commitEmployeeImportBatchForActor({
+        actor,
+        batchId: batchCheck.data,
+        rowIds: parsed.data.rowIds,
+        correlationId: String(res.getHeader('X-Correlation-Id') || ''),
+      });
+      return res.json(result);
+    } catch (error) {
+      return handleHrmError(res, error, 'Failed to commit staged employee records');
+    }
+  },
+);
+

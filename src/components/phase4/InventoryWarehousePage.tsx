@@ -152,10 +152,30 @@ export function InventoryWarehousePage({ lang, initialTab = 'warehouses', office
         transferDate: new Date().toISOString().slice(0, 10),
       });
       setTrQty('');
-      await alertSuccess('ໂອນຍ້າຍສິນຄ້າຂ້າມສາງສຳເລັດ', 'Inter-office warehouse transfer completed', lang);
+      await alertSuccess('ສົ່ງສິນຄ້າຂ້າມສາງ (IN_TRANSIT) ສຳເລັດ', 'Inter-office transfer dispatched (IN_TRANSIT)', lang);
       await loadAll();
     } catch (err) {
       await alertError(err instanceof Error ? err.message : 'Stock transfer failed', lang);
+    }
+  };
+
+  const handleDispatchTransfer = async (id: string) => {
+    try {
+      await api.dispatchStockTransfer(id);
+      await alertSuccess('ສົ່ງສິນຄ້າອອກຈາກສາງຕົ້ນທາງສຳເລັດ', 'Transfer dispatched (IN_TRANSIT)', lang);
+      await loadAll();
+    } catch (err) {
+      await alertError(err instanceof Error ? err.message : 'Dispatch failed', lang);
+    }
+  };
+
+  const handleReceiveTransfer = async (id: string) => {
+    try {
+      await api.receiveStockTransfer(id);
+      await alertSuccess('ຢືນຢັນຮັບສິນຄ້າເຂົ້າສາງປາຍທາງສຳເລັດ', 'Transfer received & closed', lang);
+      await loadAll();
+    } catch (err) {
+      await alertError(err instanceof Error ? err.message : 'Receive failed', lang);
     }
   };
 
@@ -414,9 +434,21 @@ export function InventoryWarehousePage({ lang, initialTab = 'warehouses', office
                 <div className="p-8 text-center font-sans text-slate-500">No inter-office transfers yet.</div>
               ) : (
                 transfers.map((t) => (
-                  <div key={t.id} className="px-4 py-3 flex items-center justify-between">
+                  <div key={t.id} className="px-4 py-3 flex items-center justify-between gap-2">
                     <span>{t.transferNumber} · Qty {t.quantity} ({t.transferDate})</span>
-                    <StatusText status={t.status} />
+                    <div className="flex items-center gap-2">
+                      <StatusText status={t.status} />
+                      {t.status === 'REQUESTED' && (
+                        <button type="button" onClick={() => handleDispatchTransfer(t.id)} className="px-2 py-1 rounded bg-amber-600 text-white font-sans">
+                          {lang === 'lo' ? 'ສົ່ງອອກ' : 'Dispatch'}
+                        </button>
+                      )}
+                      {t.status === 'IN_TRANSIT' && (
+                        <button type="button" onClick={() => handleReceiveTransfer(t.id)} className="px-2 py-1 rounded bg-[#16A34A] text-white font-sans">
+                          {lang === 'lo' ? 'ຢືນຢັນຮັບ' : 'Receive'}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))
               )}

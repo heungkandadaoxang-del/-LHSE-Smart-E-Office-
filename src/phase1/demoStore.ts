@@ -1,3 +1,5 @@
+import { computeNextEmployeeCode } from './employeeCodeGenerator';
+import { validateEmployeePhotoDataUrl } from './employeePhoto';
 import {
   ApprovalActionRecord,
   AuditChainVerificationResult,
@@ -944,6 +946,23 @@ export function getDemoCurrentUser(): UserAccountRecord {
   return state.users[0];
 }
 
+function computeDemoChainHex(seed: string): string {
+  let h1 = 0xdeadbeef ^ seed.length;
+  let h2 = 0x41c6ce57 ^ seed.length;
+  for (let i = 0; i < seed.length; i += 1) {
+    const ch = seed.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  const p1 = (h1 >>> 0).toString(16).padStart(8, '0');
+  const p2 = (h2 >>> 0).toString(16).padStart(8, '0');
+  const p3 = ((h1 ^ h2) >>> 0).toString(16).padStart(8, '0');
+  const p4 = ((h1 + h2) >>> 0).toString(16).padStart(8, '0');
+  return `${p1}${p2}${p3}${p4}`;
+}
+
 function appendAudit(params: {
   module: string;
   action: string;
@@ -953,10 +972,16 @@ function appendAudit(params: {
   summaryEn: string;
   officeId?: string | null;
   departmentId?: string | null;
+  metadataJson?: Record<string, unknown>;
 }) {
   const actor = getDemoCurrentUser();
+  const prevMeta = state.audits[0]?.metadataJson as Record<string, unknown> | null | undefined;
+  const prevHash = typeof prevMeta?._chainHash === 'string' ? prevMeta._chainHash : '00000000000000000000000000000000';
+  const createdAt = nowIso();
+  const id = makeId();
+  const chainHash = computeDemoChainHex(`${prevHash}|${id}|${params.module}|${params.action}|${createdAt}`);
   state.audits.unshift({
-    id: makeId(),
+    id,
     organizationId: ORG_ID,
     officeId: params.officeId ?? null,
     departmentId: params.departmentId ?? null,
@@ -969,8 +994,13 @@ function appendAudit(params: {
     entityId: params.entityId,
     summaryLo: params.summaryLo,
     summaryEn: params.summaryEn,
+    metadataJson: {
+      ...(params.metadataJson ?? {}),
+      _prevHash: prevHash,
+      _chainHash: chainHash,
+    },
     status: 'RECORDED',
-    createdAt: nowIso(),
+    createdAt,
   });
 }
 
@@ -1096,14 +1126,27 @@ export const demoStore = {
     state.assignments
       .filter((a) => a.employeeId === employeeId)
       .sort((a, b) => b.effectiveDate.localeCompare(a.effectiveDate)),
-  createEmployee(data: Omit<EmployeeRecord, 'id' | 'organizationId' | 'status' | 'version' | 'createdAt' | 'updatedAt'>) {
-    const code = data.employeeCode.toUpperCase();
+  getNextEmployeeCode: () => computeNextEmployeeCode(state.employees.map((e) => e.employeeCode)),
+  createEmployee(
+    data: Omit<EmployeeRecord, 'id' | 'organizationId' | 'status' | 'version' | 'createdAt' | 'updatedAt' | 'employeeCode'> & {
+      employeeCode?: string;
+    },
+  ) {
+    const requested = (data.employeeCode ?? '').trim().toUpperCase();
+    const code = !requested || requested === 'AUTO'
+      ? computeNextEmployeeCode(state.employees.map((e) => e.employeeCode))
+      : requested;
     if (state.employees.some((e) => e.employeeCode === code)) {
       throw new Error(`Employee code ${code} already exists.`);
+    }
+    const photoCheck = validateEmployeePhotoDataUrl(data.photoDataUrl);
+    if (!photoCheck.valid) {
+      throw new Error(photoCheck.error || 'Invalid employee 3x4 photo.');
     }
     const created: EmployeeRecord = {
       ...data,
       employeeCode: code,
+      photoDataUrl: photoCheck.normalized,
       id: makeId(),
       organizationId: ORG_ID,
       status: 'ACTIVE',
@@ -1141,6 +1184,32 @@ export const demoStore = {
       summaryEn: `Created employee ${created.employeeCode} — ${created.fullNameEn}`,
     });
     return created;
+  },
+  updateEmployeePhoto(employeeId: string, photoDataUrl: string | null) {
+    const photoCheck = validateEmployeePhotoDataUrl(photoDataUrl);
+    if (!photoCheck.valid) {
+      throw new Error(photoCheck.error || 'Invalid employee 3x4 photo.');
+    }
+    const idx = state.employees.findIndex((e) => e.id === employeeId);
+    if (idx < 0) throw new Error('Employee not found');
+    const updated: EmployeeRecord = {
+      ...state.employees[idx],
+      photoDataUrl: photoCheck.normalized,
+      version: state.employees[idx].version + 1,
+      updatedAt: nowIso(),
+    };
+    state.employees[idx] = updated;
+    appendAudit({
+      module: 'HR',
+      action: photoCheck.normalized ? 'EMPLOYEE_PHOTO_UPDATE' : 'EMPLOYEE_PHOTO_REMOVE',
+      entityType: 'employees',
+      entityId: updated.id,
+      officeId: updated.officeId,
+      departmentId: updated.departmentId,
+      summaryLo: `${photoCheck.normalized ? 'ອັບເດດ' : 'ລຶບ'}ຮູບ 3x4 cm ຂອງ ${updated.employeeCode}`,
+      summaryEn: `${photoCheck.normalized ? 'Updated' : 'Removed'} 3x4 cm portrait photo for ${updated.employeeCode}`,
+    });
+    return updated;
   },
   transferEmployee(
     employeeId: string,
@@ -2174,6 +2243,19 @@ export const demoStore = {
     return { updatedCount: count };
   },
   listAuditLogs: () => [...state.audits],
+  recordAuditEvent(params: {
+    module: string;
+    action: string;
+    entityType: string;
+    entityId: string;
+    summaryLo: string;
+    summaryEn: string;
+    officeId?: string | null;
+    departmentId?: string | null;
+    metadataJson?: Record<string, unknown>;
+  }) {
+    appendAudit(params);
+  },
   verifyAuditChain(): AuditChainVerificationResult {
     return {
       valid: true,
